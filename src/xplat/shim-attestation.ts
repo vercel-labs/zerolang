@@ -188,8 +188,8 @@ export const PINNED_HOST_SHIM_GPU_HEADER: {
   readonly sha256: string;
 } = {
   rel_path: HOST_SHIM_GPU_HEADER_FILE,
-  bytes: 29675,
-  sha256: "c2e586e0e3829c5ea55ac532ab689fe47429a8989f140a2787d6d255e6ab3dc8",
+  bytes: 49363,
+  sha256: "84c3b725bcce7a36c63990ccd049a93096ee25864276003e353ab1dcc468a816",
 };
 
 export function hostShimOsForAppTarget(

@@ -28,6 +28,7 @@ export const GPU_V1_SLOT_COUNT = 4;
 export const GPU_V1_SLOT_END = GPU_V1_SLOT_START + GPU_V1_SLOT_COUNT; // 51
 
 export const GPU_CMD_STREAM_MAGIC = "ZLGPU1\0\0";
+export const GPU_CMD_STREAM_V2_MAGIC = "ZLGPU2\0\0";
 export const GPU_CMD_STREAM_HEADER_BYTES = 16;
 
 export const GPU_WIRE_SIZES = {
@@ -197,6 +198,131 @@ export const GPU_V1_SEMANTICS_REV: string =
     )
     .digest("hex");
 
+/** Backend classes that scale the opt-in `ZLGPU2` per-submit pixel-work budget. */
+export const GPU_BACKEND_KIND = {
+  NULL: "null",
+  HARDWARE: "hardware",
+} as const;
+
+export type GpuBackendKind = "null" | "hardware";
+
+/** Index element formats for `ZLGPU2` `BIND_INDEX_BUFFER`. */
+export const GPU_INDEX_FMT = {
+  U16: 1,
+  U32: 2,
+} as const;
+
+/** Sampler option flags for `ZLGPU2` `BIND_TEXTURE_2D`. */
+export const GPU_SAMPLER_FLAGS = {
+  FILTER_NEAREST: 0,
+  FILTER_LINEAR: 1 << 0,
+  ADDRESS_CLAMP: 0,
+  ADDRESS_REPEAT: 1 << 1,
+  ALL_MASK: (1 << 0) | (1 << 1),
+} as const;
+
+/** Additive `ZLGPU2` opcodes (all `ZLGPU1` opcodes 1..11 plus 12..16). */
+export const GPU_CMD_V2 = {
+  CREATE_BUFFER: 1,
+  UPLOAD_BUFFER: 2,
+  DESTROY_RESOURCE: 3,
+  CREATE_TEXTURE_2D: 4,
+  CREATE_SHADER_PIPELINE: 5,
+  BEGIN_PASS: 6,
+  BIND_PIPELINE: 7,
+  BIND_VERTEX_BUFFER: 8,
+  DRAW: 9,
+  END_PASS: 10,
+  PRESENT_SWAPCHAIN: 11,
+  BIND_INDEX_BUFFER: 12,
+  DRAW_INDEXED: 13,
+  BIND_UNIFORM_BUFFER: 14,
+  UPLOAD_TEXTURE_2D: 15,
+  BIND_TEXTURE_2D: 16,
+} as const;
+
+/** Additive `ZLGPU2` resource binding and backend-scaled pixel-work limits. */
+export const GPU_LIMITS_V2 = {
+  MAX_VERTEX_SLOTS: 4,
+  MAX_UNIFORM_SLOTS: 8,
+  MAX_TEXTURE_SLOTS: 8,
+  MAX_UNIFORM_BIND_BYTES: 64 * 1024,
+  UNIFORM_OFFSET_ALIGN: 16,
+  MAX_INDICES_PER_DRAW: 1_000_000,
+  MAX_INDICES_PER_SUBMIT: 4_000_000,
+  NULL_BASE_PIXEL_WORK_PER_SUBMIT: 16 * 1024 * 1024,
+  NULL_PIXEL_WORK_TARGET_SCALE: 8,
+  NULL_MAX_PIXEL_WORK_PER_SUBMIT: 128 * 1024 * 1024,
+  HARDWARE_BASE_PIXEL_WORK_PER_SUBMIT: 256 * 1024 * 1024,
+  HARDWARE_PIXEL_WORK_TARGET_SCALE: 64,
+  HARDWARE_MAX_PIXEL_WORK_PER_SUBMIT: 512 * 1024 * 1024,
+} as const;
+
+export function computeGpuV2StreamDigest(): string {
+  const payload = JSON.stringify({
+    magic: GPU_CMD_STREAM_V2_MAGIC,
+    base_profile: GPU_V1_PROFILE_ID,
+    cmd_v2: GPU_CMD_V2,
+    index_fmt: GPU_INDEX_FMT,
+    sampler_flags: GPU_SAMPLER_FLAGS,
+    limits_v2: GPU_LIMITS_V2,
+  });
+  return "sha256:" + createHash("sha256").update(payload).digest("hex");
+}
+
+export const GPU_V2_SEMANTICS_REV: string =
+  "sha256:" +
+  createHash("sha256")
+    .update(
+      JSON.stringify({
+        magic: GPU_CMD_STREAM_V2_MAGIC,
+        atomic_validation: true,
+        indexed_bounds_checked: true,
+        uniform_alignment_bytes: GPU_LIMITS_V2.UNIFORM_OFFSET_ALIGN,
+        texture_target_hazard_forbidden: true,
+        backend_scaled_pixel_budget: true,
+      }),
+    )
+    .digest("hex");
+
+export function gpuV2HardPixelWorkCap(backendKind: GpuBackendKind): number {
+  return backendKind === "hardware"
+    ? GPU_LIMITS_V2.HARDWARE_MAX_PIXEL_WORK_PER_SUBMIT
+    : GPU_LIMITS_V2.NULL_MAX_PIXEL_WORK_PER_SUBMIT;
+}
+
+/**
+ * Computes the fail-closed `ZLGPU2` pixel-work budget for a backend and target resolution.
+ * Scales smoothly for 4K (`3840x2160`) and `4096x4096` render targets while preserving a strict
+ * hard ceiling per backend (`128M` pixels on `"null"`, `512M` pixels on `"hardware"`).
+ */
+export function computeGpuV2PixelBudget(
+  backendKind: GpuBackendKind,
+  swapchainWidth: number,
+  swapchainHeight: number,
+  maxPassTargetPixels: number = 0,
+): number {
+  const swW = Number.isSafeInteger(swapchainWidth) && swapchainWidth > 0 ? Math.min(swapchainWidth, GPU_LIMITS.MAX_TEX_DIM) : 0;
+  const swH = Number.isSafeInteger(swapchainHeight) && swapchainHeight > 0 ? Math.min(swapchainHeight, GPU_LIMITS.MAX_TEX_DIM) : 0;
+  const maxPassPx =
+    Number.isSafeInteger(maxPassTargetPixels) && maxPassTargetPixels > 0
+      ? Math.min(maxPassTargetPixels, GPU_LIMITS.MAX_TEX_DIM * GPU_LIMITS.MAX_TEX_DIM)
+      : 0;
+  const refPixels = Math.max(swW * swH, maxPassPx);
+  if (backendKind === "hardware") {
+    const scaled = Math.max(
+      GPU_LIMITS_V2.HARDWARE_BASE_PIXEL_WORK_PER_SUBMIT,
+      refPixels * GPU_LIMITS_V2.HARDWARE_PIXEL_WORK_TARGET_SCALE,
+    );
+    return Math.min(GPU_LIMITS_V2.HARDWARE_MAX_PIXEL_WORK_PER_SUBMIT, scaled);
+  }
+  const scaled = Math.max(
+    GPU_LIMITS_V2.NULL_BASE_PIXEL_WORK_PER_SUBMIT,
+    refPixels * GPU_LIMITS_V2.NULL_PIXEL_WORK_TARGET_SCALE,
+  );
+  return Math.min(GPU_LIMITS_V2.NULL_MAX_PIXEL_WORK_PER_SUBMIT, scaled);
+}
+
 export type GpuResourceKind = "buffer" | "texture2d" | "pipeline";
 
 export type GpuResourceState = {
@@ -216,16 +342,25 @@ export type GpuValidationOptions = {
   /** Pixel size of the swapchain a stream renders to; a pass on target 0 writes all of it. */
   readonly swapchainWidth?: number;
   readonly swapchainHeight?: number;
+  /** Allow additive `ZLGPU2` streams (`true` by default; set `false` to enforce `ZLGPU1`-only). */
+  readonly allowV2?: boolean;
+  /** Backend class scaling the `ZLGPU2` pixel-work budget (`"null"` by default). */
+  readonly backendKind?: GpuBackendKind;
+  /** Explicit positive `ZLGPU2` pixel-work budget override, strictly bounded by the backend hard cap. */
+  readonly maxPixelWork?: number;
 };
 
 export type GpuCommandSummary = {
   readonly commandCount: number;
   readonly drawCount: number;
+  readonly indexedDrawCount: number;
   readonly passCount: number;
   readonly presentCount: number;
   readonly shaderBytesAdded: number;
   readonly allocatedBytesDelta: number;
   readonly pixelWork: number;
+  readonly pixelWorkBudget: number;
+  readonly streamVersion: 1 | 2;
 };
 
 export type GpuSubmitOptions = {
@@ -237,10 +372,19 @@ export type GpuStreamValidationResult =
   | { readonly ok: true; readonly summary: GpuCommandSummary }
   | { readonly ok: false; readonly code: string; readonly offset: number; readonly message: string };
 
-/** Builder helper for tests and apps constructing valid `ZLGPU1` binary command streams. */
+/** Builder helper for tests and apps constructing valid `ZLGPU1` or `ZLGPU2` binary command streams. */
 export class GpuCommandStreamBuilder {
   private readonly chunks: Uint8Array[] = [];
+  private readonly version: 1 | 2;
   private cmdCount = 0;
+
+  public constructor(version: 1 | 2 = 1) {
+    this.version = version;
+  }
+
+  public static v2(): GpuCommandStreamBuilder {
+    return new GpuCommandStreamBuilder(2);
+  }
 
   private pushU32s(vals: readonly number[]): void {
     const b = new Uint8Array(vals.length * 4);
@@ -323,11 +467,64 @@ export class GpuCommandStreamBuilder {
     return this;
   }
 
+  /** `ZLGPU2`: bind an `INDEX` buffer inside a render pass (`format`: `GPU_INDEX_FMT.U16` or `U32`). */
+  public bindIndexBuffer(resId: number, offset: number, format: number): this {
+    this.cmdCount += 1;
+    this.pushU32s([GPU_CMD_V2.BIND_INDEX_BUFFER, 16, resId, offset, format]);
+    return this;
+  }
+
+  /** `ZLGPU2`: indexed draw inside a render pass using the currently bound index buffer. */
+  public drawIndexed(
+    indexCount: number,
+    instanceCount: number,
+    firstIndex: number,
+    baseVertex: number = 0,
+    firstInstance: number = 0,
+  ): this {
+    this.cmdCount += 1;
+    this.pushU32s([GPU_CMD_V2.DRAW_INDEXED, 24, indexCount, instanceCount, firstIndex, baseVertex, firstInstance]);
+    return this;
+  }
+
+  /** `ZLGPU2`: bind a `UNIFORM` buffer slice (`16 B`-aligned offset, `1..65536 B`) inside a render pass. */
+  public bindUniformBuffer(slot: number, resId: number, offset: number, byteSize: number): this {
+    this.cmdCount += 1;
+    this.pushU32s([GPU_CMD_V2.BIND_UNIFORM_BUFFER, 20, slot, resId, offset, byteSize]);
+    return this;
+  }
+
+  /** `ZLGPU2`: upload texels (`width * height * 4` bytes) to a 2D texture outside a render pass. */
+  public uploadTexture2D(
+    resId: number,
+    dstX: number,
+    dstY: number,
+    width: number,
+    height: number,
+    pixels: Uint8Array,
+  ): this {
+    this.cmdCount += 1;
+    const padded = (pixels.length + 3) & ~3;
+    this.pushU32s([GPU_CMD_V2.UPLOAD_TEXTURE_2D, 28 + padded, resId, dstX, dstY, width, height, pixels.length]);
+    const pay = new Uint8Array(padded);
+    pay.set(pixels, 0);
+    this.chunks.push(pay);
+    return this;
+  }
+
+  /** `ZLGPU2`: bind a sampled 2D texture (`slot` in `0..7`) inside a render pass. */
+  public bindTexture2D(slot: number, resId: number, samplerFlags: number = 0): this {
+    this.cmdCount += 1;
+    this.pushU32s([GPU_CMD_V2.BIND_TEXTURE_2D, 16, slot, resId, samplerFlags]);
+    return this;
+  }
+
   public build(): Uint8Array {
     let bodyLen = 0;
     for (let i = 0; i < this.chunks.length; i++) bodyLen += this.chunks[i]!.length;
     const out = new Uint8Array(GPU_CMD_STREAM_HEADER_BYTES + bodyLen);
-    for (let i = 0; i < GPU_CMD_STREAM_MAGIC.length; i++) out[i] = GPU_CMD_STREAM_MAGIC.charCodeAt(i);
+    const magic = this.version === 2 ? GPU_CMD_STREAM_V2_MAGIC : GPU_CMD_STREAM_MAGIC;
+    for (let i = 0; i < magic.length; i++) out[i] = magic.charCodeAt(i);
     const dv = new DataView(out.buffer);
     dv.setUint32(8, this.cmdCount, true);
     dv.setUint32(12, bodyLen, true);
@@ -340,14 +537,100 @@ export class GpuCommandStreamBuilder {
   }
 }
 
-type ShadowRes = {
+export type GpuShadowResource = {
   readonly kind: GpuResourceKind;
   readonly byteSize: number;
   readonly usage: number;
   readonly width: number;
   readonly height: number;
   readonly fmt: number;
+  readonly data?: Uint8Array;
 };
+
+type GpuVbBinding = {
+  readonly resId: number;
+  readonly offset: number;
+  readonly stride: number;
+};
+
+type GpuIbBinding = {
+  readonly resId: number;
+  readonly offset: number;
+  readonly format: number;
+  readonly elemSize: number;
+};
+
+type GpuUboBinding = {
+  readonly resId: number;
+  readonly offset: number;
+  readonly byteSize: number;
+};
+
+type GpuTexBinding = {
+  readonly resId: number;
+  readonly samplerFlags: number;
+};
+
+type GpuUploadOverlay = {
+  readonly dstOff: number;
+  readonly streamOff: number;
+  readonly byteLen: number;
+};
+
+function matchesMagic(stream: Uint8Array, magic: string): boolean {
+  if (stream.length < magic.length) return false;
+  for (let i = 0; i < magic.length; i++) {
+    if (stream[i] !== magic.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+function validateIndexedVerticesInChunkedOverlays(
+  stream: Uint8Array,
+  backingData: Uint8Array | undefined,
+  overlays: readonly GpuUploadOverlay[] | undefined,
+  byteStart: number,
+  byteEnd: number,
+  elemSize: number,
+  baseVertex: number,
+  minVbVerts: number,
+): boolean {
+  const chunk = new Uint8Array(4096);
+  const chunkDv = new DataView(chunk.buffer);
+  let cur = byteStart;
+  while (cur < byteEnd) {
+    const chunkBytes = Math.min(4096, byteEnd - cur);
+    if (backingData !== undefined) {
+      chunk.set(backingData.subarray(cur, cur + chunkBytes), 0);
+    } else {
+      chunk.fill(0, 0, chunkBytes);
+    }
+    if (overlays !== undefined) {
+      for (let oi = 0; oi < overlays.length; oi++) {
+        const ov = overlays[oi]!;
+        const ovStart = Math.max(cur, ov.dstOff);
+        const ovEnd = Math.min(cur + chunkBytes, ov.dstOff + ov.byteLen);
+        if (ovStart < ovEnd) {
+          const srcOff = ov.streamOff + (ovStart - ov.dstOff);
+          chunk.set(stream.subarray(srcOff, srcOff + (ovEnd - ovStart)), ovStart - cur);
+        }
+      }
+    }
+    if (elemSize === 2) {
+      for (let o = 0; o < chunkBytes; o += 2) {
+        const idx = chunkDv.getUint16(o, true);
+        if (baseVertex + idx >= minVbVerts) return false;
+      }
+    } else {
+      for (let o = 0; o < chunkBytes; o += 4) {
+        const idx = chunkDv.getUint32(o, true);
+        if (baseVertex + idx >= minVbVerts) return false;
+      }
+    }
+    cur += chunkBytes;
+  }
+  return true;
+}
 
 /**
  * Pure atomic whole-stream validator against existing resource state.
@@ -355,21 +638,46 @@ type ShadowRes = {
  */
 export function validateGpuCommandStream(
   stream: Uint8Array,
-  existingResources: ReadonlyMap<number, ShadowRes>,
+  existingResources: ReadonlyMap<number, GpuShadowResource>,
   existingMemBytes: number,
   opts: GpuValidationOptions = {},
 ): GpuStreamValidationResult {
   const maxMem = opts.maxMemBytes ?? GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES;
   const allowShaders = opts.allowUnverifiedShaders === true;
+  const backendKind: GpuBackendKind = opts.backendKind ?? GPU_BACKEND_KIND.NULL;
+  const hardPixelCap = gpuV2HardPixelWorkCap(backendKind);
+
+  if (opts.maxPixelWork !== undefined) {
+    if (!Number.isSafeInteger(opts.maxPixelWork) || opts.maxPixelWork <= 0 || opts.maxPixelWork > hardPixelCap) {
+      return {
+        ok: false,
+        code: "gpu-work-budget-invalid",
+        offset: 0,
+        message: `maxPixelWork ${String(opts.maxPixelWork)} outside valid backend bounds [1, ${String(hardPixelCap)}]`,
+      };
+    }
+  }
 
   if (stream.length < GPU_CMD_STREAM_HEADER_BYTES || stream.length > GPU_LIMITS.MAX_STREAM_BYTES) {
     return { ok: false, code: "gpu-stream-size-invalid", offset: 0, message: `stream length ${String(stream.length)} outside valid bounds` };
   }
-  for (let i = 0; i < GPU_CMD_STREAM_MAGIC.length; i++) {
-    if (stream[i] !== GPU_CMD_STREAM_MAGIC.charCodeAt(i)) {
-      return { ok: false, code: "gpu-stream-bad-magic", offset: 0, message: "missing ZLGPU1 magic header" };
+  let streamVersion: 1 | 2;
+  if (matchesMagic(stream, GPU_CMD_STREAM_MAGIC)) {
+    streamVersion = 1;
+  } else if (matchesMagic(stream, GPU_CMD_STREAM_V2_MAGIC)) {
+    if (opts.allowV2 === false) {
+      return {
+        ok: false,
+        code: "gpu-stream-version-unsupported",
+        offset: 0,
+        message: "ZLGPU2 command stream rejected because allowV2 is disabled",
+      };
     }
+    streamVersion = 2;
+  } else {
+    return { ok: false, code: "gpu-stream-bad-magic", offset: 0, message: "missing ZLGPU1/ZLGPU2 magic header" };
   }
+
   const dv = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
   const declaredCmds = dv.getUint32(8, true);
   const declaredBody = dv.getUint32(12, true);
@@ -380,31 +688,48 @@ export function validateGpuCommandStream(
     return { ok: false, code: "gpu-stream-length-mismatch", offset: 12, message: "stream length disagrees with header body length" };
   }
 
-  const shadow = new Map<number, ShadowRes>(existingResources);
+  const shadow = new Map<number, GpuShadowResource>(existingResources);
+  const createdInStream = new Set<number>();
+  const bufferOverlays = new Map<number, GpuUploadOverlay[]>();
   let curMem = existingMemBytes;
   let inPass = false;
-  // Pixel writes this stream charges to the null backend, checked here so an over-budget stream is
+  let activeTargetId = 0;
+  // Pixel writes this stream charges to the backend, checked here so an over-budget stream is
   // refused before it can modify a resource, the framebuffer, or the presentation counter.
   let pixelWork = 0;
   let passW = 0;
   let passH = 0;
+  let maxPassTargetPixels = 0;
+  const swW = opts.swapchainWidth ?? 0;
+  const swH = opts.swapchainHeight ?? 0;
+  const currentPixelBudget = (): number => {
+    if (streamVersion === 1) return GPU_LIMITS.MAX_PIXEL_WORK_PER_SUBMIT;
+    if (opts.maxPixelWork !== undefined) return opts.maxPixelWork;
+    return computeGpuV2PixelBudget(backendKind, swW, swH, maxPassTargetPixels);
+  };
   const chargeWork = (at: number): { ok: false; code: string; offset: number; message: string } | null => {
     pixelWork += passW * passH;
-    if (pixelWork > GPU_LIMITS.MAX_PIXEL_WORK_PER_SUBMIT) {
+    const budget = currentPixelBudget();
+    if (pixelWork > budget) {
       return {
         ok: false,
         code: "gpu-work-budget-exceeded",
         offset: at,
-        message: `submitted stream charges ${String(pixelWork)} pixel writes, over the ${String(GPU_LIMITS.MAX_PIXEL_WORK_PER_SUBMIT)} budget`,
+        message: `submitted stream charges ${String(pixelWork)} pixel writes, over the ${String(budget)} budget`,
       };
     }
     return null;
   };
   let boundPipeKind = 0;
   let boundPipeId = 0;
-  const boundVbs = new Map<number, { readonly resId: number; readonly offset: number; readonly stride: number }>();
+  const boundVbs = new Map<number, GpuVbBinding>();
+  let boundIb: GpuIbBinding | null = null;
+  const boundUbos = new Map<number, GpuUboBinding>();
+  const boundTextures = new Map<number, GpuTexBinding>();
   let cmdIdx = 0;
   let drawCount = 0;
+  let indexedDrawCount = 0;
+  let totalIndexedVertices = 0;
   let passCount = 0;
   let presentCount = 0;
   let shaderBytesAdded = 0;
@@ -438,6 +763,8 @@ export function validateGpuCommandStream(
       }
       if (curMem + byteLen > maxMem) return { ok: false, code: "gpu-mem-quota-exceeded", offset: pos, message: "GPU memory budget exceeded" };
       shadow.set(resId, { kind: "buffer", byteSize: byteLen, usage, width: 0, height: 0, fmt: 0 });
+      createdInStream.add(resId);
+      bufferOverlays.delete(resId);
       curMem += byteLen;
     } else if (op === GPU_CMD.UPLOAD_BUFFER) {
       if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "UPLOAD_BUFFER forbidden inside render pass" };
@@ -451,6 +778,14 @@ export function validateGpuCommandStream(
       const res = shadow.get(resId);
       if (res === undefined || res.kind !== "buffer") return { ok: false, code: "gpu-resource-unknown", offset: pos, message: `unknown buffer ${String(resId)}` };
       if (dstOff > res.byteSize || byteLen > res.byteSize - dstOff) return { ok: false, code: "gpu-buffer-oob", offset: pos, message: "UPLOAD_BUFFER exceeds buffer bounds" };
+      if (streamVersion >= 2 && byteLen > 0 && (res.usage & GPU_BUF_USAGE.INDEX) !== 0) {
+        let ovs = bufferOverlays.get(resId);
+        if (ovs === undefined) {
+          ovs = [];
+          bufferOverlays.set(resId, ovs);
+        }
+        ovs.push({ dstOff, streamOff: pos + 20, byteLen });
+      }
     } else if (op === GPU_CMD.DESTROY_RESOURCE) {
       if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "DESTROY_RESOURCE forbidden inside render pass" };
       if (payloadBytes !== 8) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "DESTROY_RESOURCE expects 8 B payload" };
@@ -458,6 +793,8 @@ export function validateGpuCommandStream(
       const res = shadow.get(resId);
       if (res === undefined) return { ok: false, code: "gpu-resource-unknown", offset: pos, message: `cannot destroy unknown resource ${String(resId)}` };
       shadow.delete(resId);
+      createdInStream.delete(resId);
+      bufferOverlays.delete(resId);
       curMem = Math.max(0, curMem - res.byteSize);
     } else if (op === GPU_CMD.CREATE_TEXTURE_2D) {
       if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "CREATE_TEXTURE_2D forbidden inside render pass" };
@@ -477,6 +814,7 @@ export function validateGpuCommandStream(
       const byteSize = w * h * 4;
       if (curMem + byteSize > maxMem) return { ok: false, code: "gpu-mem-quota-exceeded", offset: pos, message: "GPU memory budget exceeded" };
       shadow.set(resId, { kind: "texture2d", byteSize, usage: 0, width: w, height: h, fmt });
+      createdInStream.add(resId);
       curMem += byteSize;
     } else if (op === GPU_CMD.CREATE_SHADER_PIPELINE) {
       if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "CREATE_SHADER_PIPELINE forbidden inside render pass" };
@@ -503,6 +841,7 @@ export function validateGpuCommandStream(
       if (shadow.size >= GPU_LIMITS.MAX_RESOURCES) return { ok: false, code: "gpu-resource-quota-exceeded", offset: pos, message: "resource quota exceeded" };
       if (curMem + srcLen > maxMem) return { ok: false, code: "gpu-mem-quota-exceeded", offset: pos, message: "GPU memory budget exceeded by shader pipeline" };
       shadow.set(pipeId, { kind: "pipeline", byteSize: srcLen, usage: stageFlags, width: 0, height: 0, fmt: 0 });
+      createdInStream.add(pipeId);
       curMem += srcLen;
       shaderBytesAdded += srcLen;
     } else if (op === GPU_CMD.BEGIN_PASS) {
@@ -516,14 +855,21 @@ export function validateGpuCommandStream(
           return { ok: false, code: "gpu-texture-fmt-invalid", offset: pos, message: "render pass color target must be BGRA8_UNORM_SRGB or RGBA8_UNORM" };
         }
       }
-      passW = targetId === 0 ? (opts.swapchainWidth ?? 0) : (shadow.get(targetId)!.width as number);
-      passH = targetId === 0 ? (opts.swapchainHeight ?? 0) : (shadow.get(targetId)!.height as number);
+      passW = targetId === 0 ? swW : (shadow.get(targetId)!.width as number);
+      passH = targetId === 0 ? swH : (shadow.get(targetId)!.height as number);
+      if (passW * passH > maxPassTargetPixels) {
+        maxPassTargetPixels = passW * passH;
+      }
       const clearOver = chargeWork(pos);
       if (clearOver !== null) return clearOver;
       inPass = true;
+      activeTargetId = targetId;
       boundPipeKind = 0;
       boundPipeId = 0;
       boundVbs.clear();
+      boundIb = null;
+      boundUbos.clear();
+      boundTextures.clear();
       passCount += 1;
     } else if (op === GPU_CMD.BIND_PIPELINE) {
       if (!inPass) return { ok: false, code: "gpu-cmd-outside-pass", offset: pos, message: "BIND_PIPELINE requires an active render pass" };
@@ -594,10 +940,197 @@ export function validateGpuCommandStream(
       if (!inPass) return { ok: false, code: "gpu-pass-not-active", offset: pos, message: "END_PASS without matching BEGIN_PASS" };
       if (payloadBytes !== 4) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "END_PASS expects 4 B payload" };
       inPass = false;
+      activeTargetId = 0;
+      boundPipeKind = 0;
+      boundPipeId = 0;
+      boundVbs.clear();
+      boundIb = null;
+      boundUbos.clear();
+      boundTextures.clear();
     } else if (op === GPU_CMD.PRESENT_SWAPCHAIN) {
       if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "PRESENT_SWAPCHAIN forbidden inside render pass" };
       if (payloadBytes !== 8) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "PRESENT_SWAPCHAIN expects 8 B payload" };
       presentCount += 1;
+    } else if (op === GPU_CMD_V2.BIND_INDEX_BUFFER) {
+      if (streamVersion < 2) {
+        return { ok: false, code: "gpu-cmd-unknown-opcode", offset: pos, message: `opcode ${String(op)} requires ZLGPU2 stream` };
+      }
+      if (!inPass) return { ok: false, code: "gpu-cmd-outside-pass", offset: pos, message: "BIND_INDEX_BUFFER requires an active render pass" };
+      if (payloadBytes !== 16) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "BIND_INDEX_BUFFER expects 16 B payload" };
+      const resId = dv.getUint32(pos + 8, true);
+      const off = dv.getUint32(pos + 12, true);
+      const fmt = dv.getUint32(pos + 16, true);
+      const elemSize = fmt === GPU_INDEX_FMT.U16 ? 2 : fmt === GPU_INDEX_FMT.U32 ? 4 : 0;
+      const buf = shadow.get(resId);
+      if (
+        elemSize === 0 ||
+        (off & (elemSize - 1)) !== 0 ||
+        buf === undefined ||
+        buf.kind !== "buffer" ||
+        (buf.usage & GPU_BUF_USAGE.INDEX) === 0 ||
+        off >= buf.byteSize
+      ) {
+        return { ok: false, code: "gpu-index-binding-invalid", offset: pos, message: "invalid index buffer binding" };
+      }
+      boundIb = { resId, offset: off, format: fmt, elemSize };
+    } else if (op === GPU_CMD_V2.DRAW_INDEXED) {
+      if (streamVersion < 2) {
+        return { ok: false, code: "gpu-cmd-unknown-opcode", offset: pos, message: `opcode ${String(op)} requires ZLGPU2 stream` };
+      }
+      if (!inPass) return { ok: false, code: "gpu-cmd-outside-pass", offset: pos, message: "DRAW_INDEXED requires an active render pass" };
+      if (boundPipeKind === 0 || boundPipeId === 0) return { ok: false, code: "gpu-no-pipeline-bound", offset: pos, message: "DRAW_INDEXED requires a bound pipeline" };
+      if (boundIb === null) return { ok: false, code: "gpu-no-index-buffer-bound", offset: pos, message: "DRAW_INDEXED requires a bound index buffer" };
+      if (payloadBytes !== 24) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "DRAW_INDEXED expects 24 B payload" };
+      const drawOver = chargeWork(pos);
+      if (drawOver !== null) return drawOver;
+      const indexCount = dv.getUint32(pos + 8, true);
+      const instanceCount = dv.getUint32(pos + 12, true);
+      const firstIndex = dv.getUint32(pos + 16, true);
+      const baseVertex = dv.getUint32(pos + 20, true);
+      const firstInstance = dv.getUint32(pos + 24, true);
+      if (
+        indexCount === 0 ||
+        indexCount > GPU_LIMITS_V2.MAX_INDICES_PER_DRAW ||
+        instanceCount === 0 ||
+        instanceCount > GPU_LIMITS.MAX_INSTANCES_PER_DRAW ||
+        firstIndex > GPU_LIMITS_V2.MAX_INDICES_PER_DRAW ||
+        baseVertex > GPU_LIMITS.MAX_VERTICES_PER_DRAW ||
+        firstInstance > GPU_LIMITS.MAX_INSTANCES_PER_DRAW
+      ) {
+        return { ok: false, code: "gpu-draw-quota-exceeded", offset: pos, message: "DRAW_INDEXED count/offset exceeds quota" };
+      }
+      totalIndexedVertices += indexCount;
+      if (totalIndexedVertices > GPU_LIMITS_V2.MAX_INDICES_PER_SUBMIT) {
+        return { ok: false, code: "gpu-draw-quota-exceeded", offset: pos, message: "indexed draw total indices exceed per-submit quota" };
+      }
+      const ibBuf = shadow.get(boundIb.resId);
+      const indexByteStart = boundIb.offset + firstIndex * boundIb.elemSize;
+      const indexByteEnd = indexByteStart + indexCount * boundIb.elemSize;
+      if (ibBuf === undefined || indexByteEnd > ibBuf.byteSize) {
+        return {
+          ok: false,
+          code: "gpu-index-oob",
+          offset: pos,
+          message: `DRAW_INDEXED index range [${String(firstIndex)}, ${String(firstIndex + indexCount)}) * ${String(boundIb.elemSize)} + ${String(boundIb.offset)} exceeds bound index buffer ${String(boundIb.resId)} (${String(ibBuf?.byteSize ?? 0)} B)`,
+        };
+      }
+      if (boundVbs.size > 0) {
+        let minVbVerts = Number.MAX_SAFE_INTEGER;
+        for (const [, vb] of boundVbs) {
+          const vBuf = shadow.get(vb.resId);
+          if (vBuf === undefined || vb.offset >= vBuf.byteSize) {
+            return { ok: false, code: "gpu-vertex-oob", offset: pos, message: `DRAW_INDEXED bound vertex buffer ${String(vb.resId)} out of bounds` };
+          }
+          const vertsCap = Math.floor((vBuf.byteSize - vb.offset) / vb.stride);
+          if (baseVertex >= vertsCap) {
+            return {
+              ok: false,
+              code: "gpu-vertex-oob",
+              offset: pos,
+              message: `DRAW_INDEXED baseVertex ${String(baseVertex)} exceeds bound vertex buffer ${String(vb.resId)} capacity (${String(vertsCap)} vertices)`,
+            };
+          }
+          if (vertsCap < minVbVerts) minVbVerts = vertsCap;
+        }
+        if (ibBuf.data !== undefined || createdInStream.has(boundIb.resId)) {
+          const okVerts = validateIndexedVerticesInChunkedOverlays(
+            stream,
+            ibBuf.data,
+            bufferOverlays.get(boundIb.resId),
+            indexByteStart,
+            indexByteEnd,
+            boundIb.elemSize,
+            baseVertex,
+            minVbVerts,
+          );
+          if (!okVerts) {
+            return {
+              ok: false,
+              code: "gpu-vertex-oob",
+              offset: pos,
+              message: `DRAW_INDEXED references a vertex index exceeding bound vertex buffer capacity (${String(minVbVerts)} vertices)`,
+            };
+          }
+        }
+      }
+      drawCount += 1;
+      indexedDrawCount += 1;
+      if (drawCount > GPU_LIMITS.MAX_DRAWS_PER_SUBMIT) {
+        return { ok: false, code: "gpu-draw-quota-exceeded", offset: pos, message: "draw count exceeds per-submit quota" };
+      }
+    } else if (op === GPU_CMD_V2.BIND_UNIFORM_BUFFER) {
+      if (streamVersion < 2) {
+        return { ok: false, code: "gpu-cmd-unknown-opcode", offset: pos, message: `opcode ${String(op)} requires ZLGPU2 stream` };
+      }
+      if (!inPass) return { ok: false, code: "gpu-cmd-outside-pass", offset: pos, message: "BIND_UNIFORM_BUFFER requires an active render pass" };
+      if (payloadBytes !== 20) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "BIND_UNIFORM_BUFFER expects 20 B payload" };
+      const slot = dv.getUint32(pos + 8, true);
+      const resId = dv.getUint32(pos + 12, true);
+      const off = dv.getUint32(pos + 16, true);
+      const byteSize = dv.getUint32(pos + 20, true);
+      const buf = shadow.get(resId);
+      if (
+        slot >= GPU_LIMITS_V2.MAX_UNIFORM_SLOTS ||
+        byteSize === 0 ||
+        byteSize > GPU_LIMITS_V2.MAX_UNIFORM_BIND_BYTES ||
+        (off & (GPU_LIMITS_V2.UNIFORM_OFFSET_ALIGN - 1)) !== 0 ||
+        buf === undefined ||
+        buf.kind !== "buffer" ||
+        (buf.usage & GPU_BUF_USAGE.UNIFORM) === 0 ||
+        off > buf.byteSize ||
+        byteSize > buf.byteSize - off
+      ) {
+        return { ok: false, code: "gpu-uniform-binding-invalid", offset: pos, message: "invalid uniform buffer binding" };
+      }
+      boundUbos.set(slot, { resId, offset: off, byteSize });
+    } else if (op === GPU_CMD_V2.UPLOAD_TEXTURE_2D) {
+      if (streamVersion < 2) {
+        return { ok: false, code: "gpu-cmd-unknown-opcode", offset: pos, message: `opcode ${String(op)} requires ZLGPU2 stream` };
+      }
+      if (inPass) return { ok: false, code: "gpu-cmd-in-pass", offset: pos, message: "UPLOAD_TEXTURE_2D forbidden inside render pass" };
+      if (payloadBytes < 28) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "UPLOAD_TEXTURE_2D truncated" };
+      const resId = dv.getUint32(pos + 8, true);
+      const dstX = dv.getUint32(pos + 12, true);
+      const dstY = dv.getUint32(pos + 16, true);
+      const w = dv.getUint32(pos + 20, true);
+      const h = dv.getUint32(pos + 24, true);
+      const byteLen = dv.getUint32(pos + 28, true);
+      const res = shadow.get(resId);
+      if (res === undefined || res.kind !== "texture2d") {
+        return { ok: false, code: "gpu-resource-unknown", offset: pos, message: `unknown texture ${String(resId)}` };
+      }
+      if (w === 0 || h === 0 || w > res.width || h > res.height || dstX > res.width - w || dstY > res.height - h) {
+        return { ok: false, code: "gpu-texture-oob", offset: pos, message: "UPLOAD_TEXTURE_2D region exceeds texture bounds" };
+      }
+      const needBytes = w * h * 4;
+      if (byteLen > GPU_LIMITS.MAX_STREAM_BYTES || byteLen !== needBytes || payloadBytes !== 28 + byteLen) {
+        return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "UPLOAD_TEXTURE_2D payload length mismatch" };
+      }
+    } else if (op === GPU_CMD_V2.BIND_TEXTURE_2D) {
+      if (streamVersion < 2) {
+        return { ok: false, code: "gpu-cmd-unknown-opcode", offset: pos, message: `opcode ${String(op)} requires ZLGPU2 stream` };
+      }
+      if (!inPass) return { ok: false, code: "gpu-cmd-outside-pass", offset: pos, message: "BIND_TEXTURE_2D requires an active render pass" };
+      if (payloadBytes !== 16) return { ok: false, code: "gpu-cmd-length-invalid", offset: pos, message: "BIND_TEXTURE_2D expects 16 B payload" };
+      const slot = dv.getUint32(pos + 8, true);
+      const resId = dv.getUint32(pos + 12, true);
+      const samplerFlags = dv.getUint32(pos + 16, true);
+      if (slot >= GPU_LIMITS_V2.MAX_TEXTURE_SLOTS || (samplerFlags & ~GPU_SAMPLER_FLAGS.ALL_MASK) !== 0) {
+        return { ok: false, code: "gpu-texture-binding-invalid", offset: pos, message: "invalid texture slot or sampler flags" };
+      }
+      const tex = shadow.get(resId);
+      if (tex === undefined || tex.kind !== "texture2d") {
+        return { ok: false, code: "gpu-texture-binding-invalid", offset: pos, message: `unknown texture ${String(resId)}` };
+      }
+      if (activeTargetId !== 0 && resId === activeTargetId) {
+        return {
+          ok: false,
+          code: "gpu-texture-target-hazard",
+          offset: pos,
+          message: `texture ${String(resId)} cannot be sampled while bound as active render pass color target`,
+        };
+      }
+      boundTextures.set(slot, { resId, samplerFlags });
     } else {
       return { ok: false, code: "gpu-cmd-unknown-opcode", offset: pos, message: `unknown GPU command opcode ${String(op)}` };
     }
@@ -615,11 +1148,14 @@ export function validateGpuCommandStream(
     summary: {
       commandCount: cmdIdx,
       drawCount,
+      indexedDrawCount,
       passCount,
       presentCount,
       shaderBytesAdded,
       allocatedBytesDelta: curMem - existingMemBytes,
       pixelWork,
+      pixelWorkBudget: currentPixelBudget(),
+      streamVersion,
     },
   };
 }
@@ -748,15 +1284,91 @@ export class GpuNullBackend {
     if (this.deviceLost) {
       return { ok: false, code: "gpu-device-lost", offset: 0, message: "GPU device is lost; call resetAfterDeviceLoss()" };
     }
-    const shadow = new Map<number, ShadowRes>();
+    const shadow = new Map<number, GpuShadowResource>();
     for (const [id, r] of this.resources) {
-      shadow.set(id, { kind: r.kind, byteSize: r.byteSize, usage: r.usage, width: r.width, height: r.height, fmt: r.fmt });
+      shadow.set(id, { kind: r.kind, byteSize: r.byteSize, usage: r.usage, width: r.width, height: r.height, fmt: r.fmt, data: r.data });
     }
     return validateGpuCommandStream(stream, shadow, this.liveMemBytes, {
       ...this.opts,
       swapchainWidth: this.swapchainW,
       swapchainHeight: this.swapchainH,
     });
+  }
+
+  private renderDrawToTarget(
+    activeTarget: Uint8Array,
+    activeW: number,
+    activeH: number,
+    activeFmt: number,
+    baseSeed: number,
+    boundUbos: readonly (GpuUboBinding | null)[],
+    boundTextures: readonly (GpuTexBinding | null)[],
+  ): void {
+    let seed = baseSeed >>> 0;
+    for (let s = 0; s < GPU_LIMITS_V2.MAX_UNIFORM_SLOTS; s++) {
+      const ubo = boundUbos[s];
+      if (ubo === null || ubo === undefined) continue;
+      const buf = this.resources.get(ubo.resId)!;
+      const d = buf.data;
+      const off = ubo.offset;
+      const word0 =
+        ubo.byteSize >= 4
+          ? ((d[off]! | (d[off + 1]! << 8) | (d[off + 2]! << 16) | (d[off + 3]! << 24)) >>> 0)
+          : d[off]!;
+      seed = (seed + Math.imul(s + 1, 131) + Math.imul(ubo.resId, 19) + ubo.offset + ubo.byteSize + word0) >>> 0;
+    }
+    for (let s = 0; s < GPU_LIMITS_V2.MAX_TEXTURE_SLOTS; s++) {
+      const tb = boundTextures[s];
+      if (tb === null || tb === undefined) continue;
+      const tex = this.resources.get(tb.resId)!;
+      const td = tex.data;
+      const tex0 = (td[0]! | (td[1]! << 8) | (td[2]! << 16) | (td[3]! << 24)) >>> 0;
+      seed = (seed + Math.imul(s + 1, 257) + Math.imul(tb.resId, 23) + Math.imul(tb.samplerFlags, 11) + tex0) >>> 0;
+    }
+
+    const isRgba = activeFmt === GPU_TEX_FMT.RGBA8_UNORM;
+    const seed3 = Math.imul(seed, 3) >>> 0;
+    const slot0Bind = boundTextures[0] ?? null;
+    if (slot0Bind === null) {
+      // Deterministic non-blank animated pattern honoring target channel order (`RGBA8` vs `BGRA8`)!
+      for (let y = 0; y < activeH; y++) {
+        for (let x = 0; x < activeW; x++) {
+          const p = (y * activeW + x) * 4;
+          const b = (x * 4 + seed) & 0xff;
+          const g = (y * 4 + seed3) & 0xff;
+          const r = ((x ^ y) * 5 + seed) & 0xff;
+          activeTarget[p] = isRgba ? r : b;
+          activeTarget[p + 1] = g;
+          activeTarget[p + 2] = isRgba ? b : r;
+          activeTarget[p + 3] = 0xff;
+        }
+      }
+      return;
+    }
+
+    const tex0Res = this.resources.get(slot0Bind.resId)!;
+    const tw = tex0Res.width;
+    const th = tex0Res.height;
+    const td = tex0Res.data;
+    const texIsRgba = tex0Res.fmt === GPU_TEX_FMT.RGBA8_UNORM;
+    for (let y = 0; y < activeH; y++) {
+      const ty = y % th;
+      for (let x = 0; x < activeW; x++) {
+        const tx = x % tw;
+        const tp = (ty * tw + tx) * 4;
+        const tr = texIsRgba ? td[tp]! : td[tp + 2]!;
+        const tg = td[tp + 1]!;
+        const tb = texIsRgba ? td[tp + 2]! : td[tp]!;
+        const p = (y * activeW + x) * 4;
+        const b = (tb ^ ((x * 4 + seed) & 0xff)) & 0xff;
+        const g = (tg ^ ((y * 4 + seed3) & 0xff)) & 0xff;
+        const r = (tr ^ (((x ^ y) * 5 + seed) & 0xff)) & 0xff;
+        activeTarget[p] = isRgba ? r : b;
+        activeTarget[p + 1] = g;
+        activeTarget[p + 2] = isRgba ? b : r;
+        activeTarget[p + 3] = 0xff;
+      }
+    }
   }
 
   public submit(stream: Uint8Array, submitOpts: GpuSubmitOptions = {}): GpuSubmitOutcome {
@@ -772,6 +1384,9 @@ export class GpuNullBackend {
     let activeFmt: number = GPU_TEX_FMT.BGRA8_UNORM_SRGB;
     let boundPipeKind = 0;
     let boundPipeId = 0;
+    let boundIb: GpuIbBinding | null = null;
+    const boundUbos: (GpuUboBinding | null)[] = new Array<GpuUboBinding | null>(GPU_LIMITS_V2.MAX_UNIFORM_SLOTS).fill(null);
+    const boundTextures: (GpuTexBinding | null)[] = new Array<GpuTexBinding | null>(GPU_LIMITS_V2.MAX_TEXTURE_SLOTS).fill(null);
 
     while (pos < stream.length) {
       const op = dv.getUint32(pos, true);
@@ -812,6 +1427,19 @@ export class GpuNullBackend {
         this.resources.set(id, { id, kind: "pipeline", byteSize: len, usage: stage, width: 0, height: 0, fmt: 0, data: src });
         this.liveMemBytes += len;
         this.totalShaderBytes += len;
+      } else if (op === GPU_CMD_V2.UPLOAD_TEXTURE_2D) {
+        const id = dv.getUint32(pos + 8, true);
+        const dstX = dv.getUint32(pos + 12, true);
+        const dstY = dv.getUint32(pos + 16, true);
+        const w = dv.getUint32(pos + 20, true);
+        const h = dv.getUint32(pos + 24, true);
+        const t = this.resources.get(id)!;
+        const rowBytes = w * 4;
+        for (let row = 0; row < h; row++) {
+          const srcOff = pos + 32 + row * rowBytes;
+          const dstOff = ((dstY + row) * t.width + dstX) * 4;
+          t.data.set(stream.subarray(srcOff, srcOff + rowBytes), dstOff);
+        }
       } else if (op === GPU_CMD.BEGIN_PASS) {
         const tid = dv.getUint32(pos + 8, true);
         const clear = dv.getUint32(pos + 12, true);
@@ -828,6 +1456,11 @@ export class GpuNullBackend {
           activeH = t.height;
           activeFmt = t.fmt;
         }
+        boundPipeKind = 0;
+        boundPipeId = 0;
+        boundIb = null;
+        for (let s = 0; s < GPU_LIMITS_V2.MAX_UNIFORM_SLOTS; s++) boundUbos[s] = null;
+        for (let s = 0; s < GPU_LIMITS_V2.MAX_TEXTURE_SLOTS; s++) boundTextures[s] = null;
         // `clear` is canonical `0xAARRGGBB`; store bytes in the target's exact channel order!
         const b = clear & 0xff;
         const g = (clear >>> 8) & 0xff;
@@ -843,23 +1476,61 @@ export class GpuNullBackend {
       } else if (op === GPU_CMD.BIND_PIPELINE) {
         boundPipeKind = dv.getUint32(pos + 8, true);
         boundPipeId = dv.getUint32(pos + 12, true);
+      } else if (op === GPU_CMD_V2.BIND_INDEX_BUFFER) {
+        const resId = dv.getUint32(pos + 8, true);
+        const off = dv.getUint32(pos + 12, true);
+        const fmt = dv.getUint32(pos + 16, true);
+        boundIb = { resId, offset: off, format: fmt, elemSize: fmt === GPU_INDEX_FMT.U16 ? 2 : 4 };
+      } else if (op === GPU_CMD_V2.BIND_UNIFORM_BUFFER) {
+        const slot = dv.getUint32(pos + 8, true);
+        const resId = dv.getUint32(pos + 12, true);
+        const off = dv.getUint32(pos + 16, true);
+        const byteSize = dv.getUint32(pos + 20, true);
+        boundUbos[slot] = { resId, offset: off, byteSize };
+      } else if (op === GPU_CMD_V2.BIND_TEXTURE_2D) {
+        const slot = dv.getUint32(pos + 8, true);
+        const resId = dv.getUint32(pos + 12, true);
+        const samplerFlags = dv.getUint32(pos + 16, true);
+        boundTextures[slot] = { resId, samplerFlags };
       } else if (op === GPU_CMD.DRAW) {
         const vCount = dv.getUint32(pos + 8, true);
-        const frameSeed = (this.framesPresented + 1) * 31 + boundPipeKind * 17 + boundPipeId * 7 + vCount;
-        const isRgba = activeFmt === GPU_TEX_FMT.RGBA8_UNORM;
-        // Deterministic non-blank animated pattern honoring target channel order (`RGBA8` vs `BGRA8`)!
-        for (let y = 0; y < activeH; y++) {
-          for (let x = 0; x < activeW; x++) {
-            const p = (y * activeW + x) * 4;
-            const b = (x * 4 + frameSeed) & 0xff;
-            const g = (y * 4 + frameSeed * 3) & 0xff;
-            const r = ((x ^ y) * 5 + frameSeed) & 0xff;
-            activeTarget[p] = isRgba ? r : b;
-            activeTarget[p + 1] = g;
-            activeTarget[p + 2] = isRgba ? b : r;
-            activeTarget[p + 3] = 0xff;
-          }
-        }
+        const frameSeed =
+          (Math.imul(this.framesPresented + 1, 31) + Math.imul(boundPipeKind, 17) + Math.imul(boundPipeId, 7) + vCount) >>> 0;
+        this.renderDrawToTarget(activeTarget, activeW, activeH, activeFmt, frameSeed, boundUbos, boundTextures);
+      } else if (op === GPU_CMD_V2.DRAW_INDEXED) {
+        const indexCount = dv.getUint32(pos + 8, true);
+        const firstIndex = dv.getUint32(pos + 16, true);
+        const baseVertex = dv.getUint32(pos + 20, true);
+        const firstInstance = dv.getUint32(pos + 24, true);
+        const ib = boundIb!;
+        const ibRes = this.resources.get(ib.resId)!;
+        const idxOff = ib.offset + firstIndex * ib.elemSize;
+        const idx0 =
+          ib.elemSize === 2
+            ? ((ibRes.data[idxOff]! | (ibRes.data[idxOff + 1]! << 8)) >>> 0)
+            : ((ibRes.data[idxOff]! |
+                (ibRes.data[idxOff + 1]! << 8) |
+                (ibRes.data[idxOff + 2]! << 16) |
+                (ibRes.data[idxOff + 3]! << 24)) >>>
+              0);
+        const frameSeed =
+          (Math.imul(this.framesPresented + 1, 31) +
+            Math.imul(boundPipeKind, 17) +
+            Math.imul(boundPipeId, 7) +
+            Math.imul(indexCount, 3) +
+            Math.imul(firstIndex, 5) +
+            Math.imul(baseVertex, 13) +
+            Math.imul(firstInstance, 29) +
+            Math.imul(idx0, 41) +
+            Math.imul(ib.format, 53)) >>>
+          0;
+        this.renderDrawToTarget(activeTarget, activeW, activeH, activeFmt, frameSeed, boundUbos, boundTextures);
+      } else if (op === GPU_CMD.END_PASS) {
+        boundPipeKind = 0;
+        boundPipeId = 0;
+        boundIb = null;
+        for (let s = 0; s < GPU_LIMITS_V2.MAX_UNIFORM_SLOTS; s++) boundUbos[s] = null;
+        for (let s = 0; s < GPU_LIMITS_V2.MAX_TEXTURE_SLOTS; s++) boundTextures[s] = null;
       } else if (op === GPU_CMD.PRESENT_SWAPCHAIN) {
         this.framesPresented += 1;
       }
