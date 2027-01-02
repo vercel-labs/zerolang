@@ -10,6 +10,7 @@ import { isProofTarget, type ProofTarget } from "../../arch/targets.ts";
 import { parseJson, type JsonValue } from "../../catalog/json.ts";
 import { ARM64_FORBIDDEN_REGS, ARM64_REG32, ARM64_REG64 } from "../../verify/isa-arm64.ts";
 import { parseExprForHints, parseExprForHintsAnySort } from "./schema.ts";
+import type { FpEnvAssumption } from "./fp-smt.ts";
 import type { RoutineSpec, SpecExpr, SpecLet, SpecSort, U65 } from "./types.ts";
 
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
@@ -77,6 +78,10 @@ export type NativeHoareCalleeSummary = {
     readonly windowBytes: number;
     readonly writable: boolean;
   } | null;
+  /** Explicit attestation of whether the proved callee depends on the FP control environment (omitted = unknown, checked conservatively). */
+  fpEnvDependent?: boolean;
+  /** Explicit FP environment under which the callee proof was established (defaults to `spec.fpEnv` or target default). */
+  fpEnv?: FpEnvAssumption | null;
 };
 
 /** Verified callee summary bound to a relative call or tail-call branch offset (populated only after proving the callee). */

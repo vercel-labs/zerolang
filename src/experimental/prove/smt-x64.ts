@@ -53,7 +53,7 @@ import {
   isTrivialTwoWayTautology,
   tryHoistGuardedMemStore,
 } from "./cfg-merge.ts";
-import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import { DEFAULT_X64_FP_ENV, fpNanBvConstraint, lowerFpSpecExprToSmt, type FpEnvAssumption } from "./fp-smt.ts";
 import type { FpRoundingMode } from "./fp-ieee.ts";
 import { isX64FpMnemonic, stepX64FpInsn } from "./smt-fp-native.ts";
 import { buildUnrolledFoldChainParts } from "./unrolled-fold-split.ts";
@@ -2332,6 +2332,211 @@ function parseVecRegIndex(name: string): number {
  * `ensures` (including `frame_outside`, `mem_unchanged_all`, quantifiers, FP, and folds)
  * guarded by the call's preconditions inside an isolated callee frame.
  */
+function isValidX64FpEnv(env: FpEnvAssumption): boolean {
+  if (env.register !== "MXCSR") return false;
+  const rm = env.rounding_mode;
+  if (rm !== "RNE" && rm !== "RTP" && rm !== "RTN" && rm !== "RTZ") return false;
+  if (
+    typeof env.flush_to_zero !== "boolean" ||
+    typeof env.denormals_are_zero !== "boolean" ||
+    typeof env.exceptions_masked !== "boolean"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function fpEnvsEqual(a: FpEnvAssumption, b: FpEnvAssumption): boolean {
+  return (
+    a.register === b.register &&
+    a.rounding_mode === b.rounding_mode &&
+    a.flush_to_zero === b.flush_to_zero &&
+    a.denormals_are_zero === b.denormals_are_zero &&
+    a.exceptions_masked === b.exceptions_masked
+  );
+}
+
+function specExprUsesFp(expr: SpecExpr): boolean {
+  if (
+    expr.op === "fp_bin" ||
+    expr.op === "fp_fma" ||
+    expr.op === "fp_un" ||
+    expr.op === "fp_cmp" ||
+    expr.op === "fp_pred" ||
+    expr.op === "fp_cast" ||
+    expr.op === "vec4f_lane"
+  ) {
+    return true;
+  }
+  if (expr.op === "lit") return expr.sort === "f32" || expr.sort === "f64" || expr.sort === "vec4f";
+  if (expr.op === "not" || expr.op === "bitnot" || expr.op === "zext" || expr.op === "sext" || expr.op === "trunc") {
+    return specExprUsesFp(expr.x);
+  }
+  if (expr.op === "and" || expr.op === "or") {
+    for (let i = 0; i < expr.args.length; i++) {
+      if (specExprUsesFp(expr.args[i] as SpecExpr)) return true;
+    }
+    return false;
+  }
+  if (expr.op === "ite") {
+    return specExprUsesFp(expr.cond) || specExprUsesFp(expr.thenExpr) || specExprUsesFp(expr.elseExpr);
+  }
+  if (expr.op === "cmp" || expr.op === "bin") {
+    return specExprUsesFp(expr.a) || specExprUsesFp(expr.b);
+  }
+  if (expr.op === "load") return specExprUsesFp(expr.off);
+  if (expr.op === "quant") {
+    return specExprUsesFp(expr.lo) || specExprUsesFp(expr.hi) || specExprUsesFp(expr.body);
+  }
+  if (expr.op === "fold_at") return specExprUsesFp(expr.index);
+  if (expr.op === "frame_outside") return specExprUsesFp(expr.off) || specExprUsesFp(expr.len);
+  if (expr.op === "vec_broadcast_eq") return specExprUsesFp(expr.value);
+  return false;
+}
+
+function routineSpecUsesFp(sp: RoutineSpec): boolean {
+  if (sp.fpEnv !== undefined && sp.fpEnv !== null) return true;
+  for (let i = 0; i < sp.params.length; i++) {
+    if ((sp.params[i] as SpecParam).kind === "float") return true;
+  }
+  for (let i = 0; i < sp.returns.length; i++) {
+    const s = (sp.returns[i] as SpecResult).sort;
+    if (s === "f32" || s === "f64" || s === "vec4f") return true;
+  }
+  for (let i = 0; i < sp.lets.length; i++) {
+    const l = sp.lets[i] as (typeof sp.lets)[number];
+    if (l.sort === "f32" || l.sort === "f64" || l.sort === "vec4f" || specExprUsesFp(l.expr)) return true;
+  }
+  for (let i = 0; i < sp.requires.length; i++) {
+    if (specExprUsesFp(sp.requires[i] as SpecExpr)) return true;
+  }
+  for (let i = 0; i < sp.ensures.length; i++) {
+    if (specExprUsesFp(sp.ensures[i] as SpecExpr)) return true;
+  }
+  return false;
+}
+
+function checkX64CalleeFpEnvCompatibility(
+  callerSpec: RoutineSpec,
+  summary: CalleeSummaryHint,
+  activeRm: FpRoundingMode | undefined,
+  allowX64Fp: boolean,
+): { ok: true } | { ok: false; code: string; message: string } {
+  if (callerSpec.fpEnv !== undefined && callerSpec.fpEnv !== null && !isValidX64FpEnv(callerSpec.fpEnv)) {
+    return {
+      ok: false,
+      code: "prove-fp-env-mismatch",
+      message: `caller declares unsupported x86-64 FP environment (register=${String(callerSpec.fpEnv.register)}, rounding_mode=${String(callerSpec.fpEnv.rounding_mode)})`,
+    };
+  }
+  const callerFpEnv: FpEnvAssumption = callerSpec.fpEnv ?? DEFAULT_X64_FP_ENV;
+
+  const hoare = summary.hoare;
+  if (hoare !== undefined) {
+    const cSpec = hoare.spec;
+    if (cSpec.fpEnv !== undefined && cSpec.fpEnv !== null && !isValidX64FpEnv(cSpec.fpEnv)) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} declares unsupported x86-64 FP environment (register=${String(cSpec.fpEnv.register)}, rounding_mode=${String(cSpec.fpEnv.rounding_mode)})`,
+      };
+    }
+    if (hoare.fpEnv !== undefined && hoare.fpEnv !== null && !isValidX64FpEnv(hoare.fpEnv)) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} summary carries unsupported x86-64 FP environment (register=${String(hoare.fpEnv.register)}, rounding_mode=${String(hoare.fpEnv.rounding_mode)})`,
+      };
+    }
+    if (
+      hoare.fpEnv !== undefined &&
+      hoare.fpEnv !== null &&
+      cSpec.fpEnv !== undefined &&
+      cSpec.fpEnv !== null &&
+      !fpEnvsEqual(hoare.fpEnv, cSpec.fpEnv)
+    ) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} summary FP environment (${hoare.fpEnv.rounding_mode}) disagrees with callee spec FP environment (${cSpec.fpEnv.rounding_mode})`,
+      };
+    }
+    const calleeSpecUsesFp =
+      (hoare.fpEnv !== undefined && hoare.fpEnv !== null) || routineSpecUsesFp(cSpec);
+    if ((calleeSpecUsesFp || hoare.fpEnvDependent === true) && !allowX64Fp) {
+      return {
+        ok: false,
+        code: "prove-fp-refused",
+        message: `callee at ${String(summary.target)} uses floating-point semantics, which is refused under fpModel='refuse'`,
+      };
+    }
+    if (hoare.fpEnvDependent === false && !calleeSpecUsesFp) {
+      return { ok: true };
+    }
+    // Enforce exact FP-environment match whenever the callee uses FP OR its FP-environment
+    // dependence is unattested (`fpEnvDependent === undefined`), failing closed on any mismatch.
+    const calleeFpEnv: FpEnvAssumption = hoare.fpEnv ?? cSpec.fpEnv ?? DEFAULT_X64_FP_ENV;
+    if (
+      calleeFpEnv.flush_to_zero !== false ||
+      calleeFpEnv.denormals_are_zero !== false ||
+      calleeFpEnv.exceptions_masked !== true
+    ) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} FP environment requires IEEE non-flushing masked-exception MXCSR mode`,
+      };
+    }
+    if (
+      !fpEnvsEqual(callerFpEnv, calleeFpEnv) ||
+      (activeRm !== undefined && activeRm !== calleeFpEnv.rounding_mode)
+    ) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} FP environment (${calleeFpEnv.rounding_mode}, ftz=${String(calleeFpEnv.flush_to_zero)}, daz=${String(calleeFpEnv.denormals_are_zero)}, masked=${String(calleeFpEnv.exceptions_masked)}) does not match caller FP environment (${activeRm ?? callerFpEnv.rounding_mode}, ftz=${String(callerFpEnv.flush_to_zero)}, daz=${String(callerFpEnv.denormals_are_zero)}, masked=${String(callerFpEnv.exceptions_masked)})`,
+      };
+    }
+    return { ok: true };
+  }
+
+  let legacyUsesFp = false;
+  for (let i = 0; i < summary.requires.length; i++) {
+    if (specExprUsesFp(summary.requires[i] as SpecExpr)) {
+      legacyUsesFp = true;
+      break;
+    }
+  }
+  if (!legacyUsesFp) {
+    for (let i = 0; i < summary.ensures.length; i++) {
+      if (specExprUsesFp(summary.ensures[i] as SpecExpr)) {
+        legacyUsesFp = true;
+        break;
+      }
+    }
+  }
+  if (legacyUsesFp) {
+    if (!allowX64Fp) {
+      return {
+        ok: false,
+        code: "prove-fp-refused",
+        message: `callee at ${String(summary.target)} uses floating-point semantics, which is refused under fpModel='refuse'`,
+      };
+    }
+    if (
+      !fpEnvsEqual(callerFpEnv, DEFAULT_X64_FP_ENV) ||
+      (activeRm !== undefined && activeRm !== DEFAULT_X64_FP_ENV.rounding_mode)
+    ) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} legacy FP summary lacks explicit FP environment matching caller (${activeRm ?? callerFpEnv.rounding_mode})`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
 function applyX64HoareCalleeSummary(
   st: SymState,
   summary: CalleeSummaryHint,
@@ -2344,6 +2549,8 @@ function applyX64HoareCalleeSummary(
   if (hoare === undefined) {
     return { ok: false, code: "prove-lower-error", message: "missing Hoare summary payload" };
   }
+  const fpCompat = checkX64CalleeFpEnvCompatibility(baseCtx.spec, summary, st.fpRoundingMode, true);
+  if (!fpCompat.ok) return fpCompat;
   const cSpec = hoare.spec;
   const cHints = hoare.hints;
   const cBindings = buildBindings(cSpec, cHints);
@@ -5750,9 +5957,10 @@ function mergeX64Bucket(
   const keyOrder: string[] = [];
   for (let i = 0; i < states.length; i++) {
     const s = states[i] as SymState;
+    const exitKey = s.loc.kind === "returned" ? (s.loc.exitedViaCall === true ? "call" : "ret") : "at";
     const key = s.overApproximated
       ? "approx:" + String(i)
-      : String(s.vecBits) + ":" + (s.vecs !== null ? "1" : "0") + ":" + (s.kregs !== null ? "1" : "0") + ":" + (s.fpRoundingMode ?? "");
+      : exitKey + ":" + String(s.vecBits) + ":" + (s.vecs !== null ? "1" : "0") + ":" + (s.kregs !== null ? "1" : "0") + ":" + (s.fpRoundingMode ?? "");
     let grp = byKey.get(key);
     if (grp === undefined) {
       grp = [s];
@@ -11975,11 +12183,21 @@ export function emitX64ProofVcs(
     return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
   }
 
+  if (spec.fpEnv !== undefined && spec.fpEnv !== null && !isValidX64FpEnv(spec.fpEnv)) {
+    return {
+      ok: false,
+      code: "prove-fp-env-mismatch",
+      message: `caller declares unsupported x86-64 FP environment (register=${String(spec.fpEnv.register)}, rounding_mode=${String(spec.fpEnv.rounding_mode)})`,
+    };
+  }
+  const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
   let calleeCtx: CalleeExecCtx | null = null;
   if (hints !== null && hints.calleeSummaries !== undefined && hints.calleeSummaries.length > 0) {
     const byTarget = new Map<number, CalleeSummaryHint>();
     for (let i = 0; i < hints.calleeSummaries.length; i++) {
       const cs = hints.calleeSummaries[i] as CalleeSummaryHint;
+      const fpCompat = checkX64CalleeFpEnvCompatibility(spec, cs, activeFpRm, allowX64Fp);
+      if (!fpCompat.ok) return fpCompat;
       byTarget.set(cs.target, cs);
     }
     calleeCtx = { byTarget, baseCtx: ctxBase, preCallSink: [] };
@@ -12026,7 +12244,6 @@ export function emitX64ProofVcs(
     entry.st.isPie = smtJtCtx.isPie;
   }
   if (roTableLemmas.length > 0) entry.st.roTableLemmas = roTableLemmas;
-  const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
   entry.st.fpRoundingMode = activeFpRm;
   const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, fpDecodedByOffset);
   if (!entryRun.ok) return entryRun;

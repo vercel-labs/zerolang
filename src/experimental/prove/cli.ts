@@ -1785,6 +1785,8 @@ function proveVerifiedCallee(
           spec: cParsedSpec.spec,
           hints: cHints,
           callerStackWindow: calleeCallerStackWindow,
+          fpEnvDependent: calleeFpEnvDependent,
+          fpEnv: calleeFpEnvDependent ? (cParsedSpec.spec.fpEnv ?? defaultFpEnvForTarget(calleeTargetArch)) : null,
         },
       },
     };
