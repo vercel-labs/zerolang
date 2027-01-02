@@ -635,14 +635,9 @@ function readMemoryLimits(cur: Cursor, allowMemory64: boolean, allowThreads: boo
     if (max.ok === false) return max;
     return { ok: true, value: { min: min.value, max: max.value, minHi: 0, maxHi: 0, memory64: false, shared: false } };
   }
-  if (fl === 0x02 || fl === 0x03) {
+  if (allowThreads && fl === 0x03) {
     const min = readU32(cur);
     if (min.ok === false) return min;
-    if (fl === 0x02) {
-      // Shared memory with no maximum
-      return { ok: true, value: { min: min.value, max: null, minHi: 0, maxHi: null, memory64: false, shared: true } };
-    }
-    // fl === 0x03: Shared memory with maximum
     const max = readU32(cur);
     if (max.ok === false) return max;
     return { ok: true, value: { min: min.value, max: max.value, minHi: 0, maxHi: 0, memory64: false, shared: true } };
