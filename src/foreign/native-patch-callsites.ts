@@ -64,7 +64,7 @@ const MAX_ADDRESS_TAKEN_REFS = 32;
 const MAX_RELOC_ENTRIES = 262_144;
 const MAX_ARM64_MAPPING_SYMS_SCAN = 262_144;
 const MAX_ARM64_MAPPING_SYMS_TOTAL = 65_536;
-const MAX_ARM64_LITERAL_AUDIT_WORK = 2_000_000;
+const MAX_CALLSITE_AUDIT_WORK = 2_000_000;
 
 export type Elf64NewSegmentLayout = {
   pageSize: number;
@@ -392,6 +392,7 @@ export function collectRelocTargetVaRanges(
   const ranges: { start: number; end: number }[] = [];
   const meta = readSectionTableMeta(elfBytes);
   if (meta === null) return { ok: true, ranges };
+  const seenTables = new Set<string>();
   let totalEntries = 0;
   for (let i = 0; i < meta.shnum; i++) {
     const p = meta.shoff + i * 64;
@@ -402,6 +403,9 @@ export function collectRelocTargetVaRanges(
     const shEntsize = readU64SafeLE(elfBytes, p + 56);
     const ent = shEntsize !== null && shEntsize > 0 ? shEntsize : shType === SHT_RELA ? 24 : 16;
     if (shOff === null || shSize === null || shOff + shSize > elfBytes.length || ent < 16) continue;
+    const tableKey = `${String(shType)}:${String(shOff)}:${String(shSize)}:${String(ent)}`;
+    if (seenTables.has(tableKey)) continue;
+    seenTables.add(tableKey);
     const count = Math.floor(shSize / ent);
     totalEntries += count;
     if (totalEntries > MAX_RELOC_ENTRIES) {
@@ -445,7 +449,10 @@ export function auditTargetAddressTaken(
 
   const meta = readSectionTableMeta(elfBytes);
   if (meta !== null) {
+    const seenAuditSecs = new Set<string>();
     let totalRelocs = 0;
+    let totalDynsym = 0;
+    let totalInitArr = 0;
     for (let i = 0; i < meta.shnum; i++) {
       const p = meta.shoff + i * 64;
       const shType = readU32LE(elfBytes, p + 4);
@@ -457,8 +464,15 @@ export function auditTargetAddressTaken(
 
       // 1. `.dynsym` exports
       if (shType === SHT_DYNSYM) {
+        const secKey = `dynsym:${String(shOff)}:${String(shSize)}`;
+        if (seenAuditSecs.has(secKey)) continue;
+        seenAuditSecs.add(secKey);
         const ent = shEntsize !== null && shEntsize >= 24 ? shEntsize : 24;
         const count = Math.floor(shSize / ent);
+        totalDynsym += count;
+        if (totalDynsym > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "call-site-scan-limit", message: `dynsym audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
         for (let k = 0; k < count; k++) {
           const sOff = shOff + k * ent;
           const stInfo = elfBytes[sOff + 4] as number;
@@ -478,6 +492,9 @@ export function auditTargetAddressTaken(
 
       // 2. `.rela.*` relocations referencing `targetVa` via addend or linked symbol
       if (shType === SHT_RELA) {
+        const secKey = `rela:${String(shOff)}:${String(shSize)}:${String(shLink)}`;
+        if (seenAuditSecs.has(secKey)) continue;
+        seenAuditSecs.add(secKey);
         const ent = shEntsize !== null && shEntsize >= 24 ? shEntsize : 24;
         const count = Math.floor(shSize / ent);
         totalRelocs += count;
@@ -526,6 +543,9 @@ export function auditTargetAddressTaken(
 
       // 2b. `.relr.dyn` compact relative relocations
       if (shType === SHT_RELR) {
+        const secKey = `relr:${String(shOff)}:${String(shSize)}`;
+        if (seenAuditSecs.has(secKey)) continue;
+        seenAuditSecs.add(secKey);
         const count = Math.floor(shSize / 8);
         totalRelocs += count;
         if (totalRelocs > MAX_RELOC_ENTRIES) {
@@ -568,7 +588,14 @@ export function auditTargetAddressTaken(
 
       // 3. `.init_array` / `.fini_array` / `.preinit_array`
       if (shType === SHT_INIT_ARRAY || shType === SHT_FINI_ARRAY || shType === SHT_PREINIT_ARRAY) {
+        const secKey = `arr:${String(shOff)}:${String(shSize)}`;
+        if (seenAuditSecs.has(secKey)) continue;
+        seenAuditSecs.add(secKey);
         const count = Math.floor(shSize / 8);
+        totalInitArr += count;
+        if (totalInitArr > MAX_RELOC_ENTRIES) {
+          return { ok: false, code: "call-site-scan-limit", message: `init/fini array audit exceeded ${String(MAX_RELOC_ENTRIES)} entries` };
+        }
         for (let k = 0; k < count; k++) {
           const ptr = readU64SafeLE(elfBytes, shOff + k * 8);
           if (ptr === targetVa) {
@@ -947,6 +974,80 @@ export function enumerateDirectCallSites(
       newBytes,
     });
     return { ok: true };
+  };
+
+  let auditWork = 0;
+  const chargeAuditWork = (steps: number = 1): boolean => {
+    auditWork += steps;
+    return auditWork <= MAX_CALLSITE_AUDIT_WORK;
+  };
+  const auditBudgetErr = (): { ok: false; code: string; message: string } => ({
+    ok: false,
+    code: "call-site-scan-limit",
+    message: `call-site audit exceeded ${String(MAX_CALLSITE_AUDIT_WORK)} work steps`,
+  });
+
+  const execLoads: LoadSegment[] = [];
+  for (let si = 0; si < parsed.loadSegments.length; si++) {
+    const seg = parsed.loadSegments[si] as LoadSegment;
+    if ((seg.flags & 1) !== 0 && seg.fileSize > 0) {
+      execLoads.push(seg);
+    }
+  }
+  execLoads.sort((a, b) => a.vaddr - b.vaddr);
+
+  const findExecLoadContaining = (va: number, size: number): LoadSegment | null => {
+    let lo = 0;
+    let hi = execLoads.length - 1;
+    while (lo <= hi) {
+      if (!chargeAuditWork(1)) return null;
+      const mid = (lo + hi) >>> 1;
+      const seg = execLoads[mid]!;
+      if (va < seg.vaddr) {
+        hi = mid - 1;
+      } else if (va >= seg.vaddr + seg.fileSize) {
+        lo = mid + 1;
+      } else {
+        return va + size <= seg.vaddr + seg.fileSize ? seg : null;
+      }
+    }
+    return null;
+  };
+
+  const mergeSortedIntervals = (
+    raw: { start: number; end: number }[],
+  ): { start: number; end: number }[] => {
+    if (raw.length === 0) return [];
+    raw.sort((a, b) => a.start - b.start || a.end - b.end);
+    const merged: { start: number; end: number }[] = [{ start: raw[0]!.start, end: raw[0]!.end }];
+    for (let i = 1; i < raw.length; i++) {
+      const cur = raw[i]!;
+      const last = merged[merged.length - 1]!;
+      if (cur.start <= last.end) {
+        if (cur.end > last.end) last.end = cur.end;
+      } else {
+        merged.push({ start: cur.start, end: cur.end });
+      }
+    }
+    return merged;
+  };
+
+  const firstMergedIntervalEndingAfter = (
+    merged: readonly { start: number; end: number }[],
+    va: number,
+  ): number => {
+    let lo = 0;
+    let hi = merged.length;
+    while (lo < hi) {
+      if (!chargeAuditWork(1)) return -2;
+      const mid = (lo + hi) >>> 1;
+      if (merged[mid]!.end <= va) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
   };
 
   if (arch.id === "linux-aarch64") {
@@ -1421,6 +1522,7 @@ export function enumerateDirectCallSites(
     const mappingBySection = mappingRes.bySection;
     if (secMeta !== null) {
       for (let i = 0; i < secMeta.shnum; i++) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
         const p = secMeta.shoff + i * 64;
         const shType = readU32LE(elfBytes, p + 4);
         const shFlags = readU64SafeLE(elfBytes, p + 8);
@@ -1433,39 +1535,24 @@ export function enumerateDirectCallSites(
           return { ok: false, code: "call-site-scan-truncated", message: `executable section #${String(i)} exceeds file size` };
         }
         // Confirm section lies inside an executable PT_LOAD segment at matching fileOffset.
-        for (let si = 0; si < parsed.loadSegments.length; si++) {
-          const seg = parsed.loadSegments[si] as LoadSegment;
-          if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
-          if (shAddr >= seg.vaddr && shAddr + shSize <= seg.vaddr + seg.fileSize) {
-            const mappedOff = seg.fileOffset + (shAddr - seg.vaddr);
-            if (mappedOff === shOff) {
-              execCodeRanges.push({ vaddr: shAddr, fileOffset: shOff, size: shSize, shndx: i });
-            }
-            break;
+        const seg = findExecLoadContaining(shAddr, shSize);
+        if (auditWork > MAX_CALLSITE_AUDIT_WORK) return auditBudgetErr();
+        if (seg !== null) {
+          const mappedOff = seg.fileOffset + (shAddr - seg.vaddr);
+          if (mappedOff === shOff) {
+            execCodeRanges.push({ vaddr: shAddr, fileOffset: shOff, size: shSize, shndx: i });
           }
         }
       }
     } else {
-      for (let si = 0; si < parsed.loadSegments.length; si++) {
-        const seg = parsed.loadSegments[si] as LoadSegment;
-        if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+      for (let si = 0; si < execLoads.length; si++) {
+        const seg = execLoads[si]!;
         if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) {
           return { ok: false, code: "call-site-scan-truncated", message: `executable PT_LOAD #${String(si)} exceeds file size` };
         }
         execCodeRanges.push({ vaddr: seg.vaddr, fileOffset: seg.fileOffset, size: seg.fileSize, shndx: null });
       }
     }
-
-    let literalAuditWork = 0;
-    const chargeLiteralAuditWork = (steps: number = 1): boolean => {
-      literalAuditWork += steps;
-      return literalAuditWork <= MAX_ARM64_LITERAL_AUDIT_WORK;
-    };
-    const literalAuditBudgetErr = (): { ok: false; code: string; message: string } => ({
-      ok: false,
-      code: "call-site-scan-limit",
-      message: `AArch64 literal-alias audit exceeded ${String(MAX_ARM64_LITERAL_AUDIT_WORK)} work steps`,
-    });
 
     execCodeRanges.sort((a, b) => a.vaddr - b.vaddr);
     const execRangePrefixMaxEnd = new Array<number>(execCodeRanges.length);
@@ -1481,7 +1568,7 @@ export function enumerateDirectCallSites(
       let lo = 0;
       let hi = execRangePrefixMaxEnd.length;
       while (lo < hi) {
-        if (!chargeLiteralAuditWork(1)) return -2;
+        if (!chargeAuditWork(1)) return -2;
         const mid = (lo + hi) >>> 1;
         if ((execRangePrefixMaxEnd[mid] as number) <= va) {
           lo = mid + 1;
@@ -1500,7 +1587,7 @@ export function enumerateDirectCallSites(
       | { readonly ok: true; readonly match: { readonly rangeIdx: number; readonly fileOffset: number; readonly shndx: number | null } | null }
       | { readonly ok: false; readonly code: string; readonly message: string } => {
       if (hintRangeIdx >= 0 && hintRangeIdx < execCodeRanges.length) {
-        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        if (!chargeAuditWork(1)) return auditBudgetErr();
         const er = execCodeRanges[hintRangeIdx]!;
         if (va >= er.vaddr && va + size <= er.vaddr + er.size) {
           return {
@@ -1510,9 +1597,9 @@ export function enumerateDirectCallSites(
         }
       }
       const startIdx = firstExecRangeEndingAfter(va);
-      if (startIdx === -2) return literalAuditBudgetErr();
+      if (startIdx === -2) return auditBudgetErr();
       for (let r = startIdx; r < execCodeRanges.length; r++) {
-        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        if (!chargeAuditWork(1)) return auditBudgetErr();
         const er = execCodeRanges[r]!;
         if (va < er.vaddr) break; // execCodeRanges is sorted ascending by vaddr
         if (va + size <= er.vaddr + er.size) {
@@ -1584,7 +1671,7 @@ export function enumerateDirectCallSites(
       const startWord = Math.floor(addr / 4) * 4;
       const endWord = Math.floor((addr + byteLen - 1) / 4) * 4;
       for (let wVa = startWord; wVa <= endWord; wVa += 4) {
-        if (!chargeLiteralAuditWork(1)) return;
+        if (!chargeAuditWork(1)) return;
         literalDataVas.add(wVa);
       }
     };
@@ -1631,7 +1718,7 @@ export function enumerateDirectCallSites(
 
     const findSymContaining = (va: number): number => {
       for (let i = firstSymEndingAfter(va); i < armExecSyms.length; i++) {
-        if (!chargeLiteralAuditWork(1)) return -2;
+        if (!chargeAuditWork(1)) return -2;
         const s = armExecSyms[i]!.sym;
         if (va < s.vaddr) break; // armExecSyms is sorted ascending by vaddr
         if (va < s.vaddr + s.size) return i;
@@ -1686,7 +1773,7 @@ export function enumerateDirectCallSites(
         };
       }
       if (!alreadyVisited) {
-        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        if (!chargeAuditWork(1)) return auditBudgetErr();
         visitedGapVas.add(va);
         if (ptrs.length > 0) gapPtrVisitCount.set(va, 1);
         workSym.push(-1);
@@ -1694,7 +1781,7 @@ export function enumerateDirectCallSites(
         workGapRangeIdx.push(mapped.rangeIdx);
         workPtrs.push(ptrs);
       } else {
-        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        if (!chargeAuditWork(1)) return auditBudgetErr();
         gapPtrVisitCount.set(va, (gapPtrVisitCount.get(va) ?? 0) + 1);
         workSym.push(-1);
         workOff.push(va);
@@ -1750,6 +1837,7 @@ export function enumerateDirectCallSites(
 
     let head = 0;
     while (head < workSym.length) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
       const symIdx = workSym[head]!;
       const off = workOff[head]!;
       const gapRangeIdx = workGapRangeIdx[head]!;
@@ -1763,7 +1851,7 @@ export function enumerateDirectCallSites(
         if (er === undefined) continue;
         const w = readU32LE(elfBytes, er.fileOffset + (pc - er.vaddr));
         const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
-        if (literalAuditWork > MAX_ARM64_LITERAL_AUDIT_WORK) return literalAuditBudgetErr();
+        if (auditWork > MAX_CALLSITE_AUDIT_WORK) return auditBudgetErr();
         const cls = classifyArm64Word(w, pc);
         if (cls.kind === "b" || cls.kind === "bl" || cls.kind === "cond") {
           if (cls.target === targetVa) {
@@ -1775,7 +1863,7 @@ export function enumerateDirectCallSites(
           }
           if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
             const dstIdx = findSymContaining(cls.target);
-            if (dstIdx === -2) return literalAuditBudgetErr();
+            if (dstIdx === -2) return auditBudgetErr();
             if (dstIdx >= 0) {
               const enq = enqueueWord(
                 dstIdx,
@@ -1796,7 +1884,7 @@ export function enumerateDirectCallSites(
         if (cls.fallsThrough) {
           const nextVa = pc + 4;
           const nextSymIdx = findSymContaining(nextVa);
-          if (nextSymIdx === -2) return literalAuditBudgetErr();
+          if (nextSymIdx === -2) return auditBudgetErr();
           if (nextSymIdx >= 0) {
             const enq = enqueueWord(nextSymIdx, nextVa - armExecSyms[nextSymIdx]!.sym.vaddr, nextPtrs);
             if (enq.ok === false) return enq;
@@ -1814,7 +1902,7 @@ export function enumerateDirectCallSites(
       const foff = e.fileOffset + off;
       const w = readU32LE(elfBytes, foff);
       const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
-      if (literalAuditWork > MAX_ARM64_LITERAL_AUDIT_WORK) return literalAuditBudgetErr();
+      if (auditWork > MAX_CALLSITE_AUDIT_WORK) return auditBudgetErr();
       const cls = classifyArm64Word(w, pc);
       if (cls.kind === "b" || cls.kind === "bl") {
         if (cls.target === targetVa) {
@@ -1834,7 +1922,7 @@ export function enumerateDirectCallSites(
             if (enq.ok === false) return enq;
           } else {
             const dstIdx = findSymContaining(cls.target);
-            if (dstIdx === -2) return literalAuditBudgetErr();
+            if (dstIdx === -2) return auditBudgetErr();
             if (dstIdx >= 0) {
               const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, ptrs);
               if (enq.ok === false) return enq;
@@ -1856,7 +1944,7 @@ export function enumerateDirectCallSites(
             if (enq.ok === false) return enq;
           } else {
             const dstIdx = findSymContaining(cls.target);
-            if (dstIdx === -2) return literalAuditBudgetErr();
+            if (dstIdx === -2) return auditBudgetErr();
             if (dstIdx >= 0) {
               const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, emptyPtrs);
               if (enq.ok === false) return enq;
@@ -1881,7 +1969,7 @@ export function enumerateDirectCallSites(
     // unvisited literal-pool bytes inside another symbol. Data reads never silently exclude a
     // symbol or gap or drop direct calls.
     for (const gapVa of visitedGapVas) {
-      if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+      if (!chargeAuditWork(1)) return auditBudgetErr();
       if (literalDataVas.has(gapVa)) {
         return {
           ok: false,
@@ -1892,7 +1980,7 @@ export function enumerateDirectCallSites(
     }
     const sortedLiteralVas = Array.from(literalDataVas).sort((a, b) => a - b);
     for (let i = 0; i < armExecSyms.length; i++) {
-      if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+      if (!chargeAuditWork(1)) return auditBudgetErr();
       if (sortedLiteralVas.length === 0) break;
       const s = armExecSyms[i]!.sym;
       const symLo = s.vaddr;
@@ -1904,7 +1992,7 @@ export function enumerateDirectCallSites(
         const dataVa = sortedLiteralVas[litIdx] as number;
         if (dataVa >= symHi) break;
         litIdx++;
-        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        if (!chargeAuditWork(1)) return auditBudgetErr();
         const dataWordIdx = (dataVa - symLo) >>> 2;
         if (dataWordIdx < vis.length && vis[dataWordIdx] !== 0) {
           return {
@@ -1917,7 +2005,7 @@ export function enumerateDirectCallSites(
         for (let j = overlapStart; j < armExecSyms.length; j++) {
           const os = armExecSyms[j]!.sym;
           if (os.vaddr >= symLo) break;
-          if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+          if (!chargeAuditWork(1)) return auditBudgetErr();
           if (j === i) continue;
           if (symLo < os.vaddr + os.size) {
             const oVis = visitedPerSym[j]!;
@@ -1968,12 +2056,14 @@ export function enumerateDirectCallSites(
     // indirect `br`, fail closed whenever any unvisited word not explicitly marked `$d` encodes a
     // branch to `targetVa` (never letting heuristic literal reads skip potential branch targets).
     for (let i = 0; i < armExecSyms.length; i++) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
       if (sawIndirectBr[i] === 0) continue;
       const e = armExecSyms[i]!;
       const s = e.sym;
       const vis = visitedPerSym[i]!;
       const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
       for (let off = 0; off + 4 <= s.size; off += 4) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
         if (vis[off >>> 2] !== 0) continue;
         const pc = s.vaddr + off;
         if (pc >= targetVa && pc < targetEnd) continue;
@@ -1994,13 +2084,23 @@ export function enumerateDirectCallSites(
     // Fail closed if any unsymbolized gap inside executable code sections contains a branch/call
     // targeting `targetVa` (skipping ONLY words explicitly marked `$d` by AAELF64 mapping symbols;
     // never letting a literal/data read classify an unsymbolized executable gap as data-only).
-    armCovered.sort((a, b) => a.start - b.start);
+    // Merge covered symbol intervals once and sweep `execCodeRanges` (sorted by vaddr) together
+    // with a moving cursor (binary-searching only on overlapping sections), metering every step.
+    const mergedArmCovered = mergeSortedIntervals(armCovered);
+    let covIdx = 0;
+    let prevErEnd = -1;
     for (let r = 0; r < execCodeRanges.length; r++) {
-      if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+      if (!chargeAuditWork(1)) return auditBudgetErr();
       const er = execCodeRanges[r]!;
       const erEnd = er.vaddr + er.size;
       const erMaps = er.shndx !== null ? (mappingBySection.get(er.shndx) ?? null) : null;
       let cursor = er.vaddr;
+      if (er.vaddr < prevErEnd) {
+        covIdx = firstMergedIntervalEndingAfter(mergedArmCovered, cursor);
+        if (covIdx === -2) return auditBudgetErr();
+      }
+      prevErEnd = Math.max(prevErEnd, erEnd);
+
       const scanArmGap = (gStart: number, gEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
         const gSize = gEnd - gStart;
         if (gSize < 4) return { ok: true };
@@ -2012,6 +2112,7 @@ export function enumerateDirectCallSites(
         const firstOff = mis === 0 ? 0 : 4 - mis;
         const baseFoff = er.fileOffset + (gStart - er.vaddr);
         for (let k = firstOff; k + 4 <= gSize; k += 4) {
+          if (!chargeAuditWork(1)) return auditBudgetErr();
           const pc = gStart + k;
           if (arm64MappingKindAt(erMaps, pc) === "d") continue;
           const w = readU32LE(elfBytes, baseFoff + k);
@@ -2026,15 +2127,25 @@ export function enumerateDirectCallSites(
         }
         return { ok: true };
       };
-      for (let c = 0; c < armCovered.length; c++) {
-        const iv = armCovered[c]!;
-        if (iv.end <= cursor) continue;
+
+      while (covIdx < mergedArmCovered.length) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
+        const iv = mergedArmCovered[covIdx]!;
+        if (iv.end <= cursor) {
+          covIdx++;
+          continue;
+        }
         if (iv.start >= erEnd) break;
         if (iv.start > cursor) {
           const gRes = scanArmGap(cursor, Math.min(iv.start, erEnd));
           if (gRes.ok === false) return gRes;
         }
         if (iv.end > cursor) cursor = Math.min(iv.end, erEnd);
+        if (iv.end <= erEnd) {
+          covIdx++;
+        } else {
+          break;
+        }
       }
       if (cursor < erEnd) {
         const gRes = scanArmGap(cursor, erEnd);
@@ -2046,15 +2157,13 @@ export function enumerateDirectCallSites(
     // mistake an immediate/displacement byte `0xe8`/`0xe9` for a real instruction.
     const execSyms: { sym: ElfSymbolEntry; fileOffset: number; seg: LoadSegment }[] = [];
     for (let i = 0; i < parsed.symbols.length; i++) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
       const s = parsed.symbols[i] as ElfSymbolEntry;
       if (s.vaddr === targetVa || s.size <= 0) continue;
-      for (let si = 0; si < parsed.loadSegments.length; si++) {
-        const seg = parsed.loadSegments[si] as LoadSegment;
-        if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
-        if (s.vaddr >= seg.vaddr && s.vaddr + s.size <= seg.vaddr + seg.fileSize) {
-          execSyms.push({ sym: s, fileOffset: seg.fileOffset + (s.vaddr - seg.vaddr), seg });
-          break;
-        }
+      const seg = findExecLoadContaining(s.vaddr, s.size);
+      if (auditWork > MAX_CALLSITE_AUDIT_WORK) return auditBudgetErr();
+      if (seg !== null) {
+        execSyms.push({ sym: s, fileOffset: seg.fileOffset + (s.vaddr - seg.vaddr), seg });
       }
     }
     execSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
@@ -2171,16 +2280,22 @@ export function enumerateDirectCallSites(
 
     // Also audit unsymbolized executable gaps: if a raw `e8`/`e9` targets `targetVa`, fail closed
     // (`call-site-unsymbolized-caller`) so stripped callers are never silently missed.
-    covered.sort((a, b) => a.start - b.start || a.end - b.end);
-    for (let si = 0; si < parsed.loadSegments.length; si++) {
-      const seg = parsed.loadSegments[si] as LoadSegment;
-      if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+    // Merge covered symbol intervals once and sweep sorted executable `PT_LOAD` segments linearly.
+    const mergedCovered = mergeSortedIntervals(covered);
+    let covIdx = 0;
+    for (let si = 0; si < execLoads.length; si++) {
+      if (!chargeAuditWork(1)) return auditBudgetErr();
+      const seg = execLoads[si]!;
       let cursor = seg.vaddr;
       const segEnd = seg.vaddr + seg.fileSize;
       const segFileEnd = Math.min(elfBytes.length, seg.fileOffset + seg.fileSize);
       const checkGap = (gStart: number, gEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
         const gSize = gEnd - gStart;
         if (gSize <= 0) return { ok: true };
+        scannedBytes += gSize;
+        if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
+          return { ok: false, code: "call-site-scan-limit", message: `call-site scan exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes` };
+        }
         const gOff = seg.fileOffset + (gStart - seg.vaddr);
         for (let k = 0; k < gSize; k++) {
           const pos = gOff + k;
@@ -2220,15 +2335,24 @@ export function enumerateDirectCallSites(
         }
         return { ok: true };
       };
-      for (let ci = 0; ci < covered.length; ci++) {
-        const iv = covered[ci]!;
-        if (iv.end <= cursor) continue;
+      while (covIdx < mergedCovered.length) {
+        if (!chargeAuditWork(1)) return auditBudgetErr();
+        const iv = mergedCovered[covIdx]!;
+        if (iv.end <= cursor) {
+          covIdx++;
+          continue;
+        }
         if (iv.start >= segEnd) break;
         if (iv.start > cursor) {
           const r = checkGap(cursor, Math.min(iv.start, segEnd));
           if (r.ok === false) return r;
         }
         if (iv.end > cursor) cursor = Math.min(iv.end, segEnd);
+        if (iv.end <= segEnd) {
+          covIdx++;
+        } else {
+          break;
+        }
       }
       if (cursor < segEnd) {
         const r = checkGap(cursor, segEnd);

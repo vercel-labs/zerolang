@@ -2512,4 +2512,42 @@ test("AArch64 gap traversal indexes executable sections with binary search + cac
   if (!r2.ok) {
     assert.equal(r2.code, "call-site-scan-limit", r2.message);
   }
+
+  // 3. Linear gap-coverage sweep: 4,000 disjoint executable sections paired with 4,000 tiny 4-byte
+  //    function symbols (16,000,000 comparisons if quadratic) must resolve rapidly via the merged
+  //    moving-cursor sweep AND still detect an unsymbolized gap caller after all 4,000 sections.
+  const numTiny = 4000;
+  const code3: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: caller: bl fn_target
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+  ];
+  const execSecs3: { off: number; size: number }[] = [{ off: 0, size: 16 }];
+  const syms3: { name: string; off: number; size: number; binding: "local" | "global" }[] = [
+    { name: "fn_target", off: 0, size: 8, binding: "local" },
+    { name: "caller", off: 8, size: 8, binding: "global" },
+  ];
+  for (let k = 0; k < numTiny; k++) {
+    const off = code3.length;
+    code3.push(0xc0, 0x03, 0x5f, 0xd6); // 4-byte `ret` function in its own section
+    execSecs3.push({ off, size: 4 });
+    syms3.push({ name: `t_${String(k)}`, off, size: 4, binding: "local" });
+  }
+  const elf3Clean = buildManyExecSecArmElf(code3, syms3, execSecs3);
+  const r3Clean = checkNativePatch(elf3Clean, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(r3Clean.ok, true, r3Clean.ok ? "" : `${r3Clean.code}: ${r3Clean.message}`);
+  if (r3Clean.ok) {
+    assert.equal(r3Clean.direct_call_sites, 1);
+  }
+
+  // Append one trailing unsymbolized executable section containing `b fn_target` -> MUST be caught!
+  const tailGapOff = code3.length;
+  code3.push(...encB(0x10000 + tailGapOff, 0x10000));
+  execSecs3.push({ off: tailGapOff, size: 4 });
+  const elf3Bad = buildManyExecSecArmElf(code3, syms3, execSecs3);
+  const r3Bad = checkNativePatch(elf3Bad, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(r3Bad.ok, false, "unsymbolized gap caller after 4,000 tiny sections must still fail closed");
+  if (!r3Bad.ok) {
+    assert.equal(r3Bad.code, "call-site-unsymbolized-caller", r3Bad.message);
+  }
 });
