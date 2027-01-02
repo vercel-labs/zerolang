@@ -248,9 +248,11 @@ export function summarizeState(state: FlowState, arch: ArchDescriptor = DEFAULT_
     }
   }
   const slots: FlowSlot[] = [];
-  for (let depth = 8; depth <= state.frame.frameAlloc; depth += 8) {
+  const sortedDepths = Array.from(state.frame.slots.keys()).sort((a, b) => a - b);
+  for (let i = 0; i < sortedDepths.length; i++) {
+    const depth = sortedDepths[i] as number;
     const slot = state.frame.slots.get(depth);
-    if (slot !== undefined) {
+    if (slot !== undefined && slot.kind !== "local") {
       slots.push({ depth, value: slotText(slot, arch) });
     }
   }

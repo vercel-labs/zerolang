@@ -159,11 +159,14 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
   (`maxLocalBytes > 0`) accepts `sub rsp, imm` and `add rsp, imm` for a positive multiple of eight
   up to that limit and up to `maxFrameBytes` in total. A profile without one, `zerolang-leaf-v1`
   among them, changes `rsp` only through `push` and `pop`. Any other write to `rsp` is refused
-  (`stack-imbalance`). The saved-register stack holds at most six entries (`MAX_STACK_SLOTS`).
-- **Frame at a merge:** two paths join only when `rsp` sits at the same depth and the frame
-  reaches the same extent, and a slot that holds a saved register on one path stays reserved on
-  both. A slot both paths wrote keeps the join of the two stored values, which is what lets a
-  spill and reload carry a bound through a branch.
+  (`stack-imbalance`). Pushes are bounded by the profile's `maxFrameBytes` budget (and `maxLocalBytes`
+  for explicit local-frame allocations).
+- **Frame at a merge:** two paths join when live `rsp` sits at the same depth, live pushes match,
+  and every saved-register slot agrees. The high-water `frameAlloc` joins via `max` for stack-budget
+  accounting only (never for live frame extent or slot initializedness). Spill slots are tracked by
+  exact byte interval `[depthLo, depthHi]` (including red-zone depths up to `redZoneBytes`, cleared
+  across calls and invalidated on any overlapping write or saved-slot creation); a spill interval
+  both paths wrote identically keeps the join of the two stored values.
 - **Forbidden addressing:** RIP-relative and absolute memory accesses (including `lea`) are refused
   in `zerolang-leaf-v1`.
 - **Return balance:** at every `ret`, `rsp` must equal its entry offset and every callee-saved
