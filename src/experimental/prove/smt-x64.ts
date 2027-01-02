@@ -9357,7 +9357,7 @@ export function emitX64ProofVcs(
     }
   }
   let smtJtCtx: X64SmtJumpTableCtx | null = null;
-  const roTables: { va: number; bytes: readonly number[] }[] = [];
+  const roTables: { va: number; entrySize: number; bytes: readonly number[] }[] = [];
   if (jumpTableCtx !== null) {
     const indexOf = new Map<number, number>();
     for (let i = 0; i < decoded.insns.length; i++) {
@@ -9403,7 +9403,7 @@ export function emitX64ProofVcs(
           const start = tbl.tableVa - reg.va;
           const slice: number[] = [];
           for (let b = 0; b < byteLen; b++) slice.push(reg.bytes[start + b] as number);
-          roTables.push({ va: tbl.tableVa, bytes: slice });
+          roTables.push({ va: tbl.tableVa, entrySize: tbl.entrySize, bytes: slice });
           break;
         }
       }
@@ -9420,7 +9420,7 @@ export function emitX64ProofVcs(
         totalPinnedBytes += reg.bytes.length;
         const slice: number[] = [];
         for (let b = 0; b < reg.bytes.length; b++) slice.push(reg.bytes[b] as number);
-        roTables.push({ va: reg.va, bytes: slice });
+        roTables.push({ va: reg.va, entrySize: 1, bytes: slice });
       }
     }
     smtJtCtx = { codeVa: jumpTableCtx.codeVa, isPie: jumpTableCtx.isPie === true, tablesByJmpOffset };
