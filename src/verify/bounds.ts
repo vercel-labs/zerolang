@@ -263,7 +263,7 @@ function walkBounds(
 }
 
 /** The pinned constant segment's address span `[base, end)` after `byteLength` code bytes. */
-function rodataSegment(
+export function rodataSegment(
   contract: RoutineContract | null,
   byteLength: number,
 ): { base: number; end: number; bytes: number; align: number } | null {
@@ -610,7 +610,7 @@ function frameAccessProblem(
 }
 
 /** Validates that every memory access carries valid `requiredAlign` metadata (fail-closed). */
-function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
+export function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
   for (const access of insn.memAccess) {
     if (!isValidRequiredAlign(access.requiredAlign)) {
       return `decoded memory access at offset ${String(insn.offset)} is missing valid requiredAlign metadata`;
@@ -623,7 +623,7 @@ function checkRequiredAlignMeta(insn: DecodedInsn): string | null {
  * Checks architectural alignment requirements (`requiredAlign > 1`) across stack, RIP-relative
  * `rodata`, and pointer memory accesses. Never waived by `mem-bounds` exceptions.
  */
-function checkAccessAlignment(
+export function checkAccessAlignment(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
@@ -734,7 +734,7 @@ function checkAccessAlignment(
   return null;
 }
 
-function checkAccessWithCode(
+export function checkAccessWithCode(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
@@ -1166,7 +1166,7 @@ function buildForeignAbiEntryState(
  * `"stack"`, never nullable, never unknown, never out-of-bounds). Fails closed on any store that
  * could possibly alias the stack frame.
  */
-function isProvablyNonStackDisjointWrite(
+export function isProvablyNonStackDisjointWrite(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
@@ -2567,7 +2567,7 @@ export function verifyStructure(
  */
 export const OS_STACK_GUARD_PAGE_BYTES = 4096;
 
-function checkStackProbes(
+export function checkStackProbes(
   insns: readonly DecodedInsn[],
   cfg: Cfg,
   states: readonly FlowState[],

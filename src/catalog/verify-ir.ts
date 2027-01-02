@@ -18,17 +18,53 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
-import { verifyStructure } from "../verify/bounds.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+import { defaultEntryStackResidue, type EntryStackResidue } from "../verify/align.ts";
+import {
+  checkAccessAlignment,
+  checkAccessWithCode,
+  checkArm64PacPairing,
+  checkRequiredAlignMeta,
+  checkStackProbes,
+  isProvablyNonStackDisjointWrite,
+  rodataSegment,
+  verifyStructure,
+} from "../verify/bounds.ts";
+import type { CallContext, CallTarget } from "../verify/calls.ts";
+import { buildCfg, type Cfg, type Violation } from "../verify/cfg.ts";
+import {
+  checkContractRegisters,
+  checkContractReturns,
+  contractEntryState,
+} from "../verify/contract-check.ts";
+import {
+  clobberBelowRsp,
+  copyState,
+  emptyFrame,
+  joinState,
+  topVal,
+  type FlowState,
+} from "../verify/domain.ts";
 import { requireArm64TierForConsumer } from "../verify/ir-arm64.ts";
 import { requireTierForConsumer } from "../verify/ir-x64.ts";
 import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../verify/isa-arm64.ts";
 import { LEAF_PROFILE, profileById, type LeafProfile } from "../verify/isa-profile.ts";
 import { liftAndCheckArm64 } from "../verify/lift-arm64.ts";
 import { liftAndCheckX64 } from "../verify/lift-x64.ts";
+import { certifyLoops } from "../verify/loops.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { verifyBoundedRecursion } from "../verify/recursion.ts";
+import { solveFlow, type StepInsnFn } from "../verify/transfer.ts";
 import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "../verify/transfer-ir.ts";
+import {
+  MAX_INTRA_HELPER_EVALS,
+  makeSyntheticHelperCallTarget,
+  partitionIntraBundleCalls,
+  type IntraBundlePartition,
+  type IntraSubroutine,
+} from "./intra-calls.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type RoutineContract } from "./schema.ts";
 import { resolveSealedRoutinePaths, validateBundleDir } from "./validate.ts";
@@ -1264,6 +1300,420 @@ function irFail(
   return { ok: false, code, message, id, version, offset, exactCount, havocCount };
 }
 
+function isRetOp(insn: DecodedInsn): boolean {
+  return insn.opClass === "ret" || insn.opName === "ret" || insn.opName === "retaa" || insn.opName === "retab";
+}
+
+function makeIrViolation(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
+  return {
+    ok: false,
+    code,
+    offset: insn === null ? 0 : insn.offset,
+    bytesHex: insn === null ? "" : insn.bytesHex,
+    violatedInvariant: invariant,
+    message,
+  };
+}
+
+function verifyIrIntraBundle(
+  part: IntraBundlePartition,
+  byteLength: number,
+  prof: LeafProfile,
+  contract: RoutineContract,
+  arch: ArchDescriptor,
+  baseStepFn: StepInsnFn,
+): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string; readonly offset: number | null } {
+  const selfTarget: CallTarget = {
+    rangeId: contract.id,
+    entryVa: 0,
+    allowedOffsets: contract.allowed_entry_offsets,
+    contract,
+    callees: part.hasSelfRecursion ? [contract.id] : [],
+  };
+  const selfCallCtx: CallContext | null = part.hasSelfRecursion
+    ? { callerRangeId: contract.id, callerVa: 0, targets: [selfTarget] }
+    : null;
+
+  // Pure self-recursion with zero internal helpers: delegate directly to `verifyStructure`.
+  if (part.helperOffsets.length === 0) {
+    const res = verifyStructure(part.main.insns, byteLength, prof, selfCallCtx, contract, null, null, null, baseStepFn);
+    if (res.ok === false) {
+      return { ok: false, code: res.code, message: res.message, offset: res.offset };
+    }
+    if (contract.termination.kind === "straight_line" && res.facts.loops > 0) {
+      return {
+        ok: false,
+        code: "termination-mismatch",
+        message: "contract declares straight_line termination, but machine code contains a loop",
+        offset: 0,
+      };
+    }
+    return { ok: true };
+  }
+
+  // Bundle with internal DAG helpers (and optional self-recursion on offset 0).
+  const helperCfgs = new Map<number, Cfg>();
+  for (let i = 0; i < part.helperOffsets.length; i++) {
+    const hOff = part.helperOffsets[i]!;
+    const hSub = part.helpers.get(hOff)!;
+    const regCheck = checkContractRegisters(contract, hSub.insns, prof, null);
+    if (regCheck !== null) {
+      return { ok: false, code: regCheck.code, message: regCheck.message, offset: regCheck.offset };
+    }
+    const hCfgRes = buildCfg(hSub.insns, hSub.indexOf, byteLength);
+    if (hCfgRes.ok === false) {
+      return { ok: false, code: hCfgRes.violation.code, message: hCfgRes.violation.message, offset: hCfgRes.violation.offset };
+    }
+    if (contract.termination.kind === "straight_line" && hCfgRes.cfg.loops.length > 0) {
+      const hdr = hSub.insns[hCfgRes.cfg.loops[0]!.header];
+      return {
+        ok: false,
+        code: "termination-mismatch",
+        message: "contract declares straight_line termination, but internal helper contains a loop",
+        offset: hdr !== undefined ? hdr.offset : hOff,
+      };
+    }
+    helperCfgs.set(hOff, hCfgRes.cfg);
+  }
+
+  const mainRegCheck = checkContractRegisters(contract, part.main.insns, prof, null);
+  if (mainRegCheck !== null) {
+    return { ok: false, code: mainRegCheck.code, message: mainRegCheck.message, offset: mainRegCheck.offset };
+  }
+  const mainCfgRes = buildCfg(part.main.insns, part.main.indexOf, byteLength);
+  if (mainCfgRes.ok === false) {
+    return { ok: false, code: mainCfgRes.violation.code, message: mainCfgRes.violation.message, offset: mainCfgRes.violation.offset };
+  }
+  const mainCfg = mainCfgRes.cfg;
+  if (contract.termination.kind === "straight_line" && mainCfg.loops.length > 0) {
+    const hdr = part.main.insns[mainCfg.loops[0]!.header];
+    return {
+      ok: false,
+      code: "termination-mismatch",
+      message: "contract declares straight_line termination, but machine code contains a loop",
+      offset: hdr !== undefined ? hdr.offset : 0,
+    };
+  }
+
+  const rodata = rodataSegment(contract, byteLength);
+  const stackCap = Math.min(contract.abi.stack_bytes, prof.maxStackBytes);
+  const helperMaxStack = new Map<number, number>();
+  const helperVisited = new Set<number>();
+  let evalCount = 0;
+  let globalPeakStack = 0;
+
+  const checkSubMemory = (
+    sub: IntraSubroutine,
+    states: readonly FlowState[],
+    subProfile: LeafProfile,
+  ): Violation | null => {
+    for (let i = 0; i < sub.insns.length; i++) {
+      const insn = sub.insns[i]!;
+      const st = states[i]!;
+      if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
+        const missingMeta = checkRequiredAlignMeta(insn);
+        if (missingMeta !== null) return makeIrViolation("decoder-missing-align", insn, "memory alignment metadata", missingMeta);
+        const prob = checkAccessWithCode(insn, st, subProfile, rodata, arch, null, null);
+        if (prob !== null) return makeIrViolation(prob.code, insn, "memory access", prob.message);
+        const alignProb = checkAccessAlignment(insn, st, subProfile, rodata, arch, null);
+        if (alignProb !== null) return makeIrViolation("unaligned-memory-access", insn, "memory alignment", alignProb);
+      }
+      if (insn.opName === "lea") {
+        for (let m = 0; m < insn.memAccess.length; m++) {
+          const access = insn.memAccess[m]!;
+          if (access.ripRelative || (access.base === null && access.index === null)) {
+            return makeIrViolation("illegal-memory-access", insn, "memory access", "RIP-relative or absolute addressing is not allowed in catalog bundles");
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const makeWrappedStep = (remainingBudget: number, isHelper: boolean): StepInsnFn => {
+    const lrIdx = arch.id === "linux-aarch64" ? archGprIndex(arch, "x30") : -1;
+    const wrapped: StepInsnFn = (state, insn, curProf, ct, cc, wh, as, env) => {
+      if (insn.opClass !== "call") {
+        return baseStepFn(state, insn, curProf, ct, cc, wh, as, env);
+      }
+      if (insn.branchTarget === null) {
+        return { ok: false, violation: makeIrViolation("external-call-not-allowed", insn, "call target", "call instruction has no direct relative target") };
+      }
+      const callerActive = state.frame.rspOffset;
+      const usedAtCall = callerActive + arch.callReturnPushBytes;
+      if (usedAtCall > remainingBudget) {
+        return {
+          ok: false,
+          violation: makeIrViolation(
+            "stack-imbalance",
+            insn,
+            "stack budget",
+            `call at 0x${insn.offset.toString(16)} requires ${String(usedAtCall)} B stack (budget ${String(remainingBudget)} B)`,
+          ),
+        };
+      }
+      if (usedAtCall > globalPeakStack) globalPeakStack = usedAtCall;
+
+      // Direct self-recursion (`call 0` / `bl 0`)
+      if (insn.branchTarget === 0) {
+        if (isHelper) {
+          return { ok: false, violation: makeIrViolation("call-cycle", insn, "acyclic call graph", "internal helper may not call entry offset 0") };
+        }
+        return baseStepFn(state, insn, curProf, ct, cc, wh, as, { callCtx: selfCallCtx, jumpTableCtx: null });
+      }
+
+      // Internal DAG helper call (`H > 0`)
+      const hOff = insn.branchTarget;
+      const hSub = part.helpers.get(hOff);
+      const hCfg = helperCfgs.get(hOff);
+      if (hSub === undefined || hCfg === undefined) {
+        return { ok: false, violation: makeIrViolation("entry-into-interior", insn, "call target", `unknown internal helper 0x${hOff.toString(16)}`) };
+      }
+      evalCount += 1;
+      if (evalCount > MAX_INTRA_HELPER_EVALS) {
+        return {
+          ok: false,
+          violation: makeIrViolation(
+            "analysis-limit",
+            insn,
+            "intra-bundle call budget",
+            `intra-bundle helper evaluation exceeded ${String(MAX_INTRA_HELPER_EVALS)}-call budget`,
+          ),
+        };
+      }
+
+      const subBudget = remainingBudget - usedAtCall;
+      const entryResBits = (state.frame.entryStackResidue ?? defaultEntryStackResidue(arch.callReturnPushBytes)) === "mod16_8" ? 8 : 0;
+      const hResidue: EntryStackResidue = (entryResBits + callerActive + arch.callReturnPushBytes) % 16 === 0 ? "mod16_0" : "mod16_8";
+      const hEntry = copyState(state);
+      hEntry.frame = emptyFrame(hResidue);
+      if (lrIdx >= 0) {
+        hEntry.regs[lrIdx] = { tag: "saved", origReg: lrIdx };
+      }
+
+      const hProfile: LeafProfile = {
+        ...prof,
+        maxStackBytes: subBudget,
+        calleeSaved: arch.id === "linux-aarch64" ? ["x30"] : [],
+      };
+      const hStep = makeWrappedStep(subBudget, true);
+      const hFlow = solveFlow(hSub.insns, hCfg, hProfile, null, hEntry, null, null, contract, hStep, null);
+      if (hFlow.ok === false) {
+        return { ok: false, violation: hFlow.violation };
+      }
+
+      const hMemErr = checkSubMemory(hSub, hFlow.states, hProfile);
+      if (hMemErr !== null) {
+        return { ok: false, violation: hMemErr };
+      }
+      const hCallTargets = new Map<number, CallTarget>();
+      for (let i = 0; i < hSub.insns.length; i++) {
+        const hi = hSub.insns[i]!;
+        if (hi.opClass === "call" && hi.branchTarget !== null && hi.branchTarget > 0) {
+          hCallTargets.set(
+            hi.offset,
+            makeSyntheticHelperCallTarget(
+              hi.branchTarget,
+              contract,
+              helperMaxStack.get(hi.branchTarget) ?? 0,
+              part.helperWrittenGprs.get(hi.branchTarget) ?? [],
+            ),
+          );
+        }
+      }
+      const hLoops = certifyLoops(hSub.insns, hCfg, hFlow.states, hProfile, hCallTargets);
+      if (hLoops.ok === false) {
+        return { ok: false, violation: hLoops.violation };
+      }
+      if (arch.id === "linux-aarch64") {
+        const pacErr = checkArm64PacPairing(hSub.insns, hCfg, hFlow.states.map((s) => s !== null));
+        if (pacErr !== null && pacErr.ok === false) {
+          return { ok: false, violation: pacErr };
+        }
+      }
+
+      let hPeak = 0;
+      let joinedRet: FlowState | null = null;
+      for (let i = 0; i < hSub.insns.length; i++) {
+        const hi = hSub.insns[i]!;
+        const hs = hFlow.states[i]!;
+        if (hs.frame.frameAlloc > hPeak) hPeak = hs.frame.frameAlloc;
+        if (hi.opClass === "call" && hi.branchTarget !== null && hi.branchTarget > 0) {
+          const nested = hs.frame.rspOffset + arch.callReturnPushBytes + (helperMaxStack.get(hi.branchTarget) ?? 0);
+          if (nested > hPeak) hPeak = nested;
+        }
+        if (isRetOp(hi)) {
+          if (joinedRet === null) {
+            joinedRet = copyState(hs);
+          } else {
+            const j = joinState(joinedRet, hs);
+            if (j === null) {
+              return { ok: false, violation: makeIrViolation("stack-imbalance", hi, "helper return join", "incompatible stack state across internal helper returns") };
+            }
+            joinedRet = j;
+          }
+        }
+      }
+      if (joinedRet === null) {
+        return { ok: false, violation: makeIrViolation("non-monotone-back-edge", hSub.insns[0] ?? insn, "helper return", "internal helper has no reachable return") };
+      }
+
+      helperVisited.add(hOff);
+      const prevPeak = helperMaxStack.get(hOff) ?? 0;
+      if (hPeak > prevPeak) helperMaxStack.set(hOff, hPeak);
+      const totalAtCall = usedAtCall + hPeak;
+      if (totalAtCall > remainingBudget) {
+        return {
+          ok: false,
+          violation: makeIrViolation(
+            "stack-imbalance",
+            insn,
+            "stack budget",
+            `call to internal helper 0x${hOff.toString(16)} requires ${String(totalAtCall)} B stack (budget ${String(remainingBudget)} B)`,
+          ),
+        };
+      }
+      if (totalAtCall > globalPeakStack) globalPeakStack = totalAtCall;
+
+      const post = copyState(joinedRet);
+      const savedCallerFrame = copyState(state).frame;
+      clobberBelowRsp(savedCallerFrame);
+      post.frame = savedCallerFrame;
+      if (lrIdx >= 0) {
+        post.regs[lrIdx] = topVal();
+      }
+      return { ok: true, state: post };
+    };
+    return wrapped;
+  };
+
+  const entryRes = contractEntryState(contract, prof);
+  if (entryRes.ok === false) {
+    return { ok: false, code: entryRes.violation.code, message: entryRes.violation.message, offset: entryRes.violation.offset };
+  }
+  const mainCallTargets = new Map<number, CallTarget>();
+  for (let i = 0; i < part.main.insns.length; i++) {
+    const mi = part.main.insns[i]!;
+    if (mi.opClass === "call" && mi.branchTarget === 0) {
+      mainCallTargets.set(mi.offset, selfTarget);
+    }
+  }
+  const mainStep = makeWrappedStep(stackCap, false);
+  const mainFlow = solveFlow(
+    part.main.insns,
+    mainCfg,
+    prof,
+    mainCallTargets.size > 0 ? mainCallTargets : null,
+    entryRes.state,
+    null,
+    null,
+    contract,
+    mainStep,
+    null,
+  );
+  if (mainFlow.ok === false) {
+    return { ok: false, code: mainFlow.violation.code, message: mainFlow.violation.message, offset: mainFlow.violation.offset };
+  }
+
+  for (let i = 0; i < part.helperOffsets.length; i++) {
+    const hOff = part.helperOffsets[i]!;
+    if (!helperVisited.has(hOff)) {
+      return {
+        ok: false,
+        code: "unreachable-instruction",
+        message: `internal helper at 0x${hOff.toString(16)} was never reached by any verified call site`,
+        offset: hOff,
+      };
+    }
+  }
+
+  for (let i = 0; i < part.main.insns.length; i++) {
+    const mi = part.main.insns[i]!;
+    if (mi.opClass === "call" && mi.branchTarget !== null && mi.branchTarget > 0) {
+      mainCallTargets.set(
+        mi.offset,
+        makeSyntheticHelperCallTarget(
+          mi.branchTarget,
+          contract,
+          helperMaxStack.get(mi.branchTarget) ?? 0,
+          part.helperWrittenGprs.get(mi.branchTarget) ?? [],
+        ),
+      );
+    }
+  }
+
+  const mainMemErr = checkSubMemory(part.main, mainFlow.states, prof);
+  if (mainMemErr !== null) {
+    return { ok: false, code: mainMemErr.code, message: mainMemErr.message, offset: mainMemErr.offset };
+  }
+  for (let i = 0; i < part.main.insns.length; i++) {
+    const mi = part.main.insns[i]!;
+    const ms = mainFlow.states[i]!;
+    if (ms.frame.frameAlloc > globalPeakStack) globalPeakStack = ms.frame.frameAlloc;
+    if (isRetOp(mi)) {
+      const retErr = checkContractReturns(contract, ms, mi, prof);
+      if (retErr !== null) {
+        return { ok: false, code: retErr.code, message: retErr.message, offset: retErr.offset };
+      }
+    }
+  }
+
+  const mainLoops = certifyLoops(part.main.insns, mainCfg, mainFlow.states, prof, mainCallTargets);
+  if (mainLoops.ok === false) {
+    return { ok: false, code: mainLoops.violation.code, message: mainLoops.violation.message, offset: mainLoops.violation.offset };
+  }
+  if (arch.id === "linux-aarch64") {
+    const pacErr = checkArm64PacPairing(part.main.insns, mainCfg, mainFlow.states.map((s) => s !== null));
+    if (pacErr !== null && pacErr.ok === false) {
+      return { ok: false, code: pacErr.code, message: pacErr.message, offset: pacErr.offset };
+    }
+  }
+  const probeErr = checkStackProbes(part.main.insns, mainCfg, mainFlow.states, prof, arch, mainCallTargets, selfCallCtx, new Map<string, number>());
+  if (probeErr !== null) {
+    return { ok: false, code: probeErr.code, message: probeErr.message, offset: probeErr.offset };
+  }
+
+  if (part.hasSelfRecursion) {
+    const provablyDisjointNonStackWrites = new Set<number>();
+    for (let i = 0; i < part.main.insns.length; i++) {
+      const mi = part.main.insns[i]!;
+      if (mi.memAccess.length === 0 || mi.opName === "lea") continue;
+      if (isProvablyNonStackDisjointWrite(mi, mainFlow.states[i]!, prof, rodata, arch, null, null, contract)) {
+        provablyDisjointNonStackWrites.add(mi.offset);
+      }
+    }
+    const recCheck = verifyBoundedRecursion(
+      part.main.insns,
+      mainCfg,
+      mainFlow.states,
+      mainCallTargets,
+      new Map<number, CallTarget>(),
+      new Set<string>([contract.id]),
+      contract,
+      prof,
+      arch,
+      0,
+      provablyDisjointNonStackWrites,
+      contract.id,
+      [selfTarget],
+    );
+    if (recCheck.ok === false) {
+      return { ok: false, code: recCheck.violation.code, message: recCheck.violation.message, offset: recCheck.violation.offset };
+    }
+    if (recCheck.totalStackBytes > globalPeakStack) globalPeakStack = recCheck.totalStackBytes;
+  }
+
+  if (globalPeakStack > stackCap) {
+    return {
+      ok: false,
+      code: "stack-imbalance",
+      message: `worst-case stack ${String(globalPeakStack)} B exceeds stack budget ${String(stackCap)} B`,
+      offset: 0,
+    };
+  }
+  return { ok: true };
+}
+
 /** Verifies one catalog bundle directory using the two-tier IR verifier (`src/verify/`). */
 export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
   const bundleValidated = validateBundleDir(dirPath);
@@ -1334,13 +1784,20 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i]!;
     if (insn.opClass === "call") {
-      return irFail(
-        "external-call-not-allowed",
-        "catalog bundles must not contain external call instructions",
-        contract.id,
-        contract.version,
-        insn.offset,
-      );
+      if (
+        contract.verification_mode === "audited_syscall_primitive" ||
+        insn.branchTarget === null ||
+        insn.branchTarget < 0 ||
+        insn.branchTarget >= bytes.length
+      ) {
+        return irFail(
+          "external-call-not-allowed",
+          "catalog bundles must not contain external call instructions",
+          contract.id,
+          contract.version,
+          insn.offset,
+        );
+      }
     }
     if (insn.opClass === "jmp_indirect") {
       return irFail(
@@ -1454,9 +1911,22 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
 
     const prof = catalogIrProfile(contract);
     const stepFn = makeIrStepInsnArm64(lifted.lifted);
-    const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, null, stepFn);
-    if (structRes.ok === false) {
-      return irFail(structRes.code, structRes.message, contract.id, contract.version, structRes.offset, exactCount, havocCount);
+    const fullIndexOf = new Map<number, number>();
+    for (let i = 0; i < insns.length; i++) fullIndexOf.set(insns[i]!.offset, i);
+    const partRes = partitionIntraBundleCalls(insns, fullIndexOf, bytes.length, contract, arch);
+    if (partRes.ok === false) {
+      return irFail(partRes.code, partRes.message, contract.id, contract.version, partRes.insn?.offset ?? null, exactCount, havocCount);
+    }
+    if (partRes.partition.hasCalls) {
+      const intraRes = verifyIrIntraBundle(partRes.partition, bytes.length, prof, contract, arch, stepFn);
+      if (intraRes.ok === false) {
+        return irFail(intraRes.code, intraRes.message, contract.id, contract.version, intraRes.offset, exactCount, havocCount);
+      }
+    } else {
+      const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, null, stepFn);
+      if (structRes.ok === false) {
+        return irFail(structRes.code, structRes.message, contract.id, contract.version, structRes.offset, exactCount, havocCount);
+      }
     }
     return {
       ok: true,
@@ -1520,9 +1990,22 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
 
   const prof = catalogIrProfile(contract);
   const stepFn = makeIrStepInsnX64(lifted.lifted);
-  const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, null, stepFn);
-  if (structRes.ok === false) {
-    return irFail(structRes.code, structRes.message, contract.id, contract.version, structRes.offset, exactCount, havocCount);
+  const fullIndexOf = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) fullIndexOf.set(insns[i]!.offset, i);
+  const partRes = partitionIntraBundleCalls(insns, fullIndexOf, bytes.length, contract, arch);
+  if (partRes.ok === false) {
+    return irFail(partRes.code, partRes.message, contract.id, contract.version, partRes.insn?.offset ?? null, exactCount, havocCount);
+  }
+  if (partRes.partition.hasCalls) {
+    const intraRes = verifyIrIntraBundle(partRes.partition, bytes.length, prof, contract, arch, stepFn);
+    if (intraRes.ok === false) {
+      return irFail(intraRes.code, intraRes.message, contract.id, contract.version, intraRes.offset, exactCount, havocCount);
+    }
+  } else {
+    const structRes = verifyStructure(insns, bytes.length, prof, null, contract, null, null, null, stepFn);
+    if (structRes.ok === false) {
+      return irFail(structRes.code, structRes.message, contract.id, contract.version, structRes.offset, exactCount, havocCount);
+    }
   }
   return {
     ok: true,
