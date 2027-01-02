@@ -1573,7 +1573,7 @@ test("AArch64 call-site retargeting skips inline literal pools inside STT_FUNC s
   }
 });
 
-test("AArch64 call-site discovery excludes known LDR literal words even when aliased by STT_FUNC", () => {
+test("AArch64 call-site discovery fails closed on LDR literal words aliased by STT_FUNC (never rewrites constants or silently drops callers)", () => {
   const dir = fresh("arm64-sttfunc-lit-alias");
   try {
     const encodeArmWord = (word: number): number[] => [
@@ -1630,16 +1630,8 @@ test("AArch64 call-site discovery excludes known LDR literal words even when ali
       "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
       "--placement", "new-segment", "--hex", "0004008bc0035fd6",
     ]);
-    assert.equal(res.status, 0, res.stdout + res.stderr);
-    const obj = JSON.parse(res.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
-    assert.equal(obj.direct_call_sites, 2, "only the 2 real call sites (0x10014, 0x10020) may be registered, NOT aliased LDR literals");
-    const app = applyNativePatch(elf, obj.proposed_manifest);
-    assert.equal(app.ok, true, app.ok ? "" : app.message);
-    if (app.ok) {
-      // Confirm both aliased LDR literal words (file offsets 0x1008 and 0x101c) remain untouched!
-      assert.deepEqual(app.outputBytes.subarray(0x1008, 0x100c), elf.subarray(0x1008, 0x100c));
-      assert.deepEqual(app.outputBytes.subarray(0x101c, 0x1020), elf.subarray(0x101c, 0x1020));
-    }
+    assert.equal(res.status, 1, "STT_FUNC aliasing an LDR literal must fail closed rather than approving a splice or silently excluding a symbol");
+    assert.equal((JSON.parse(res.stdout) as { code: string }).code, "call-site-ambiguous-data-exec");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1767,128 +1759,105 @@ test("AArch64 call-site discovery never trusts $x to approve unvisited words (co
   }
 });
 
-test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed-pointer or LDR literal pools", () => {
-  const dir = fresh("arm64-computed-pool-sttfunc-alias");
-  try {
-    const encodeArmWord = (word: number): number[] => [
-      word & 0xff,
-      (word >>> 8) & 0xff,
-      (word >>> 16) & 0xff,
-      (word >>> 24) & 0xff,
-    ];
-    const encBl = (fromVa: number, toVa: number): number[] =>
-      encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
-    const encAdr = (rd: number, deltaBytes: number): number[] =>
-      encodeArmWord(
-        (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
-      );
-    // ADRP Xd, #pageDelta (deltaPages = (targetPage - pcPage) / 4096)
-    const encAdrp = (rd: number, deltaPages: number): number[] =>
-      encodeArmWord(
-        (0x90000000 | (((deltaPages & 3) << 29) >>> 0) | ((((deltaPages >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
-      );
-    // ADD Xd, Xn, #imm12
-    const encAddImm64 = (rd: number, rn: number, imm12: number): number[] =>
-      encodeArmWord((0x91000000 | ((imm12 & 0xfff) << 10) | ((rn & 31) << 5) | (rd & 31)) >>> 0);
-    // LDR Wt, [Xn, #uimm] (uimm must be 4-byte aligned)
-    const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
-      encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
-    // LDR Wt, [pc, #deltaBytes]
-    const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
-      encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
-
-    // Layout inside .text at VA 0x10000:
-    //   0x10000..0x10008: fn_target (`add x0, x0, x0, lsl #1; ret`)
-    //   0x10008..0x10020: caller_adr (24 B):
-    //     0x10008: adr x1, #16           (-> 0x10018)
-    //     0x1000c: ldr w0, [x1]          (reads 0x10018 via computed pointer)
-    //     0x10010: bl 0x10000            (REAL call site #1)
-    //     0x10014: ret
-    //     0x10018: .word <bl 0x10000>    (computed-pointer pool word, ALIASED by STT_FUNC `adr_pool_alias`!)
-    //     0x1001c: .word <bl 0x10000>    (adjacent pool word inside `adr_pool_alias` 8-byte span)
-    //   0x10020..0x10040: caller_adrp (32 B):
-    //     0x10020: adrp x2, 0x10000      (deltaPages = 0)
-    //     0x10024: add x2, x2, #0x34     (-> 0x10034)
-    //     0x10028: ldr w0, [x2, #0]      (reads 0x10034 via adrp+add+ldr!)
-    //     0x1002c: bl 0x10000            (REAL call site #2)
-    //     0x10030: ret
-    //     0x10034: .word <bl 0x10000>    (constant #0 at start of overlapping STT_FUNC `adrp_pool_alias`!)
-    //     0x10038: .word 0xdeadbeef      (constant #1 inside `adrp_pool_alias`)
-    //     0x1003c: .word <bl 0x10000>    (constant #2 inside `adrp_pool_alias`)
-    //   0x10040..0x10058: caller_adrp_direct (24 B):
-    //     0x10040: adrp x3, 0x10000      (deltaPages = 0)
-    //     0x10044: ldr w0, [x3, #0x50]   (direct adrp+ldr reading 0x10050!)
-    //     0x10048: bl 0x10000            (REAL call site #3)
-    //     0x1004c: ret
-    //     0x10050: .word <bl 0x10000>    (ALIASED by STT_FUNC `adrp_direct_alias`!)
-    //     0x10054: .word 0xd503201f
-    const code: number[] = [
-      // 0x10000: fn_target
-      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6,
-      // 0x10008: caller_adr
-      ...encAdr(1, 16),
-      ...encLdrWImm(0, 1, 0),
-      ...encBl(0x10010, 0x10000),
-      0xc0, 0x03, 0x5f, 0xd6,
-      ...encBl(0x10018, 0x10000),
-      ...encBl(0x1001c, 0x10000),
-      // 0x10020: caller_adrp
-      ...encAdrp(2, 0),
-      ...encAddImm64(2, 2, 0x34),
-      ...encLdrWImm(0, 2, 0),
-      ...encBl(0x1002c, 0x10000),
-      0xc0, 0x03, 0x5f, 0xd6,
-      ...encBl(0x10034, 0x10000),
-      ...encodeArmWord(0xdeadbeef),
-      ...encBl(0x1003c, 0x10000),
-      // 0x10040: caller_adrp_direct
-      ...encAdrp(3, 0),
-      ...encLdrWImm(0, 3, 0x50),
-      ...encBl(0x10048, 0x10000),
-      0xc0, 0x03, 0x5f, 0xd6,
-      ...encBl(0x10050, 0x10000),
-      ...encodeArmWord(0xd503201f),
-    ];
-
-    const elf = buildPhase3SyntheticPie({
-      machine: 183,
-      codeBytes: code,
-      symbols: [
-        { name: "fn_target", off: 0x00, size: 8, binding: "local" },
-        { name: "caller_adr", off: 0x08, size: 24, binding: "global" },
-        { name: "adr_pool_alias", off: 0x18, size: 8, binding: "local" },
-        { name: "caller_adrp", off: 0x20, size: 32, binding: "global" },
-        { name: "adrp_pool_alias", off: 0x34, size: 12, binding: "local" },
-        { name: "caller_adrp_direct", off: 0x40, size: 24, binding: "global" },
-        { name: "adrp_direct_alias", off: 0x50, size: 4, binding: "local" },
-      ],
-      bssMemsz: 0x12000,
-    });
-    const elfPath = join(dir, "arm-computed-pool-aliases.elf");
-    writeFileSync(elfPath, elf);
-    const res = runCli([
-      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
-      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
-    ]);
-    assert.equal(res.status, 0, res.stdout + res.stderr);
-    const obj = JSON.parse(res.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
-    assert.equal(
-      obj.direct_call_sites,
-      3,
-      `only the 3 real call sites (0x10010, 0x1002c, 0x10048) may be approved, NOT aliased literal pool words; got ${res.stdout}`,
+test("AArch64 call-site discovery fails closed on STT_FUNC aliases overlapping computed-pointer or LDR literal pools", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encAdr = (rd: number, deltaBytes: number): number[] =>
+    encodeArmWord(
+      (0x10000000 | (((deltaBytes & 3) << 29) >>> 0) | ((((deltaBytes >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
     );
-    const app = applyNativePatch(elf, obj.proposed_manifest);
-    assert.equal(app.ok, true, app.ok ? "" : app.message);
-    if (app.ok) {
-      // Confirm EVERY literal pool constant remains 100% byte-for-byte untouched!
-      assert.deepEqual(app.outputBytes.subarray(0x1018, 0x1020), elf.subarray(0x1018, 0x1020), "adr pool constants must stay untouched");
-      assert.deepEqual(app.outputBytes.subarray(0x1034, 0x1040), elf.subarray(0x1034, 0x1040), "adrp+add pool constants must stay untouched");
-      assert.deepEqual(app.outputBytes.subarray(0x1050, 0x1054), elf.subarray(0x1050, 0x1054), "adrp+ldr pool constant must stay untouched");
-    }
+  const encAdrp = (rd: number, deltaPages: number): number[] =>
+    encodeArmWord(
+      (0x90000000 | (((deltaPages & 3) << 29) >>> 0) | ((((deltaPages >> 2) & 0x7ffff) << 5) >>> 0) | (rd & 31)) >>> 0,
+    );
+  const encAddImm64 = (rd: number, rn: number, imm12: number): number[] =>
+    encodeArmWord((0x91000000 | ((imm12 & 0xfff) << 10) | ((rn & 31) << 5) | (rd & 31)) >>> 0);
+  const encLdrWImm = (rt: number, rn: number, byteOff: number): number[] =>
+    encodeArmWord((0xb9400000 | ((((byteOff >>> 2) & 0xfff) << 10)) | ((rn & 31) << 5) | (rt & 31)) >>> 0);
+  const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+    encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+  const replBytes = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
 
-    // Also verify that an overlapping STT_FUNC alias whose entry is NOT itself read (read is at +4)
-    // fails closed with call-site-ambiguous-data-exec instead of approving a splice on constants.
-    const nonEntryCode: number[] = [
+  // 1. Overlapping STT_FUNC alias on `adr + ldr` computed-pointer literal pool must fail closed
+  //    (never approve a call-site splice on constants and never silently drop a symbol).
+  const adrAliasElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encAdr(1, 16),                               // 0x10008: adr x1, #16 (-> 0x10018)
+      ...encLdrWImm(0, 1, 0),                         // 0x1000c: ldr w0, [x1]
+      ...encBl(0x10010, 0x10000),                     // 0x10010: bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+      ...encBl(0x10018, 0x10000),                     // 0x10018: computed-pointer pool word aliased by STT_FUNC
+      ...encBl(0x1001c, 0x10000),
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "caller_adr", off: 0x08, size: 24, binding: "global" },
+      { name: "adr_pool_alias", off: 0x18, size: 8, binding: "local" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rAdrAlias = checkNativePatch(adrAliasElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rAdrAlias.ok, false, "STT_FUNC alias on adr+ldr literal pool must fail closed");
+  if (!rAdrAlias.ok) assert.equal(rAdrAlias.code, "call-site-ambiguous-data-exec");
+
+  // 2. Overlapping STT_FUNC alias on `adrp + add + ldr` literal pool must fail closed.
+  const adrpAddAliasElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encAdrp(2, 0),                               // 0x10008: adrp x2, 0x10000
+      ...encAddImm64(2, 2, 0x1c),                     // 0x1000c: add x2, x2, #0x1c (-> 0x1001c)
+      ...encLdrWImm(0, 2, 0),                         // 0x10010: ldr w0, [x2]
+      ...encBl(0x10014, 0x10000),                     // 0x10014: bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+      ...encBl(0x1001c, 0x10000),                     // 0x1001c: adrp+add pool word aliased by STT_FUNC
+      ...encodeArmWord(0xdeadbeef),
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "caller_adrp", off: 0x08, size: 28, binding: "global" },
+      { name: "adrp_pool_alias", off: 0x1c, size: 8, binding: "local" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rAdrpAddAlias = checkNativePatch(adrpAddAliasElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rAdrpAddAlias.ok, false, "STT_FUNC alias on adrp+add+ldr literal pool must fail closed");
+  if (!rAdrpAddAlias.ok) assert.equal(rAdrpAddAlias.code, "call-site-ambiguous-data-exec");
+
+  // 3. Overlapping STT_FUNC alias on `adrp + ldr` literal pool must fail closed.
+  const adrpDirectAliasElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encAdrp(3, 0),                               // 0x10008: adrp x3, 0x10000
+      ...encLdrWImm(0, 3, 0x18),                      // 0x1000c: ldr w0, [x3, #0x18]
+      ...encBl(0x10010, 0x10000),                     // 0x10010: bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10014: ret
+      ...encBl(0x10018, 0x10000),                     // 0x10018: adrp+ldr pool word aliased by STT_FUNC
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "caller_adrp_direct", off: 0x08, size: 20, binding: "global" },
+      { name: "adrp_direct_alias", off: 0x18, size: 4, binding: "local" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rAdrpDirect = checkNativePatch(adrpDirectAliasElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rAdrpDirect.ok, false, "STT_FUNC alias on adrp+ldr literal pool must fail closed");
+  if (!rAdrpDirect.ok) assert.equal(rAdrpDirect.code, "call-site-ambiguous-data-exec");
+
+  // 4. Overlapping STT_FUNC alias whose entry is NOT itself read (read is at +4) must fail closed.
+  const nonEntryElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
       0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
       ...encLdrWtLit(0, 20),                          // 0x10008: ldr w0, [pc, #20] -> 0x1001c
       ...encBl(0x1000c, 0x10000),                     // 0x1000c: bl 0x10000
@@ -1896,27 +1865,17 @@ test("AArch64 call-site discovery excludes STT_FUNC aliases overlapping computed
       ...encodeArmWord(0xd503201f),                   // 0x10014: nop
       ...encBl(0x10018, 0x10000),                     // 0x10018: non-entry alias start mimicking bl
       ...encodeArmWord(0x11223344),                   // 0x1001c: ldr literal target at +4
-    ];
-    const nonEntryElf = buildPhase3SyntheticPie({
-      machine: 183,
-      codeBytes: nonEntryCode,
-      symbols: [
-        { name: "fn_target", off: 0x00, size: 8, binding: "local" },
-        { name: "caller_ldr_span", off: 0x08, size: 24, binding: "global" },
-        { name: "ldr_span_alias", off: 0x18, size: 8, binding: "local" },
-      ],
-      bssMemsz: 0x12000,
-    });
-    const rNonEntry = checkNativePatch(nonEntryElf, {
-      symbol: "fn_target",
-      replacementBytes: [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6],
-      placement: "new-segment",
-    });
-    assert.equal(rNonEntry.ok, false, "non-entry literal alias falling through into data must fail closed");
-    if (!rNonEntry.ok) assert.equal(rNonEntry.code, "call-site-ambiguous-data-exec");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "caller_ldr_span", off: 0x08, size: 24, binding: "global" },
+      { name: "ldr_span_alias", off: 0x18, size: 8, binding: "local" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rNonEntry = checkNativePatch(nonEntryElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rNonEntry.ok, false, "non-entry literal alias falling through into data must fail closed");
+  if (!rNonEntry.ok) assert.equal(rNonEntry.code, "call-site-ambiguous-data-exec");
 });
 
 test("AArch64 call-site discovery preserves real calls in a function whose trailing literal pool is read only by a separate function", () => {
@@ -1974,7 +1933,6 @@ test("AArch64 call-site discovery preserves real calls in a function whose trail
       symbols: [
         { name: "fn_target", off: 0x00, size: 8, binding: "local" },
         { name: "funcA", off: 0x08, size: 16, binding: "global" },
-        { name: "funcA_pool_alias", off: 0x10, size: 8, binding: "local" },
         { name: "funcB", off: 0x18, size: 20, binding: "global" },
       ],
       bssMemsz: 0x12000,
@@ -1990,7 +1948,7 @@ test("AArch64 call-site discovery preserves real calls in a function whose trail
     assert.equal(
       obj.direct_call_sites,
       2,
-      `both funcA (0x10008) and funcB (0x10024) real call sites must be retargeted while entry-data alias stays excluded; got ${res.stdout}`,
+      `both funcA (0x10008) and funcB (0x10024) real call sites must be retargeted while trailing pool stays untouched; got ${res.stdout}`,
     );
     const app = applyNativePatch(elf, obj.proposed_manifest);
     assert.equal(app.ok, true, app.ok ? "" : app.message);
@@ -2006,7 +1964,7 @@ test("AArch64 call-site discovery preserves real calls in a function whose trail
   }
 });
 
-test("AArch64 function reading its own instruction is never silently excluded (fails closed instead of incomplete patch)", () => {
+test("AArch64 data reads (self-read or external entry-read) never silently exclude a real caller (fail closed instead of incomplete patch)", () => {
   const encodeArmWord = (word: number): number[] => [
     word & 0xff,
     (word >>> 8) & 0xff,
@@ -2026,21 +1984,20 @@ test("AArch64 function reading its own instruction is never silently excluded (f
 
   const replBytes = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
 
-  // Variant 1: `self_reader` reads its own earlier non-entry instruction via `ldr (literal)`
-  //            and also makes an unrelated direct `bl fn_target`, alongside `ordinary_caller`.
-  const ldrSelfCode: number[] = [
-    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
-    ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
-    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
-    ...encodeArmWord(0xd503201f),                   // 0x10010: self_reader entry: nop
-    ...encodeArmWord(0xd503201f),                   // 0x10014: non-entry instruction: nop
-    ...encLdrWtLit(0, -4),                          // 0x10018: ldr w0, [pc, #-4] -> reads 0x10014!
-    ...encBl(0x1001c, 0x10000),                     // 0x1001c: REAL direct call to fn_target!
-    0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
-  ];
+  // Variant 1 (self-read via ldr literal): `self_reader` reads its own earlier non-entry instruction
+  //           and also makes an unrelated direct `bl fn_target`, alongside `ordinary_caller`.
   const ldrSelfElf = buildPhase3SyntheticPie({
     machine: 183,
-    codeBytes: ldrSelfCode,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10010: self_reader entry: nop
+      ...encodeArmWord(0xd503201f),                   // 0x10014: non-entry instruction: nop
+      ...encLdrWtLit(0, -4),                          // 0x10018: ldr w0, [pc, #-4] -> reads 0x10014!
+      ...encBl(0x1001c, 0x10000),                     // 0x1001c: REAL direct call to fn_target!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
+    ],
     symbols: [
       { name: "fn_target", off: 0x00, size: 8, binding: "local" },
       { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
@@ -2048,29 +2005,24 @@ test("AArch64 function reading its own instruction is never silently excluded (f
     ],
     bssMemsz: 0x12000,
   });
-  const rLdrSelf = checkNativePatch(ldrSelfElf, {
-    symbol: "fn_target",
-    replacementBytes: replBytes,
-    placement: "new-segment",
-  });
+  const rLdrSelf = checkNativePatch(ldrSelfElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
   assert.equal(rLdrSelf.ok, false, "function reading its own non-entry instruction must not be silently excluded to produce an incomplete patch");
   if (!rLdrSelf.ok) assert.equal(rLdrSelf.code, "call-site-ambiguous-data-exec");
 
-  // Variant 2: computed-pointer self-read (`adr x1, #-4; ldr w0, [x1]`) of non-entry instruction + `bl fn_target`.
-  const adrSelfCode: number[] = [
-    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
-    ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
-    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
-    ...encodeArmWord(0xd503201f),                   // 0x10010: self_reader entry: nop
-    ...encodeArmWord(0xd503201f),                   // 0x10014: non-entry instruction: nop
-    ...encAdr(1, -4),                               // 0x10018: adr x1, #-4 -> 0x10014
-    ...encLdrWImm(0, 1, 0),                         // 0x1001c: ldr w0, [x1] -> reads 0x10014!
-    ...encBl(0x10020, 0x10000),                     // 0x10020: REAL direct call to fn_target!
-    0xc0, 0x03, 0x5f, 0xd6,                         // 0x10024: ret
-  ];
+  // Variant 2 (self-read via computed pointer `adr + ldr`) of non-entry instruction + `bl fn_target`.
   const adrSelfElf = buildPhase3SyntheticPie({
     machine: 183,
-    codeBytes: adrSelfCode,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10010: self_reader entry: nop
+      ...encodeArmWord(0xd503201f),                   // 0x10014: non-entry instruction: nop
+      ...encAdr(1, -4),                               // 0x10018: adr x1, #-4 -> 0x10014
+      ...encLdrWImm(0, 1, 0),                         // 0x1001c: ldr w0, [x1] -> reads 0x10014!
+      ...encBl(0x10020, 0x10000),                     // 0x10020: REAL direct call to fn_target!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10024: ret
+    ],
     symbols: [
       { name: "fn_target", off: 0x00, size: 8, binding: "local" },
       { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
@@ -2078,26 +2030,21 @@ test("AArch64 function reading its own instruction is never silently excluded (f
     ],
     bssMemsz: 0x12000,
   });
-  const rAdrSelf = checkNativePatch(adrSelfElf, {
-    symbol: "fn_target",
-    replacementBytes: replBytes,
-    placement: "new-segment",
-  });
+  const rAdrSelf = checkNativePatch(adrSelfElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
   assert.equal(rAdrSelf.ok, false, "computed-pointer self-read of non-entry instruction must fail closed");
   if (!rAdrSelf.ok) assert.equal(rAdrSelf.code, "call-site-ambiguous-data-exec");
 
-  // Variant 3: function reading its OWN entry word (`bl fn_target; ldr w0, [pc, #-4]; ret`) must also fail closed!
-  const entrySelfCode: number[] = [
-    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
-    ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
-    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
-    ...encBl(0x10010, 0x10000),                     // 0x10010: self_entry_reader entry: bl fn_target
-    ...encLdrWtLit(0, -4),                          // 0x10014: ldr w0, [pc, #-4] -> reads its own entry 0x10010!
-    0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
-  ];
+  // Variant 3 (self-read of own entry word): `bl fn_target; ldr w0, [pc, #-4]; ret` must fail closed.
   const entrySelfElf = buildPhase3SyntheticPie({
     machine: 183,
-    codeBytes: entrySelfCode,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encBl(0x10010, 0x10000),                     // 0x10010: self_entry_reader entry: bl fn_target
+      ...encLdrWtLit(0, -4),                          // 0x10014: ldr w0, [pc, #-4] -> reads its own entry 0x10010!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+    ],
     symbols: [
       { name: "fn_target", off: 0x00, size: 8, binding: "local" },
       { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
@@ -2105,13 +2052,63 @@ test("AArch64 function reading its own instruction is never silently excluded (f
     ],
     bssMemsz: 0x12000,
   });
-  const rEntrySelf = checkNativePatch(entrySelfElf, {
-    symbol: "fn_target",
-    replacementBytes: replBytes,
-    placement: "new-segment",
-  });
+  const rEntrySelf = checkNativePatch(entrySelfElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
   assert.equal(rEntrySelf.ok, false, "function reading its own entry word must fail closed instead of dropping its call");
   if (!rEntrySelf.ok) assert.equal(rEntrySelf.code, "call-site-ambiguous-data-exec");
+
+  // Variant 4 (external-entry-read via ldr literal): `inspector` reads `real_caller`'s entry word
+  //           as data while `real_caller` makes an unrelated direct `bl fn_target` (alongside
+  //           `ordinary_caller`). Must NEVER silently exclude `real_caller` into an incomplete patch!
+  const extEntryLdrElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10010: real_caller entry: nop (read by inspector!)
+      ...encBl(0x10014, 0x10000),                     // 0x10014: real_caller: REAL direct call to fn_target!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+      ...encLdrWtLit(0, -12),                         // 0x1001c: inspector: ldr w0, [pc, #-12] -> reads 0x10010!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10020: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "real_caller", off: 0x10, size: 12, binding: "global" },
+      { name: "inspector", off: 0x1c, size: 8, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rExtEntryLdr = checkNativePatch(extEntryLdrElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rExtEntryLdr.ok, false, "external ldr read of real_caller entry must fail closed instead of silently excluding real_caller");
+  if (!rExtEntryLdr.ok) assert.equal(rExtEntryLdr.code, "call-site-ambiguous-data-exec");
+
+  // Variant 5 (external-entry-read via computed pointer `adr + ldr`): `inspector` reads `real_caller`'s
+  //           entry word via `adr + ldr` while `real_caller` calls `fn_target`. Must fail closed!
+  const extEntryAdrElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      ...encBl(0x10008, 0x10000),                     // 0x10008: ordinary_caller: bl fn_target
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+      ...encodeArmWord(0xd503201f),                   // 0x10010: real_caller entry: nop (read by inspector!)
+      ...encBl(0x10014, 0x10000),                     // 0x10014: real_caller: REAL direct call to fn_target!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10018: ret
+      ...encAdr(1, -12),                              // 0x1001c: inspector: adr x1, #-12 -> 0x10010
+      ...encLdrWImm(0, 1, 0),                         // 0x10020: ldr w0, [x1] -> reads 0x10010!
+      0xc0, 0x03, 0x5f, 0xd6,                         // 0x10024: ret
+    ],
+    symbols: [
+      { name: "fn_target", off: 0x00, size: 8, binding: "local" },
+      { name: "ordinary_caller", off: 0x08, size: 8, binding: "global" },
+      { name: "real_caller", off: 0x10, size: 12, binding: "global" },
+      { name: "inspector", off: 0x1c, size: 12, binding: "global" },
+    ],
+    bssMemsz: 0x12000,
+  });
+  const rExtEntryAdr = checkNativePatch(extEntryAdrElf, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(rExtEntryAdr.ok, false, "external adr+ldr read of real_caller entry must fail closed instead of silently excluding real_caller");
+  if (!rExtEntryAdr.ok) assert.equal(rExtEntryAdr.code, "call-site-ambiguous-data-exec");
 });
 
 test("AArch64 literal-alias exclusion indexes literals in O((N+L) log L) and fails closed on work-budget overflow", () => {

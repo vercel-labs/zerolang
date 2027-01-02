@@ -1520,9 +1520,7 @@ export function enumerateDirectCallSites(
     const visitedPerSym: Uint8Array[] = [];
     const ptrVisitCountPerSym: Uint8Array[] = [];
     const sawIndirectBr = new Uint8Array(armExecSyms.length);
-    const symEnteredLiteralData = new Uint8Array(armExecSyms.length);
     const literalDataVas = new Set<number>();
-    const literalDataReaders = new Map<number, Set<number>>();
     let literalAuditWork = 0;
     const chargeLiteralAuditWork = (steps: number = 1): boolean => {
       literalAuditWork += steps;
@@ -1534,19 +1532,13 @@ export function enumerateDirectCallSites(
       message: `AArch64 literal-alias audit exceeded ${String(MAX_ARM64_LITERAL_AUDIT_WORK)} work steps`,
     });
 
-    const markDataRange = (addr: number, byteLen: number, readerPc: number): void => {
+    const markDataRange = (addr: number, byteLen: number, _readerPc: number): void => {
       if (byteLen <= 0 || !Number.isSafeInteger(addr) || addr < 0) return;
       const startWord = Math.floor(addr / 4) * 4;
       const endWord = Math.floor((addr + byteLen - 1) / 4) * 4;
       for (let wVa = startWord; wVa <= endWord; wVa += 4) {
         if (!chargeLiteralAuditWork(1)) return;
         literalDataVas.add(wVa);
-        let readers = literalDataReaders.get(wVa);
-        if (readers === undefined) {
-          readers = new Set<number>();
-          literalDataReaders.set(wVa, readers);
-        }
-        readers.add(readerPc);
       }
     };
 
@@ -1590,12 +1582,11 @@ export function enumerateDirectCallSites(
       return lo;
     };
 
-    const findSymContaining = (va: number, excluded: ReadonlySet<number>): number => {
+    const findSymContaining = (va: number): number => {
       for (let i = firstSymEndingAfter(va); i < armExecSyms.length; i++) {
         if (!chargeLiteralAuditWork(1)) return -2;
         const s = armExecSyms[i]!.sym;
         if (va < s.vaddr) break; // armExecSyms is sorted ascending by vaddr
-        if (excluded.has(i)) continue;
         if (va < s.vaddr + s.size) return i;
       }
       return -1;
@@ -1607,270 +1598,200 @@ export function enumerateDirectCallSites(
       readonly foff: number;
       readonly exp: number[];
     };
-    let pendingDirectSites: PendingArmDirectSite[] = [];
-    let pendingCondSiteVas: number[] = [];
+    const pendingDirectSites: PendingArmDirectSite[] = [];
+    const pendingCondSiteVas: number[] = [];
 
-    const runArmBfs = (
-      excludedSeedSyms: ReadonlySet<number>,
-      strictDataExec: boolean,
+    // Seed and traverse EVERY executable STT_FUNC symbol without ever silently excluding a symbol
+    // due to literal/data reads. Any code/data overlap discovered at entry or on a reachable path
+    // fails closed below with `call-site-ambiguous-data-exec` so real direct calls can never be
+    // silently dropped into an incomplete patch and literal-pool constants can never be rewritten.
+    const seenDirectPc = new Set<number>();
+    const seenCondPc = new Set<number>();
+    const workSym: number[] = [];
+    const workOff: number[] = [];
+    const workPtrs: (readonly Arm64PtrBinding[])[] = [];
+    const emptyPtrs: readonly Arm64PtrBinding[] = [];
+
+    const enqueueWord = (
+      symIdx: number,
+      off: number,
+      ptrs: readonly Arm64PtrBinding[],
     ): { ok: true } | { ok: false; code: string; message: string } => {
-      for (let i = 0; i < visitedPerSym.length; i++) {
-        visitedPerSym[i]!.fill(0);
-        ptrVisitCountPerSym[i]!.fill(0);
+      const e = armExecSyms[symIdx]!;
+      const s = e.sym;
+      if (off < 0 || off + 4 > s.size || (off & 3) !== 0) return { ok: true };
+      const pc = s.vaddr + off;
+      if (pc >= targetVa && pc < targetEnd) return { ok: true };
+      const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
+      const mapKind = arm64MappingKindAt(secMaps, pc);
+      if (mapKind === "d") {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `reachable AArch64 control flow inside "${s.name}" enters $d data region at ${formatHexVa(pc)}`,
+        };
       }
-      sawIndirectBr.fill(0);
-      symEnteredLiteralData.fill(0);
-      pendingDirectSites = [];
-      pendingCondSiteVas = [];
-      const seenDirectPc = new Set<number>();
-      const seenCondPc = new Set<number>();
-      const workSym: number[] = [];
-      const workOff: number[] = [];
-      const workPtrs: (readonly Arm64PtrBinding[])[] = [];
-      const emptyPtrs: readonly Arm64PtrBinding[] = [];
-
-      const enqueueWord = (
-        symIdx: number,
-        off: number,
-        isEntry: boolean,
-        ptrs: readonly Arm64PtrBinding[],
-      ): { ok: true } | { ok: false; code: string; message: string } => {
-        if (excludedSeedSyms.has(symIdx)) return { ok: true };
-        const e = armExecSyms[symIdx]!;
-        const s = e.sym;
-        if (off < 0 || off + 4 > s.size || (off & 3) !== 0) return { ok: true };
-        const pc = s.vaddr + off;
-        if (pc >= targetVa && pc < targetEnd) return { ok: true };
-        if (literalDataVas.has(pc)) {
-          if (!isEntry) symEnteredLiteralData[symIdx] = 1;
-          return { ok: true };
-        }
-        const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
-        const mapKind = arm64MappingKindAt(secMaps, pc);
-        if (mapKind === "d") {
-          if (isEntry || !strictDataExec) return { ok: true };
-          return {
-            ok: false,
-            code: "call-site-ambiguous-data-exec",
-            message: `reachable AArch64 control flow inside "${s.name}" enters $d data region at ${formatHexVa(pc)}`,
-          };
-        }
-        const vis = visitedPerSym[symIdx]!;
-        const ptrVis = ptrVisitCountPerSym[symIdx]!;
-        const wordIdx = off >>> 2;
-        if (vis[wordIdx] === 0) {
-          vis[wordIdx] = 1;
-          if (ptrs.length > 0) ptrVis[wordIdx] = 1;
-          workSym.push(symIdx);
-          workOff.push(off);
-          workPtrs.push(ptrs);
-        } else if (ptrs.length > 0 && ptrVis[wordIdx]! < 4) {
-          ptrVis[wordIdx] = (ptrVis[wordIdx] as number) + 1;
-          workSym.push(symIdx);
-          workOff.push(off);
-          workPtrs.push(ptrs);
-        }
-        return { ok: true };
-      };
-
-      for (let i = 0; i < armExecSyms.length; i++) {
-        if (excludedSeedSyms.has(i)) continue;
-        const enq = enqueueWord(i, 0, true, emptyPtrs);
-        if (enq.ok === false) return enq;
-      }
-
-      let head = 0;
-      while (head < workSym.length) {
-        const symIdx = workSym[head]!;
-        const off = workOff[head]!;
-        const ptrs = workPtrs[head]!;
-        head++;
-        const e = armExecSyms[symIdx]!;
-        const s = e.sym;
-        const pc = s.vaddr + off;
-        if (pc >= targetVa && pc < targetEnd) continue;
-        if (literalDataVas.has(pc)) continue;
-        const foff = e.fileOffset + off;
-        const w = readU32LE(elfBytes, foff);
-        const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
-        if (literalAuditWork > MAX_ARM64_LITERAL_AUDIT_WORK) return literalAuditBudgetErr();
-        const cls = classifyArm64Word(w, pc);
-        if (cls.kind === "b" || cls.kind === "bl") {
-          if (cls.target === targetVa) {
-            if (!seenDirectPc.has(pc)) {
-              seenDirectPc.add(pc);
-              const exp = [
-                elfBytes[foff] as number,
-                elfBytes[foff + 1] as number,
-                elfBytes[foff + 2] as number,
-                elfBytes[foff + 3] as number,
-              ];
-              pendingDirectSites.push({ kind: cls.kind, pc, foff, exp });
-            }
-          } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
-            if (cls.target >= s.vaddr && cls.target < s.vaddr + s.size) {
-              const enq = enqueueWord(symIdx, cls.target - s.vaddr, false, cls.kind === "b" ? nextPtrs : ptrs);
-              if (enq.ok === false) return enq;
-            } else {
-              const dstIdx = findSymContaining(cls.target, excludedSeedSyms);
-              if (dstIdx === -2) return literalAuditBudgetErr();
-              if (dstIdx >= 0) {
-                const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false, ptrs);
-                if (enq.ok === false) return enq;
-              }
-            }
-          }
-        } else if (cls.kind === "cond") {
-          if (cls.target === targetVa) {
-            if (!seenCondPc.has(pc)) {
-              seenCondPc.add(pc);
-              pendingCondSiteVas.push(pc);
-            }
-          } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
-            if (cls.target >= s.vaddr && cls.target < s.vaddr + s.size) {
-              const enq = enqueueWord(symIdx, cls.target - s.vaddr, false, nextPtrs);
-              if (enq.ok === false) return enq;
-            } else {
-              const dstIdx = findSymContaining(cls.target, excludedSeedSyms);
-              if (dstIdx === -2) return literalAuditBudgetErr();
-              if (dstIdx >= 0) {
-                const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false, emptyPtrs);
-                if (enq.ok === false) return enq;
-              }
-            }
-          }
-        } else if (cls.kind === "indirect-br") {
-          sawIndirectBr[symIdx] = 1;
-        }
-        if (cls.fallsThrough && off + 8 <= s.size) {
-          const enq = enqueueWord(symIdx, off + 4, false, nextPtrs);
-          if (enq.ok === false) return enq;
-        }
+      const vis = visitedPerSym[symIdx]!;
+      const ptrVis = ptrVisitCountPerSym[symIdx]!;
+      const wordIdx = off >>> 2;
+      if (vis[wordIdx] === 0) {
+        vis[wordIdx] = 1;
+        if (ptrs.length > 0) ptrVis[wordIdx] = 1;
+        workSym.push(symIdx);
+        workOff.push(off);
+        workPtrs.push(ptrs);
+      } else if (ptrs.length > 0 && ptrVis[wordIdx]! < 4) {
+        ptrVis[wordIdx] = (ptrVis[wordIdx] as number) + 1;
+        workSym.push(symIdx);
+        workOff.push(off);
+        workPtrs.push(ptrs);
       }
       return { ok: true };
     };
 
-    const excludedSeedSyms = new Set<number>();
-    // Pre-exclude any STT_FUNC symbol whose entry starts in a `$d` mapping region.
     for (let i = 0; i < armExecSyms.length; i++) {
-      const e = armExecSyms[i]!;
-      const secMaps = e.shndx !== null ? (mappingBySection.get(e.shndx) ?? null) : null;
-      if (arm64MappingKindAt(secMaps, e.sym.vaddr) === "d") {
-        excludedSeedSyms.add(i);
-      }
+      const enq = enqueueWord(i, 0, emptyPtrs);
+      if (enq.ok === false) return enq;
     }
 
-    // Iterate reachability to a bounded fixpoint: exclude an STT_FUNC symbol ONLY when its own
-    // entry word (`symLo`) is proven data (`$d` mapping symbol at entry, or an external literal
-    // read targeting `symLo` itself). Never exclude a symbol because of a read at a non-entry
-    // offset (which would silently drop real direct calls made by a self-reading function).
-    for (let iter = 0; iter < 8; iter++) {
-      literalDataVas.clear();
-      literalDataReaders.clear();
-      const discBfs = runArmBfs(excludedSeedSyms, false);
-      if (discBfs.ok === false) return discBfs;
-      let addedExcluded = false;
-      for (let i = 0; i < armExecSyms.length; i++) {
-        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-        if (excludedSeedSyms.has(i)) continue;
-        const s = armExecSyms[i]!.sym;
-        const symLo = s.vaddr;
-        const symHi = s.vaddr + s.size;
-        const entryReaders = literalDataReaders.get(symLo);
-        if (entryReaders !== undefined) {
-          let hasExternalEntryReader = false;
-          for (const rPc of entryReaders) {
-            if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-            if (literalDataVas.has(rPc)) continue;
-            if (rPc < symLo || rPc >= symHi) {
-              hasExternalEntryReader = true;
-              break;
+    let head = 0;
+    while (head < workSym.length) {
+      const symIdx = workSym[head]!;
+      const off = workOff[head]!;
+      const ptrs = workPtrs[head]!;
+      head++;
+      const e = armExecSyms[symIdx]!;
+      const s = e.sym;
+      const pc = s.vaddr + off;
+      if (pc >= targetVa && pc < targetEnd) continue;
+      const foff = e.fileOffset + off;
+      const w = readU32LE(elfBytes, foff);
+      const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
+      if (literalAuditWork > MAX_ARM64_LITERAL_AUDIT_WORK) return literalAuditBudgetErr();
+      const cls = classifyArm64Word(w, pc);
+      if (cls.kind === "b" || cls.kind === "bl") {
+        if (cls.target === targetVa) {
+          if (!seenDirectPc.has(pc)) {
+            seenDirectPc.add(pc);
+            const exp = [
+              elfBytes[foff] as number,
+              elfBytes[foff + 1] as number,
+              elfBytes[foff + 2] as number,
+              elfBytes[foff + 3] as number,
+            ];
+            pendingDirectSites.push({ kind: cls.kind, pc, foff, exp });
+          }
+        } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+          if (cls.target >= s.vaddr && cls.target < s.vaddr + s.size) {
+            const enq = enqueueWord(symIdx, cls.target - s.vaddr, cls.kind === "b" ? nextPtrs : ptrs);
+            if (enq.ok === false) return enq;
+          } else {
+            const dstIdx = findSymContaining(cls.target);
+            if (dstIdx === -2) return literalAuditBudgetErr();
+            if (dstIdx >= 0) {
+              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, ptrs);
+              if (enq.ok === false) return enq;
             }
           }
-          if (hasExternalEntryReader) {
-            excludedSeedSyms.add(i);
-            addedExcluded = true;
+        }
+      } else if (cls.kind === "cond") {
+        if (cls.target === targetVa) {
+          if (!seenCondPc.has(pc)) {
+            seenCondPc.add(pc);
+            pendingCondSiteVas.push(pc);
+          }
+        } else if (cls.target !== null && !(cls.target >= targetVa && cls.target < targetEnd)) {
+          if (cls.target >= s.vaddr && cls.target < s.vaddr + s.size) {
+            const enq = enqueueWord(symIdx, cls.target - s.vaddr, nextPtrs);
+            if (enq.ok === false) return enq;
+          } else {
+            const dstIdx = findSymContaining(cls.target);
+            if (dstIdx === -2) return literalAuditBudgetErr();
+            if (dstIdx >= 0) {
+              const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, emptyPtrs);
+              if (enq.ok === false) return enq;
+            }
           }
         }
+      } else if (cls.kind === "indirect-br") {
+        sawIndirectBr[symIdx] = 1;
       }
-      if (!addedExcluded) break;
+      if (cls.fallsThrough && off + 8 <= s.size) {
+        const enq = enqueueWord(symIdx, off + 4, nextPtrs);
+        if (enq.ok === false) return enq;
+      }
     }
 
-    // Final strict pass with the converged non-data-entry seeds (enforcing `$d` execution refusal).
-    literalDataVas.clear();
-    literalDataReaders.clear();
-    const finalBfs = runArmBfs(excludedSeedSyms, true);
-    if (finalBfs.ok === false) return finalBfs;
-
-    // Fail closed if any remaining (non-excluded) symbol executes/enters a discovered literal-read
-    // word (e.g. a function reading its own instructions as data, or a non-entry literal alias
-    // falling through into data) OR is an overlapping sub-symbol placed on another symbol's
-    // unvisited literal pool. Never silently exclude such symbols or approve ambiguous splices.
-    const sortedLiteralVas = Array.from(literalDataReaders.keys()).sort((a, b) => a - b);
+    // Fail closed if ANY executable STT_FUNC symbol's reachable control flow (at entry or any
+    // non-entry offset) visits a word targeted by a literal/computed-pointer data read, OR if an
+    // overlapping sub-symbol sits on unvisited literal-pool bytes inside another symbol. Data
+    // reads never silently exclude a symbol or drop its direct calls.
+    const sortedLiteralVas = Array.from(literalDataVas).sort((a, b) => a - b);
     for (let i = 0; i < armExecSyms.length; i++) {
       if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-      if (excludedSeedSyms.has(i)) continue;
+      if (sortedLiteralVas.length === 0) break;
       const s = armExecSyms[i]!.sym;
       const symLo = s.vaddr;
       const symHi = s.vaddr + s.size;
       const vis = visitedPerSym[i]!;
-      if (symEnteredLiteralData[i] !== 0) {
-        return {
-          ok: false,
-          code: "call-site-ambiguous-data-exec",
-          message: `reachable AArch64 control flow inside "${s.name}" enters literal-pool data`,
-        };
-      }
-      if (sortedLiteralVas.length > 0) {
-        let litIdx = lowerBoundNum(sortedLiteralVas, symLo);
-        let overlapStart = -1;
-        while (litIdx < sortedLiteralVas.length) {
-          const dataVa = sortedLiteralVas[litIdx] as number;
-          if (dataVa >= symHi) break;
-          litIdx++;
+      let litIdx = lowerBoundNum(sortedLiteralVas, symLo);
+      let overlapStart = -1;
+      while (litIdx < sortedLiteralVas.length) {
+        const dataVa = sortedLiteralVas[litIdx] as number;
+        if (dataVa >= symHi) break;
+        litIdx++;
+        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        const dataWordIdx = (dataVa - symLo) >>> 2;
+        if (dataWordIdx < vis.length && vis[dataWordIdx] !== 0) {
+          return {
+            ok: false,
+            code: "call-site-ambiguous-data-exec",
+            message: `reachable AArch64 control flow inside "${s.name}" executes literal-read word at ${formatHexVa(dataVa)}`,
+          };
+        }
+        if (overlapStart < 0) overlapStart = firstSymEndingAfter(symLo);
+        for (let j = overlapStart; j < armExecSyms.length; j++) {
+          const os = armExecSyms[j]!.sym;
+          if (os.vaddr >= symLo) break;
           if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-          const dataWordIdx = (dataVa - symLo) >>> 2;
-          if (dataWordIdx < vis.length && vis[dataWordIdx] !== 0) {
-            return {
-              ok: false,
-              code: "call-site-ambiguous-data-exec",
-              message: `reachable AArch64 control flow inside "${s.name}" executes literal-read word at ${formatHexVa(dataVa)}`,
-            };
-          }
-          // Reject an overlapping sub-symbol placed on another symbol's unvisited literal pool
-          // (whose entry wasn't itself read directly, e.g. unconditional branch constant before data).
-          if (overlapStart < 0) overlapStart = firstSymEndingAfter(symLo);
-          for (let j = overlapStart; j < armExecSyms.length; j++) {
-            const os = armExecSyms[j]!.sym;
-            if (os.vaddr >= symLo) break;
-            if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-            if (j === i || excludedSeedSyms.has(j)) continue;
-            if (symLo < os.vaddr + os.size) {
-              const oVis = visitedPerSym[j]!;
-              const relWordIdx = (symLo - os.vaddr) >>> 2;
-              if (relWordIdx < oVis.length && oVis[relWordIdx] === 0) {
-                return {
-                  ok: false,
-                  code: "call-site-ambiguous-data-exec",
-                  message: `overlapping AArch64 symbol "${s.name}" at ${formatHexVa(symLo)} sits on unvisited literal-pool bytes inside "${os.name}"`,
-                };
-              }
+          if (j === i) continue;
+          if (symLo < os.vaddr + os.size) {
+            const oVis = visitedPerSym[j]!;
+            const relWordIdx = (symLo - os.vaddr) >>> 2;
+            if (relWordIdx < oVis.length && oVis[relWordIdx] === 0) {
+              return {
+                ok: false,
+                code: "call-site-ambiguous-data-exec",
+                message: `overlapping AArch64 symbol "${s.name}" at ${formatHexVa(symLo)} sits on unvisited literal-pool bytes inside "${os.name}"`,
+              };
             }
           }
         }
       }
     }
 
-    // Register reachable call sites, excluding any word known to be an `ldr (literal)` target.
+    // Register every reachable call site (never silently skipping any discovered call site).
     for (let i = 0; i < pendingDirectSites.length; i++) {
       const ps = pendingDirectSites[i]!;
-      if (literalDataVas.has(ps.pc)) continue;
+      if (literalDataVas.has(ps.pc)) {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `AArch64 call site at ${formatHexVa(ps.pc)} overlaps literal-read data`,
+        };
+      }
       const reg = registerSite(ps.kind, ps.pc, ps.foff, 4, ps.exp);
       if (reg.ok === false) return reg;
     }
     for (let i = 0; i < pendingCondSiteVas.length; i++) {
       const pc = pendingCondSiteVas[i] as number;
-      if (literalDataVas.has(pc)) continue;
+      if (literalDataVas.has(pc)) {
+        return {
+          ok: false,
+          code: "call-site-ambiguous-data-exec",
+          message: `AArch64 conditional branch at ${formatHexVa(pc)} overlaps literal-read data`,
+        };
+      }
       return {
         ok: false,
         code: "call-site-short-branch-unsupported",
