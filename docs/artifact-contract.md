@@ -1660,11 +1660,17 @@ refused as `cov-empty-target`.
     `zerolang-app-templates-v1`), pinned by SHA-256, and verified byte-for-byte via
     `verifyPinnedTemplateImage` and `zero xplat-app-verify-image` (`app-template-digest-mismatch`,
     `app-template-manifest-mismatch`, and `app-image-rederive-mismatch` fail closed on any
-    1-byte mutation).
+    1-byte mutation). For `darwin-aarch64`, the builder keeps the `LC_UUID` load command required
+    by macOS dyld, zeroes its 16 UUID bytes for byte-identical builds, ad-hoc signs the binary with
+    `codesign --force --sign -`, and records the final signed digest in the manifest.
   - `patchPinnedAppImage` and `verifyPinnedAppImage` accept only `"elf64"`, `"pe32plus"`, and
     `"macho64"` (`app-image-bad-format` otherwise), refuse templates above `64 MiB`
     (`app-image-template-too-large`), and refuse a pinned section that overlaps the ELF/Mach-O/PE
-    header structures, the ELF program header table or section header table, or `.shstrtab`.
+    header structures, the ELF program header table or section header table, or `.shstrtab`. For
+    `"macho64"`, `patchPinnedMachOAppImage` emits a fresh deterministic `CS_ADHOC`
+    `LC_CODE_SIGNATURE` SuperBlob after patching `__ZEROLANG,__pin` and `__ZEROLANG,__payload`,
+    self-verifies every SHA-256 page hash, and fails closed with
+    `app-image-macho-resign-unsupported` when no safe signing layout exists.
   - `zero xplat-app-pack` emits optional `zerolang-app-receipt-v1` JSON receipts (`--receipt`)
     with 4-class byte accounting (`authored_core_bytes`, `catalog_bytes`, `host_template_bytes`,
     `shader_bytes`, `total_image_bytes`), and `--bundled-template` resolves a non-symlink

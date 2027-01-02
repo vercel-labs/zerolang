@@ -10,6 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -195,13 +196,84 @@ export function planAppTemplateBuild(
       "QuartzCore",
       `-Wl,-sectcreate,__ZEROLANG,__payload,${payFile}`,
       `-Wl,-sectcreate,__ZEROLANG,__pin,${pinFile}`,
-      "-Wl,-no_uuid",
       srcPath,
       "-o",
       outPath,
     ],
     outPath,
   };
+}
+
+const MH_MAGIC_64 = 0xfeedfacf;
+const LC_UUID = 0x1b;
+
+export type ZeroMachOUuidResult =
+  | { readonly ok: true; readonly bytes: Uint8Array; readonly uuidOffset: number }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/**
+ * Keeps the Mach-O 64-bit `LC_UUID` load command required by macOS 26/27 dyld while zeroing its
+ * 16-byte UUID payload for deterministic builds. Fails closed if `LC_UUID` is missing, malformed,
+ * or duplicated.
+ */
+export function zeroMachOUuid(bytes: Uint8Array): ZeroMachOUuidResult {
+  if (bytes.length < 32) {
+    return { ok: false, code: "template-macho-truncated", message: "Mach-O template shorter than 32-byte header" };
+  }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = dv.getUint32(0, true);
+  if (magic !== MH_MAGIC_64) {
+    return {
+      ok: false,
+      code: "template-macho-bad-magic",
+      message: `expected Mach-O 64-bit LE magic 0xfeedfacf, got 0x${magic.toString(16)}`,
+    };
+  }
+  const ncmds = dv.getUint32(16, true);
+  const sizeofcmds = dv.getUint32(20, true);
+  if (BigInt(32) + BigInt(sizeofcmds) > BigInt(bytes.length)) {
+    return { ok: false, code: "template-macho-bad-cmds", message: "Mach-O load commands extend past EOF" };
+  }
+
+  let cmdOff = 32;
+  const cmdsEnd = 32 + sizeofcmds;
+  let uuidOff = -1;
+  for (let c = 0; c < ncmds; c++) {
+    if (cmdOff + 8 > cmdsEnd) {
+      return { ok: false, code: "template-macho-bad-cmds", message: "truncated Mach-O load command" };
+    }
+    const cmd = dv.getUint32(cmdOff, true);
+    const cmdsize = dv.getUint32(cmdOff + 4, true);
+    if (cmdsize < 8 || (cmdsize & 3) !== 0 || BigInt(cmdOff) + BigInt(cmdsize) > BigInt(cmdsEnd)) {
+      return { ok: false, code: "template-macho-bad-cmds", message: "invalid Mach-O load command size" };
+    }
+    if (cmd === LC_UUID) {
+      if (cmdsize !== 24) {
+        return {
+          ok: false,
+          code: "template-macho-bad-uuid",
+          message: `invalid LC_UUID cmdsize ${String(cmdsize)} (expected 24)`,
+        };
+      }
+      if (uuidOff !== -1) {
+        return { ok: false, code: "template-macho-duplicate-uuid", message: "duplicate LC_UUID load command" };
+      }
+      uuidOff = cmdOff + 8;
+    }
+    cmdOff += cmdsize;
+  }
+
+  if (uuidOff === -1) {
+    return {
+      ok: false,
+      code: "template-macho-missing-uuid",
+      message: "Mach-O template is missing required LC_UUID load command",
+    };
+  }
+
+  const out = new Uint8Array(bytes);
+  out.fill(0, uuidOff, uuidOff + 16);
+  return { ok: true, bytes: out, uuidOffset: uuidOff };
 }
 
 function compileOnce(
@@ -238,6 +310,26 @@ function compileOnce(
       const detail = (res.stderr || res.stdout || "").trim();
       return { ok: false, message: `${plan.command} exited ${String(res.status)}${detail ? `: ${detail}` : ""}` };
     }
+    if (target === "darwin-aarch64") {
+      const raw = new Uint8Array(readFileSync(outPath));
+      const zeroed = zeroMachOUuid(raw);
+      if (!zeroed.ok) {
+        return { ok: false, message: `${zeroed.code}: ${zeroed.message}` };
+      }
+      writeFileSync(outPath, zeroed.bytes);
+      const sign = spawnSync("codesign", ["--force", "--sign", "-", outPath], {
+        cwd: opts.root,
+        encoding: "utf8",
+        shell: false,
+      });
+      if (sign.error !== undefined) {
+        return { ok: false, message: `failed to run codesign: ${sign.error.message}` };
+      }
+      if (sign.status !== 0) {
+        const detail = (sign.stderr || sign.stdout || "").trim();
+        return { ok: false, message: `codesign exited ${String(sign.status)}${detail ? `: ${detail}` : ""}` };
+      }
+    }
     const bytes = readFileSync(outPath);
     return { ok: true, bytes, sha256: sha256Prefixed(bytes) };
   } finally {
@@ -247,10 +339,13 @@ function compileOnce(
   }
 }
 
-function writeAtomicFile(destPath: string, content: Uint8Array | string): void {
+function writeAtomicFile(destPath: string, content: Uint8Array | string, executable = false): void {
   assertNotSymlinkIfExists(destPath, basename(destPath));
   const tmpPath = `${destPath}.tmp.${String(process.pid)}.${String(Date.now())}`;
   writeFileSync(tmpPath, content);
+  if (executable && process.platform !== "win32") {
+    chmodSync(tmpPath, 0o755);
+  }
   renameSync(tmpPath, destPath);
 }
 
@@ -358,7 +453,7 @@ export function buildAppTemplate(
       reproVerified = true;
     }
 
-    writeAtomicFile(outPath, r1.bytes);
+    writeAtomicFile(outPath, r1.bytes, true);
     const entry: AppTemplateManifestEntry = {
       target,
       format: spec.format,
