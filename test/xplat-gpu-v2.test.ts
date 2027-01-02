@@ -988,3 +988,195 @@ test("validateGpuCommandStream fails closed when an existing index buffer omits 
   const rFullValid = validateGpuCommandStream(fullValid, existingNoData, 80, { swapchainWidth: 16, swapchainHeight: 16 });
   assert.equal(rFullValid.ok, true, rFullValid.ok ? "" : rFullValid.message);
 });
+
+test("Headless Replay v2 meters ZLGPU2 DRAW_INDEXED scans against maxPayloadBytes and invalidates index range cache on mutation", () => {
+  // 1. Direct cache invalidation and maxIndexScanCount validation on GpuNullBackend / validateGpuCommandStream:
+  const gpu = new GpuNullBackend(16, 16);
+  const setupValid = GpuCommandStreamBuilder.v2()
+    .createBuffer(1, 64, GPU_BUF_USAGE.VERTEX) // 4 vertices at stride 16
+    .createBuffer(2, 16, GPU_BUF_USAGE.INDEX)
+    .uploadBuffer(2, 0, u16Bytes([0, 1, 2, 3]))
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(4, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  const rInit = gpu.submit(setupValid);
+  assert.equal(rInit.ok, true, rInit.ok ? "" : rInit.message);
+  if (rInit.ok) assert.equal(rInit.summary.indexedVerticesScanned, 4);
+
+  // Repeat draw populates and hits the per-buffer range max-index cache.
+  const drawOnly = GpuCommandStreamBuilder.v2()
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(4, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  assert.equal(gpu.submit(drawOnly).ok, true);
+  assert.equal(gpu.submit(drawOnly).ok, true);
+
+  // Uploading an out-of-bounds index MUST invalidate the cache and fail closed on the next draw!
+  const uploadOob = GpuCommandStreamBuilder.v2().uploadBuffer(2, 4, u16Bytes([99])).build();
+  assert.equal(gpu.submit(uploadOob).ok, true);
+  const rAfterUpload = gpu.submit(drawOnly);
+  assert.equal(rAfterUpload.ok, false, "cache must be invalidated after UPLOAD_BUFFER");
+  if (!rAfterUpload.ok) assert.equal(rAfterUpload.code, "gpu-vertex-oob");
+
+  // Invalid maxIndexScanCount fails closed with gpu-index-budget-invalid.
+  for (const bad of [-1, 1.5, Number.NaN]) {
+    const rBad = validateGpuCommandStream(drawOnly, new Map(), 0, { maxIndexScanCount: bad });
+    assert.equal(rBad.ok, false);
+    if (!rBad.ok) assert.equal(rBad.code, "gpu-index-budget-invalid");
+  }
+
+  // 2. End-to-end Headless Replay v2: ARM64 guest submits setup stream (rodata+0) then loops `iters` times
+  //    submitting a tiny indexed-draw stream (rodata+setupOff2) against a 1x1 window (tiny pixelWork!).
+  const buildIndexedLoopCore = (setupLen: number, drawOff: number, drawLen: number, iters: number): number[] => {
+    const words: number[] = [
+      0xf9401413, // 00: ldr x19, [x0, #40] (scratch)
+      0xa9007e7f, // 04: stp xzr, xzr, [x19, #0]
+      0xa9017e7f, // 08: stp xzr, xzr, [x19, #16]
+      0xa9027e7f, // 0c: stp xzr, xzr, [x19, #32]
+      0xa9047e7f, // 10: stp xzr, xzr, [x19, #64]
+      0xa9057e7f, // 14: stp xzr, xzr, [x19, #80]
+      0x52800021, // 18: mov w1, #1 (width = 1 -> tiny pixelWork)
+      0xb9000261, // 1c: str w1, [x19, #0]
+      0xb9000661, // 20: str w1, [x19, #4] (height = 1)
+      0xaa1303e0, // 24: mov x0, x19
+      0x9100c261, // 28: add x1, x19, #0x30
+      0xd2800002, // 2c: mov x2, #0
+      arm64Bl(0x30, slotOffset(33)), // 30: host_win_create -> x20
+      0xaa0003f4, // 34: mov x20, x0
+      0xaa1403e0, // 38: mov x0, x20
+      0x91010261, // 3c: add x1, x19, #0x40
+      arm64Bl(0x40, slotOffset(47)), // 40: host_gpu_init -> x21
+      0xaa0003f5, // 44: mov x21, x0
+      // Submit setup stream at rodata + 0
+      0xaa1503e0, // 48: mov x0, x21
+      0x90000201, // 4c: adrp x1, +0x40000 (rodata)
+      (0xd2800002 | ((setupLen & 0xffff) << 5)) >>> 0, // 50: movz x2, #setupLen
+      0x91020263, // 54: add x3, x19, #0x80
+      arm64Bl(0x58, slotOffset(48)), // 58: host_gpu_submit(setup)
+      (0xd2800016 | ((iters & 0xffff) << 5)) >>> 0, // 5c: mov x22, #iters
+      // loop_top (0x60): submit tiny indexed-draw stream at rodata + drawOff
+      0xaa1503e0, // 60: mov x0, x21
+      0x90000201, // 64: adrp x1, +0x40000
+      (0x91000021 | ((drawOff & 0xfff) << 10)) >>> 0, // 68: add x1, x1, #drawOff
+      (0xd2800002 | ((drawLen & 0xffff) << 5)) >>> 0, // 6c: movz x2, #drawLen
+      0x91020263, // 70: add x3, x19, #0x80
+      arm64Bl(0x74, slotOffset(48)), // 74: host_gpu_submit(drawStream)
+      0xd10006d6, // 78: sub x22, x22, #1
+      (0xb5000000 | (((-7) & 0x7ffff) << 5) | 22) >>> 0, // 7c: cbnz x22, 0x60 (-7 insns)
+      0xaa1503e0, // 80: mov x0, x21
+      arm64Bl(0x84, slotOffset(50)), // 84: host_gpu_destroy
+      0xaa1403e0, // 88: mov x0, x20
+      arm64Bl(0x8c, slotOffset(34)), // 8c: host_win_destroy
+      0xd2800000, // 90: mov x0, #0
+      arm64Bl(0x94, slotOffset(0)), // 94: host_exit(0)
+    ];
+    return arm64Le(words);
+  };
+
+  const slots = [
+    "host_exit",
+    "host_win_create",
+    "host_win_destroy",
+    "host_gpu_init",
+    "host_gpu_submit",
+    "host_gpu_destroy",
+  ];
+  const setupStream = GpuCommandStreamBuilder.v2()
+    .createBuffer(1, 64, GPU_BUF_USAGE.VERTEX)
+    .createBuffer(2, 256 * 1024, GPU_BUF_USAGE.INDEX) // 131,072 U16 zeroed indices
+    .build();
+  const drawOff = (setupStream.length + 15) & ~15;
+
+  const packRodata = (drawStream: Uint8Array): number[] => {
+    const out = new Uint8Array(drawOff + drawStream.length);
+    out.set(setupStream, 0);
+    out.set(drawStream, drawOff);
+    return Array.from(out);
+  };
+
+  // 2a. Negative: 20 tiny (~116 B) streams each scanning 65,536 indices (262 KiB/submit = 5.2 MiB total)
+  //     on a 1x1 framebuffer (only 8 B pixel work/submit!) MUST fail closed on 1 MiB maxPayloadBytes!
+  const spamDraw = GpuCommandStreamBuilder.v2()
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(65536, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  assert.ok(spamDraw.length < 160, "spam stream must be tiny");
+  const rSpam = runHeadlessAppV2({
+    coreBytes: buildIndexedLoopCore(setupStream.length, drawOff, spamDraw.length, 20),
+    rodataBytes: packRodata(spamDraw),
+    allowedHostSlots: slots,
+    enableGpuV1: true,
+    maxPayloadBytes: 1024 * 1024,
+  });
+  assert.equal(rSpam.ok, true, rSpam.ok ? "" : rSpam.message);
+  if (rSpam.ok) {
+    assert.equal(rSpam.outcome, "transcript-cap-exceeded", `expected indexed-scan spam to hit maxPayloadBytes, got ${rSpam.outcome} (submits=${String(rSpam.gpuSubmits)})`);
+    assert.ok(rSpam.gpuSubmits <= 4, `expected <= 4 submits under 1 MiB cap, got ${String(rSpam.gpuSubmits)}`);
+    assert.match(rSpam.detail, /maxPayloadBytes/);
+  }
+
+  // 2b. Negative: failing streams (valid DRAW_INDEXED(65536) followed by unclosed pass -> validation error)
+  //     MUST ALSO charge their scanned indices to maxPayloadBytes and fail closed!
+  const failingSpamDraw = GpuCommandStreamBuilder.v2()
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(65536, 1, 0, 0, 0)
+    .build(); // intentionally unclosed pass -> fails validation AFTER scanning 65,536 indices
+  const rFailSpam = runHeadlessAppV2({
+    coreBytes: buildIndexedLoopCore(setupStream.length, drawOff, failingSpamDraw.length, 20),
+    rodataBytes: packRodata(failingSpamDraw),
+    allowedHostSlots: slots,
+    enableGpuV1: true,
+    maxPayloadBytes: 1024 * 1024,
+  });
+  assert.equal(rFailSpam.ok, true, rFailSpam.ok ? "" : rFailSpam.message);
+  if (rFailSpam.ok) {
+    assert.equal(rFailSpam.outcome, "transcript-cap-exceeded", `expected failing indexed-scan spam to hit maxPayloadBytes, got ${rFailSpam.outcome}`);
+    assert.equal(rFailSpam.gpuSubmits, 1, "only setup submit should succeed");
+    assert.match(rFailSpam.detail, /maxPayloadBytes/);
+  }
+
+  // 2c. Positive: bounded indexed draws inside maxPayloadBytes exit cleanly and replay bit-for-bit!
+  const smallDraw = GpuCommandStreamBuilder.v2()
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(1024, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  const smallOpts = {
+    coreBytes: buildIndexedLoopCore(setupStream.length, drawOff, smallDraw.length, 3),
+    rodataBytes: packRodata(smallDraw),
+    allowedHostSlots: slots,
+    enableGpuV1: true,
+    maxPayloadBytes: 256 * 1024,
+  };
+  const rSmall = runHeadlessAppV2(smallOpts);
+  assert.equal(rSmall.ok, true, rSmall.ok ? "" : rSmall.message);
+  if (rSmall.ok) {
+    assert.equal(rSmall.outcome, "exited", rSmall.detail);
+    assert.equal(rSmall.exitCode, 0);
+    assert.equal(rSmall.gpuSubmits, 4);
+    const rep = replayHeadlessAppV2(smallOpts, rSmall.transcript);
+    assert.equal(rep.ok, true, rep.ok ? "" : rep.message);
+    if (rep.ok) {
+      assert.equal(rep.outcome, "exited", rep.detail);
+      assert.equal(rep.gpuSubmits, 4);
+    }
+  }
+});

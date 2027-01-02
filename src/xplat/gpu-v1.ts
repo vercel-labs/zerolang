@@ -348,12 +348,17 @@ export type GpuValidationOptions = {
   readonly backendKind?: GpuBackendKind;
   /** Explicit positive `ZLGPU2` pixel-work budget override, strictly bounded by the backend hard cap. */
   readonly maxPixelWork?: number;
+  /** Optional fail-closed cap on total `DRAW_INDEXED` indices allowed in this stream (metered by headless runs). */
+  readonly maxIndexScanCount?: number;
+  /** Optional per-buffer range max-index memo cache for unmodified existing buffers (`resId -> rangeKey -> maxIndex`). */
+  readonly maxIndexCache?: Map<number, Map<string, number>>;
 };
 
 export type GpuCommandSummary = {
   readonly commandCount: number;
   readonly drawCount: number;
   readonly indexedDrawCount: number;
+  readonly indexedVerticesScanned: number;
   readonly passCount: number;
   readonly presentCount: number;
   readonly shaderBytesAdded: number;
@@ -370,7 +375,13 @@ export type GpuSubmitOptions = {
 
 export type GpuStreamValidationResult =
   | { readonly ok: true; readonly summary: GpuCommandSummary }
-  | { readonly ok: false; readonly code: string; readonly offset: number; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly offset: number;
+      readonly message: string;
+      readonly indexedVerticesScanned?: number;
+    };
 
 /** Builder helper for tests and apps constructing valid `ZLGPU1` or `ZLGPU2` binary command streams. */
 export class GpuCommandStreamBuilder {
@@ -585,7 +596,12 @@ function matchesMagic(stream: Uint8Array, magic: string): boolean {
   return true;
 }
 
-type IndexedVertexCheckResult = "ok" | "oob" | "unknown";
+type IndexedVertexCheckResult =
+  | { readonly status: "ok"; readonly maxIndex: number }
+  | { readonly status: "oob" }
+  | { readonly status: "unknown" };
+
+const GPU_MAX_CACHED_RANGES_PER_BUFFER = 64;
 
 function validateIndexedVerticesInChunkedOverlays(
   stream: Uint8Array,
@@ -602,6 +618,7 @@ function validateIndexedVerticesInChunkedOverlays(
   const known = new Uint8Array(4096);
   const chunkDv = new DataView(chunk.buffer);
   let hasUnknown = false;
+  let maxIndex = 0;
   let cur = byteStart;
   while (cur < byteEnd) {
     const chunkBytes = Math.min(4096, byteEnd - cur);
@@ -636,7 +653,8 @@ function validateIndexedVerticesInChunkedOverlays(
       for (let o = 0; o < chunkBytes; o += 2) {
         if (known[o] === 1 && known[o + 1] === 1) {
           const idx = chunkDv.getUint16(o, true);
-          if (baseVertex + idx >= minVbVerts) return "oob";
+          if (idx > maxIndex) maxIndex = idx;
+          if (baseVertex + idx >= minVbVerts) return { status: "oob" };
         } else {
           hasUnknown = true;
         }
@@ -645,7 +663,8 @@ function validateIndexedVerticesInChunkedOverlays(
       for (let o = 0; o < chunkBytes; o += 4) {
         if (known[o] === 1 && known[o + 1] === 1 && known[o + 2] === 1 && known[o + 3] === 1) {
           const idx = chunkDv.getUint32(o, true);
-          if (baseVertex + idx >= minVbVerts) return "oob";
+          if (idx > maxIndex) maxIndex = idx;
+          if (baseVertex + idx >= minVbVerts) return { status: "oob" };
         } else {
           hasUnknown = true;
         }
@@ -653,12 +672,16 @@ function validateIndexedVerticesInChunkedOverlays(
     }
     cur += chunkBytes;
   }
-  return hasUnknown ? "unknown" : "ok";
+  return hasUnknown ? { status: "unknown" } : { status: "ok", maxIndex };
 }
+
+type IndexScanCounter = {
+  scanned: number;
+};
 
 /**
  * Pure atomic whole-stream validator against existing resource state.
- * Mutates ZERO caller state — safe to call before committing on any GPU backend.
+ * Mutates ZERO caller GPU resource state — safe to call before committing on any GPU backend.
  */
 export function validateGpuCommandStream(
   stream: Uint8Array,
@@ -666,10 +689,41 @@ export function validateGpuCommandStream(
   existingMemBytes: number,
   opts: GpuValidationOptions = {},
 ): GpuStreamValidationResult {
+  const counter: IndexScanCounter = { scanned: 0 };
+  const res = validateGpuCommandStreamWithCounter(stream, existingResources, existingMemBytes, opts, counter);
+  if (res.ok) return res;
+  return {
+    ok: false,
+    code: res.code,
+    offset: res.offset,
+    message: res.message,
+    indexedVerticesScanned: counter.scanned,
+  };
+}
+
+function validateGpuCommandStreamWithCounter(
+  stream: Uint8Array,
+  existingResources: ReadonlyMap<number, GpuShadowResource>,
+  existingMemBytes: number,
+  opts: GpuValidationOptions,
+  counter: IndexScanCounter,
+): GpuStreamValidationResult {
   const maxMem = opts.maxMemBytes ?? GPU_LIMITS.DEFAULT_MEM_BUDGET_BYTES;
   const allowShaders = opts.allowUnverifiedShaders === true;
   const backendKind: GpuBackendKind = opts.backendKind ?? GPU_BACKEND_KIND.NULL;
   const hardPixelCap = gpuV2HardPixelWorkCap(backendKind);
+  const maxIndexScanCount = opts.maxIndexScanCount;
+
+  if (maxIndexScanCount !== undefined) {
+    if (!Number.isSafeInteger(maxIndexScanCount) || maxIndexScanCount < 0) {
+      return {
+        ok: false,
+        code: "gpu-index-budget-invalid",
+        offset: 0,
+        message: `maxIndexScanCount ${String(maxIndexScanCount)} must be a non-negative safe integer`,
+      };
+    }
+  }
 
   if (opts.maxPixelWork !== undefined) {
     if (!Number.isSafeInteger(opts.maxPixelWork) || opts.maxPixelWork <= 0 || opts.maxPixelWork > hardPixelCap) {
@@ -1023,10 +1077,20 @@ export function validateGpuCommandStream(
       ) {
         return { ok: false, code: "gpu-draw-quota-exceeded", offset: pos, message: "DRAW_INDEXED count/offset exceeds quota" };
       }
-      totalIndexedVertices += indexCount;
-      if (totalIndexedVertices > GPU_LIMITS_V2.MAX_INDICES_PER_SUBMIT) {
+      if (totalIndexedVertices + indexCount > GPU_LIMITS_V2.MAX_INDICES_PER_SUBMIT) {
         return { ok: false, code: "gpu-draw-quota-exceeded", offset: pos, message: "indexed draw total indices exceed per-submit quota" };
       }
+      if (maxIndexScanCount !== undefined && totalIndexedVertices + indexCount > maxIndexScanCount) {
+        counter.scanned = totalIndexedVertices + indexCount;
+        return {
+          ok: false,
+          code: "gpu-index-budget-exceeded",
+          offset: pos,
+          message: `DRAW_INDEXED index scan total (${String(totalIndexedVertices + indexCount)}) exceeds remaining index work budget (${String(maxIndexScanCount)})`,
+        };
+      }
+      totalIndexedVertices += indexCount;
+      counter.scanned = totalIndexedVertices;
       const ibBuf = shadow.get(boundIb.resId);
       const indexByteStart = boundIb.offset + firstIndex * boundIb.elemSize;
       const indexByteEnd = indexByteStart + indexCount * boundIb.elemSize;
@@ -1056,32 +1120,71 @@ export function validateGpuCommandStream(
           }
           if (vertsCap < minVbVerts) minVbVerts = vertsCap;
         }
-        const vertCheck = validateIndexedVerticesInChunkedOverlays(
-          stream,
-          ibBuf.data,
-          createdInStream.has(boundIb.resId),
-          bufferOverlays.get(boundIb.resId),
-          indexByteStart,
-          indexByteEnd,
-          boundIb.elemSize,
-          baseVertex,
-          minVbVerts,
-        );
-        if (vertCheck === "oob") {
-          return {
-            ok: false,
-            code: "gpu-vertex-oob",
-            offset: pos,
-            message: `DRAW_INDEXED references a vertex index exceeding bound vertex buffer capacity (${String(minVbVerts)} vertices)`,
-          };
+        const overlaysForIb = bufferOverlays.get(boundIb.resId);
+        const createdZeroed = createdInStream.has(boundIb.resId);
+        const canUseRangeCache =
+          opts.maxIndexCache !== undefined &&
+          !createdZeroed &&
+          ibBuf.data !== undefined &&
+          indexByteEnd <= ibBuf.data.length &&
+          (overlaysForIb === undefined || overlaysForIb.length === 0);
+        const rangeKey = canUseRangeCache
+          ? `${String(boundIb.elemSize)}:${String(indexByteStart)}:${String(indexByteEnd)}`
+          : "";
+        let resCache: Map<string, number> | undefined;
+        let cachedMax: number | undefined;
+        if (canUseRangeCache && opts.maxIndexCache !== undefined) {
+          resCache = opts.maxIndexCache.get(boundIb.resId);
+          if (resCache !== undefined) {
+            cachedMax = resCache.get(rangeKey);
+          }
         }
-        if (vertCheck === "unknown") {
-          return {
-            ok: false,
-            code: "gpu-index-data-unavailable",
-            offset: pos,
-            message: `DRAW_INDEXED cannot verify index buffer ${String(boundIb.resId)} without backing data or full stream upload coverage`,
-          };
+        if (cachedMax !== undefined) {
+          if (baseVertex + cachedMax >= minVbVerts) {
+            return {
+              ok: false,
+              code: "gpu-vertex-oob",
+              offset: pos,
+              message: `DRAW_INDEXED references a vertex index exceeding bound vertex buffer capacity (${String(minVbVerts)} vertices)`,
+            };
+          }
+        } else {
+          const vertCheck = validateIndexedVerticesInChunkedOverlays(
+            stream,
+            ibBuf.data,
+            createdZeroed,
+            overlaysForIb,
+            indexByteStart,
+            indexByteEnd,
+            boundIb.elemSize,
+            baseVertex,
+            minVbVerts,
+          );
+          if (vertCheck.status === "oob") {
+            return {
+              ok: false,
+              code: "gpu-vertex-oob",
+              offset: pos,
+              message: `DRAW_INDEXED references a vertex index exceeding bound vertex buffer capacity (${String(minVbVerts)} vertices)`,
+            };
+          }
+          if (vertCheck.status === "unknown") {
+            return {
+              ok: false,
+              code: "gpu-index-data-unavailable",
+              offset: pos,
+              message: `DRAW_INDEXED cannot verify index buffer ${String(boundIb.resId)} without backing data or full stream upload coverage`,
+            };
+          }
+          if (canUseRangeCache && opts.maxIndexCache !== undefined) {
+            if (resCache === undefined) {
+              resCache = new Map<string, number>();
+              opts.maxIndexCache.set(boundIb.resId, resCache);
+            }
+            if (resCache.size < GPU_MAX_CACHED_RANGES_PER_BUFFER) {
+              resCache.set(rangeKey, vertCheck.maxIndex);
+            }
+          }
         }
       }
       drawCount += 1;
@@ -1180,6 +1283,7 @@ export function validateGpuCommandStream(
       commandCount: cmdIdx,
       drawCount,
       indexedDrawCount,
+      indexedVerticesScanned: totalIndexedVertices,
       passCount,
       presentCount,
       shaderBytesAdded,
@@ -1209,6 +1313,7 @@ export type GpuSubmitOutcome =
  */
 export class GpuNullBackend {
   private readonly resources = new Map<number, GpuResourceState>();
+  private readonly maxIndexCache = new Map<number, Map<string, number>>();
   private readonly swapchainW: number;
   private readonly swapchainH: number;
   private readonly swapchainPixels: Uint8Array;
@@ -1234,6 +1339,7 @@ export class GpuNullBackend {
 
   public resetAfterDeviceLoss(): void {
     this.resources.clear();
+    this.maxIndexCache.clear();
     this.liveMemBytes = 0;
     this.swapchainPixels.fill(0);
     this.deviceLost = false;
@@ -1311,7 +1417,10 @@ export class GpuNullBackend {
   }
 
   /** Pure atomic whole-stream pre-validation without executing rendering or hashing. */
-  public validateStream(stream: Uint8Array): GpuStreamValidationResult {
+  public validateStream(
+    stream: Uint8Array,
+    overrideOpts: { readonly maxIndexScanCount?: number } = {},
+  ): GpuStreamValidationResult {
     if (this.deviceLost) {
       return { ok: false, code: "gpu-device-lost", offset: 0, message: "GPU device is lost; call resetAfterDeviceLoss()" };
     }
@@ -1321,8 +1430,10 @@ export class GpuNullBackend {
     }
     return validateGpuCommandStream(stream, shadow, this.liveMemBytes, {
       ...this.opts,
+      ...overrideOpts,
       swapchainWidth: this.swapchainW,
       swapchainHeight: this.swapchainH,
+      maxIndexCache: this.maxIndexCache,
     });
   }
 
@@ -1427,6 +1538,7 @@ export class GpuNullBackend {
         const len = dv.getUint32(pos + 12, true);
         const usage = dv.getUint32(pos + 16, true);
         this.resources.set(id, { id, kind: "buffer", byteSize: len, usage, width: 0, height: 0, fmt: 0, data: new Uint8Array(len) });
+        this.maxIndexCache.delete(id);
         this.liveMemBytes += len;
       } else if (op === GPU_CMD.UPLOAD_BUFFER) {
         const id = dv.getUint32(pos + 8, true);
@@ -1434,10 +1546,12 @@ export class GpuNullBackend {
         const len = dv.getUint32(pos + 16, true);
         const r = this.resources.get(id)!;
         r.data.set(stream.subarray(pos + 20, pos + 20 + len), off);
+        this.maxIndexCache.delete(id);
       } else if (op === GPU_CMD.DESTROY_RESOURCE) {
         const id = dv.getUint32(pos + 8, true);
         const r = this.resources.get(id)!;
         this.resources.delete(id);
+        this.maxIndexCache.delete(id);
         this.liveMemBytes = Math.max(0, this.liveMemBytes - r.byteSize);
       } else if (op === GPU_CMD.CREATE_TEXTURE_2D) {
         const id = dv.getUint32(pos + 8, true);
