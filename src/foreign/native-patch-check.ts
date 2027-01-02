@@ -61,7 +61,14 @@ import {
   verifyEmpiricalPatchContract,
   type EmpiricalContractSummary,
 } from "./patch-contract.ts";
-import { sha256TextHex, type ForeignTargetId } from "./subject.ts";
+import {
+  deriveFixedFrameUnwindTable,
+  encodeEhFrameCfaProgram,
+  verifyEhFrameCfaEquivalence,
+  type EhFrameCieMeta,
+  type FixedFrameUnwindTable,
+} from "./eh-frame-cfa.ts";
+import { sha256TextHex, type ForeignElfType, type ForeignTargetId } from "./subject.ts";
 
 export const MAX_SIBLING_SCAN_BYTES = 16 * 1024 * 1024;
 
@@ -88,7 +95,7 @@ export type NativePatchCheckSuccess = {
   pre_hardening_ok: true;
   assurance_tier: "safety-only";
   target: ForeignTargetId;
-  elf_type: "ET_DYN";
+  elf_type: ForeignElfType;
   input_binary_sha256: string;
   input_binary_bytes: number;
   expected_output_sha256: string;
@@ -106,7 +113,7 @@ export type NativePatchCheckSuccess = {
     profile: string;
     abi: string;
     arg_contract: NativePatchArgContract;
-    stack_bytes: 0;
+    stack_bytes: number;
     calls: 0;
   };
   empirical_contract: EmpiricalContractSummary;
@@ -145,6 +152,8 @@ export type FramelessLeafCheckResult =
       abiId: string;
       decodedInsns: readonly DecodedInsn[];
       stackBytes: number;
+      unwindTable?: FixedFrameUnwindTable;
+      restoredCalleeSaved?: readonly string[];
     }
   | {
       ok: false;
@@ -309,6 +318,7 @@ export function verifyFramelessLeafReplacement(
   abiArg: string | null,
   argContract: NativePatchArgContract = { kind: "opaque-ints" },
   structBounds: NativePatchStructBounds | null = null,
+  allowFixedFrame: boolean = false,
 ): FramelessLeafCheckResult {
   if (replacementBytes.length === 0) {
     return { ok: false, code: "empty-replacement", message: "replacement bytes must be non-empty" };
@@ -398,11 +408,11 @@ export function verifyFramelessLeafReplacement(
         bytes_hex: insn.bytesHex,
       };
     }
-    if (modifiesStackPointer(arch, insn)) {
+    if (!allowFixedFrame && modifiesStackPointer(arch, insn)) {
       return {
         ok: false,
         code: "patch-not-frameless-leaf",
-        message: `Phase 1 leaf-only patch forbids stack-pointer modification (${insn.opName}) at offset ${String(insn.offset)}`,
+        message: `frameless leaf patch forbids stack-pointer modification (${insn.opName}) at offset ${String(insn.offset)} (fixed-frame leaves require ELF64 Linux in-place patching with a matching .eh_frame FDE)`,
         offset: insn.offset,
         bytes_hex: insn.bytesHex,
       };
@@ -451,11 +461,47 @@ export function verifyFramelessLeafReplacement(
       bytes_hex: verified.bytesHex !== null ? verified.bytesHex : undefined,
     };
   }
-  if (verified.facts === null || verified.facts.stackBytes !== 0 || verified.facts.calls !== 0) {
+  if (verified.facts === null || verified.facts.calls !== 0) {
     return {
       ok: false,
       code: "patch-not-frameless-leaf",
-      message: "Phase 1 leaf-only patch requires verified stackBytes === 0 and calls === 0",
+      message: "native leaf patch requires verified calls === 0",
+    };
+  }
+  if (!allowFixedFrame && verified.facts.stackBytes !== 0) {
+    return {
+      ok: false,
+      code: "patch-not-frameless-leaf",
+      message: "frameless leaf patch requires verified stackBytes === 0 and calls === 0",
+    };
+  }
+
+  if (verified.facts.stackBytes > 0) {
+    const unwindRes = deriveFixedFrameUnwindTable(
+      arch,
+      decoded.insns,
+      replacementBytes.length,
+      abiCtx.spec.preservedRegs,
+    );
+    if (unwindRes.ok === false) {
+      return {
+        ok: false,
+        code: unwindRes.code,
+        message: unwindRes.message,
+        offset: unwindRes.offset,
+        bytes_hex: unwindRes.bytes_hex,
+      };
+    }
+    const maxStackBytes = Math.max(verified.facts.stackBytes, unwindRes.table.maxStackBytes);
+    return {
+      ok: true,
+      instructionCount: decoded.insns.length,
+      profileId: effectiveProfile.id,
+      abiId: abiCtx.spec.id,
+      decodedInsns: decoded.insns,
+      stackBytes: maxStackBytes,
+      unwindTable: unwindRes.table,
+      restoredCalleeSaved: unwindRes.table.restoredCalleeSaved,
     };
   }
 
@@ -465,7 +511,7 @@ export function verifyFramelessLeafReplacement(
     profileId: effectiveProfile.id,
     abiId: abiCtx.spec.id,
     decodedInsns: decoded.insns,
-    stackBytes: verified.facts.stackBytes,
+    stackBytes: 0,
   };
 }
 
@@ -1068,11 +1114,12 @@ export function checkNativePatch(
     });
   }
 
-  // 2. Phase 1 ELF Refusal Matrix: support ET_DYN PIE first; refuse ET_EXEC explicitly.
-  if (preInspect.elf_type !== "ET_DYN") {
+  // 2. Accept both ET_DYN PIE and fixed-base ET_EXEC ELF64 (System V gABI Ch. 4-5; hardening
+  //    already enforces W^X, NX PT_GNU_STACK, page congruence, and non-null-page ET_EXEC).
+  if (preInspect.elf_type !== "ET_DYN" && preInspect.elf_type !== "ET_EXEC") {
     return failCheck(
-      "elf-non-pie-unsupported",
-      `Phase 1 native patching requires ET_DYN PIE ELF64 (got ${preInspect.elf_type}); ET_EXEC is lifted in Phase 5`,
+      "elf-type",
+      `native patching requires ET_DYN or ET_EXEC ELF64 (got ${preInspect.elf_type})`,
     );
   }
 
@@ -1323,7 +1370,7 @@ export function checkNativePatch(
       pre_hardening_ok: true,
       assurance_tier: "safety-only",
       target: parsed.target,
-      elf_type: "ET_DYN",
+      elf_type: preInspect.elf_type,
       input_binary_sha256: inputShaNs,
       input_binary_bytes: elfBytes.length,
       expected_output_sha256: outDigestNs.sha256,
@@ -1444,6 +1491,7 @@ export function checkNativePatch(
     options.abi ?? null,
     argContract,
     normalizedStructBounds,
+    fde.found,
   );
   if (leafCheck.ok === false) {
     return failCheck(leafCheck.code, leafCheck.message, {
@@ -1458,6 +1506,7 @@ export function checkNativePatch(
     replacementInsns: leafCheck.decodedInsns,
     replacementByteLength: options.replacementBytes.length,
     replacementStackBytes: leafCheck.stackBytes,
+    replacementProvenRestoredRegs: leafCheck.restoredCalleeSaved,
     abiId: leafCheck.abiId,
     argContract,
     clobberAssumption: normalizedClobberAssumption,
@@ -1470,7 +1519,7 @@ export function checkNativePatch(
     });
   }
 
-  // 7. Build proposed splices (replacement + trap padding, plus optional .eh_frame DW_CFA_nop).
+  // 7. Build proposed splices (replacement + trap padding, plus .eh_frame CFA splice).
   const paddedNewCode: number[] = [];
   for (let i = 0; i < options.replacementBytes.length; i++) {
     paddedNewCode.push((options.replacementBytes[i] as number) & 0xff);
@@ -1493,7 +1542,72 @@ export function checkNativePatch(
   ];
 
   let cfaUpdated = false;
-  if (fde.found && !fde.allNop && fde.cfaLength > 0) {
+  if (leafCheck.stackBytes > 0) {
+    if (!fde.found || leafCheck.unwindTable === undefined) {
+      return failCheck(
+        "eh-frame-fde-required",
+        `fixed-frame replacement (${String(leafCheck.stackBytes)} B stack) requires a matching .eh_frame FDE for "${resolved.symbol}"`,
+      );
+    }
+    const cieMeta: EhFrameCieMeta = {
+      codeAlignFactor: fde.cieCodeAlignFactor,
+      dataAlignFactor: fde.cieDataAlignFactor,
+      returnAddressReg: fde.cieReturnAddressReg,
+      initialInstructions: fde.cieInitialInstructions,
+    };
+    const encCfa = encodeEhFrameCfaProgram(
+      arch,
+      leafCheck.unwindTable,
+      leafCheck.decodedInsns,
+      cieMeta,
+      fde.cfaLength,
+    );
+    if (encCfa.ok === false) {
+      return failCheck(encCfa.code, encCfa.message);
+    }
+    const verCfa = verifyEhFrameCfaEquivalence(
+      arch,
+      leafCheck.unwindTable,
+      leafCheck.decodedInsns,
+      resolved.size,
+      cieMeta,
+      encCfa.bytes,
+    );
+    if (verCfa.ok === false) {
+      return failCheck(verCfa.code, verCfa.message, { offset: verCfa.offset });
+    }
+    let differs = encCfa.bytes.length !== fde.cfaBytes.length;
+    if (!differs) {
+      for (let i = 0; i < encCfa.bytes.length; i++) {
+        if ((encCfa.bytes[i] as number) !== (fde.cfaBytes[i] as number)) {
+          differs = true;
+          break;
+        }
+      }
+    }
+    if (differs) {
+      const cfaMapCheck = checkSpliceFileMappingExclusivity(
+        parsed.loadSegments,
+        fde.cfaFileOffset,
+        fde.cfaLength,
+        fde.cfaVaddr,
+        "eh_frame_cfa",
+      );
+      if (cfaMapCheck.ok === false) {
+        return failCheck(cfaMapCheck.code, cfaMapCheck.message, { offset: cfaMapCheck.offset });
+      }
+      splices.push({
+        label: "eh_frame_cfa",
+        kind: "eh_frame_cfa",
+        file_offset: fde.cfaFileOffset,
+        vaddr: formatHexVa(fde.cfaVaddr),
+        length: fde.cfaLength,
+        expected_hex: bytesToHexLower(fde.cfaBytes),
+        new_hex: bytesToHexLower(encCfa.bytes),
+      });
+      cfaUpdated = true;
+    }
+  } else if (fde.found && !fde.allNop && fde.cfaLength > 0) {
     const cfaMapCheck = checkSpliceFileMappingExclusivity(
       parsed.loadSegments,
       fde.cfaFileOffset,
@@ -1566,16 +1680,21 @@ export function checkNativePatch(
     verifiedCallees: [],
   });
 
+  const assumptionsOut = empiricalRes.assumptions.slice();
+  if (leafCheck.stackBytes > 0) {
+    assumptionsOut.push(`fixed_frame_cfa:verified stack_bytes=${String(leafCheck.stackBytes)}`);
+  }
+
   return {
     schema: NATIVE_PATCH_CHECK_SCHEMA,
     ok: true,
     code: "checked",
-    message: `verified Phase 1 same-slot in-place leaf replacement for "${resolved.symbol}" (${String(options.replacementBytes.length)}/${String(resolved.size)} B)`,
+    message: `verified in-place leaf replacement for "${resolved.symbol}" (${String(options.replacementBytes.length)}/${String(resolved.size)} B, stack=${String(leafCheck.stackBytes)} B)`,
     whole_image_verified: false,
     pre_hardening_ok: true,
     assurance_tier: "safety-only",
     target: parsed.target,
-    elf_type: "ET_DYN",
+    elf_type: preInspect.elf_type,
     input_binary_sha256: inputSha,
     input_binary_bytes: elfBytes.length,
     expected_output_sha256: outDigestRes.sha256,
@@ -1593,11 +1712,11 @@ export function checkNativePatch(
       profile: leafCheck.profileId,
       abi: leafCheck.abiId,
       arg_contract: argContract,
-      stack_bytes: 0,
+      stack_bytes: leafCheck.stackBytes,
       calls: 0,
     },
     empirical_contract: empiricalRes.summary,
-    assumptions: empiricalRes.assumptions,
+    assumptions: assumptionsOut,
     eh_frame: {
       fde_found: fde.found,
       cfa_updated: cfaUpdated,

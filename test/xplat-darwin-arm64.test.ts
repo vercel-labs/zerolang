@@ -582,11 +582,19 @@ test("packDarwinArm64PortableMachO refuses unsafe stores, emits valid receipt + 
   assert.equal(unsafeRes.ok, false);
   if (!unsafeRes.ok) assert.equal(unsafeRes.code, "core-unproved-store");
 
-  // Negative: oversized codeSigIdentifier fails closed.
+  // Positive: reverse-DNS codeSigIdentifier > 15 B succeeds with dynamically derived codeSigBytes.
+  const rdnsIdent = packDarwinArm64PortableMachO({
+    coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
+    allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
+    codeSigIdentifier: "com.example.zerolang.portable-cat",
+  });
+  assert.equal(rdnsIdent.ok, true, rdnsIdent.ok ? "" : rdnsIdent.message);
+
+  // Negative: oversized codeSigIdentifier (> 255 UTF-8 bytes) fails closed.
   const badIdent = packDarwinArm64PortableMachO({
     coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
     allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
-    codeSigIdentifier: "this-identifier-is-way-too-long",
+    codeSigIdentifier: "a".repeat(256),
   });
   assert.equal(badIdent.ok, false);
   if (!badIdent.ok) assert.equal(badIdent.code, "darwin-bad-ident");

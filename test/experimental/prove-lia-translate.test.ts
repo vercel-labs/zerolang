@@ -137,6 +137,182 @@ test("tryLowerQfBvToQfAuflia + checkBvToAufliaTranslation accept extended linear
   assert.equal(tryCheckedLowerQfBvToQfAuflia(quant), null);
 });
 
+test("tryLowerQfBvToQfAuflia + checkBvToAufliaTranslation support u16 and u65 and fail closed on tampered helpers, bounds, and invalid widths", async () => {
+  const b65One = "#b" + "0".repeat(64) + "1";
+  const b65Mask15 = "#b" + "0".repeat(61) + "1111";
+  const b65Shift1 = "#b" + "0".repeat(64) + "1";
+  const bv = [
+    "(set-logic QF_AUFBV)",
+    "(set-option :produce-models false)",
+    "(declare-const p (_ BitVec 64))",
+    "(declare-const n (_ BitVec 64))",
+    "(declare-const w (_ BitVec 16))",
+    "(declare-const w2 (_ BitVec 16))",
+    "(declare-const s65 (_ BitVec 65))",
+    "(declare-const b (_ BitVec 8))",
+    "(declare-const mem16 (Array (_ BitVec 64) (_ BitVec 16)))",
+    // u16 arithmetic, masks, shifts, extracts, zero_extend, concat, array select, indexed literal
+    "(assert (= (bvadd w #x0001) w2))",
+    "(assert (= (bvsub w2 (_ bv1 16)) w))",
+    "(assert (= (bvand w #x000f) ((_ zero_extend 8) (bvand b #x0f))))",
+    "(assert (= (bvand w #xfff0) (bvshl (bvlshr w #x0004) #x0004)))",
+    "(assert (= (bvmul w #x0003) (bvadd w (bvshl w #x0001))))",
+    "(assert (= (bvor w #x0001) (bvor #x0001 w)))",
+    "(assert (= ((_ extract 15 0) p) (select mem16 p)))",
+    "(assert (= (concat b b) w))",
+    "(assert (bvule ((_ zero_extend 48) w) p))",
+    // u65 arithmetic, zero_extend 1, u65ToSmt (concat #b0/#b1 #x...), indexed literal (_ bv1 65), 65-bit binary literal
+    `(assert (= s65 (bvadd ((_ zero_extend 1) p) ((_ zero_extend 1) n))))`,
+    "(assert (bvule s65 (concat #b1 #x0000000000000000)))",
+    "(assert (bvuge s65 (concat #b0 #x0000000000000000)))",
+    `(assert (= (bvsub (bvadd s65 (_ bv1 65)) ${b65One}) s65))`,
+    `(assert (= (bvand s65 ${b65Mask15}) (bvand ${b65Mask15} s65)))`,
+    `(assert (= (bvshl s65 ${b65Shift1}) (bvmul s65 (_ bv2 65))))`,
+    "(assert (= ((_ extract 15 0) s65) ((_ extract 15 0) (bvadd p n))))",
+    "(check-sat)",
+  ].join("\n");
+
+  const lia = tryLowerQfBvToQfAuflia(bv);
+  assert.ok(lia !== null, "u16/u65 linear BV query should lower cleanly");
+  assert.ok(lia.includes("(define-fun M16 () Int 65536)"), "should emit M16 helper");
+  assert.ok(lia.includes("(define-fun uadd16 "), "should emit uadd16 helper");
+  assert.ok(lia.includes("(define-fun usub16 "), "should emit usub16 helper");
+  assert.ok(lia.includes("(define-fun M65 () Int 36893488147419103232)"), "should emit M65 helper");
+  assert.ok(lia.includes("(define-fun uadd65 "), "should emit uadd65 helper");
+  assert.ok(lia.includes("(define-fun usub65 "), "should emit usub65 helper");
+
+  const chk = checkBvToAufliaTranslation(bv, lia);
+  assert.equal(chk.ok, true, chk.ok ? "" : `${chk.code}: ${chk.message}`);
+
+  // Negative 1: tampered M16 modulus (65535 instead of 65536) MUST fail
+  const badM16 = lia.replace("(define-fun M16 () Int 65536)", "(define-fun M16 () Int 65535)");
+  const chkBadM16 = checkBvToAufliaTranslation(bv, badM16);
+  assert.equal(chkBadM16.ok, false);
+  if (!chkBadM16.ok) assert.equal(chkBadM16.code, "translation-helper-mismatch");
+
+  // Negative 2: tampered M65 modulus (2^64 instead of 2^65) MUST fail
+  const badM65 = lia.replace(
+    "(define-fun M65 () Int 36893488147419103232)",
+    "(define-fun M65 () Int 18446744073709551616)",
+  );
+  const chkBadM65 = checkBvToAufliaTranslation(bv, badM65);
+  assert.equal(chkBadM65.ok, false);
+  if (!chkBadM65.ok) assert.equal(chkBadM65.code, "translation-helper-mismatch");
+
+  // Negative 3: tampered uadd65 helper dropping wraparound MUST fail
+  const badUadd65 = lia.replace(
+    "(define-fun uadd65 ((a Int) (b Int)) Int (ite (< (+ a b) M65) (+ a b) (- (+ a b) M65)))",
+    "(define-fun uadd65 ((a Int) (b Int)) Int (+ a b))",
+  );
+  const chkBadUadd65 = checkBvToAufliaTranslation(bv, badUadd65);
+  assert.equal(chkBadUadd65.ok, false);
+  if (!chkBadUadd65.ok) assert.equal(chkBadUadd65.code, "translation-helper-mismatch");
+
+  // Negative 4: tightened range bound (< w M8) on a 16-bit var MUST fail
+  const badRange16 = lia.replace("(< w M16)", "(< w 256)");
+  const chkBadRange16 = checkBvToAufliaTranslation(bv, badRange16);
+  assert.equal(chkBadRange16.ok, false);
+  if (!chkBadRange16.ok) assert.equal(chkBadRange16.code, "translation-unchecked-assertion");
+
+  // Negative 5: tightened range bound (< s65 M64) on a 65-bit var MUST fail
+  const badRange65 = lia.replace("(< s65 M65)", "(< s65 M64)");
+  const chkBadRange65 = checkBvToAufliaTranslation(bv, badRange65);
+  assert.equal(chkBadRange65.ok, false);
+  if (!chkBadRange65.ok) assert.equal(chkBadRange65.code, "translation-unchecked-assertion");
+
+  // Negative 6: out-of-range indexed literal (_ bv65536 16) and (_ bv36893488147419103232 65) MUST decline
+  const oobLit16 = [
+    "(set-logic QF_BV)",
+    "(declare-const w (_ BitVec 16))",
+    "(assert (= w (_ bv65536 16)))",
+    "(check-sat)",
+  ].join("\n");
+  assert.equal(tryCheckedLowerQfBvToQfAuflia(oobLit16), null);
+
+  const oobLit65 = [
+    "(set-logic QF_BV)",
+    "(declare-const s (_ BitVec 65))",
+    "(assert (= s (_ bv36893488147419103232 65)))",
+    "(check-sat)",
+  ].join("\n");
+  assert.equal(tryCheckedLowerQfBvToQfAuflia(oobLit65), null);
+
+  // Negative 7: unsupported widths (bv17, bv66, bv128) still decline cleanly
+  for (const badW of [17, 66, 128]) {
+    const q = [
+      "(set-logic QF_BV)",
+      `(declare-const x (_ BitVec ${String(badW)}))`,
+      "(assert (= x x))",
+      "(check-sat)",
+    ].join("\n");
+    assert.equal(tryCheckedLowerQfBvToQfAuflia(q), null, `bv${String(badW)} must decline`);
+  }
+
+  if (!HAS_Z3) {
+    assert.equal(REQUIRE_Z3, false, "ZERO_REQUIRE_Z3=1 set but z3 missing");
+    return;
+  }
+
+  // Live Z3 positive: valid u16 + u65 overflow-free pointer+len proof VC discharges via lia_fastpath
+  const validU16U65Vc = [
+    "(set-logic QF_BV)",
+    "(set-option :produce-models false)",
+    "(declare-const p (_ BitVec 64))",
+    "(declare-const n (_ BitVec 16))",
+    "(assert (bvule p #xffffffffffff0000))",
+    "(assert (not (bvule (bvadd ((_ zero_extend 1) p) ((_ zero_extend 49) n)) (concat #b1 #x0000000000000000))))",
+    "(check-sat)",
+  ].join("\n");
+  const sinkValid: SolvedQueryRecord[] = [];
+  const resValid = await solveVcBatchWithEvidenceAsync({
+    solver: "z3",
+    solverMode: "single",
+    vcs: [{ name: "vc_u16_u65_bounds", kind: "proof", smt2: validU16U65Vc, sha256: sha256Smt(validU16U65Vc) }],
+    timeoutMs: 5_000,
+    evidenceSink: sinkValid,
+  });
+  assert.equal(resValid.ok, true);
+  assert.equal(resValid.verdict, "PROVED");
+  assert.equal(sinkValid[0]?.role, "lia_fastpath");
+  assert.equal(sinkValid[0]?.reduction_checked, true);
+
+  // Live Z3 negative: false u16 wraparound claim (bvugt (bvadd x #x0001) x) MUST refute (never false PROVED)
+  const falseU16Wrap = [
+    "(set-logic QF_BV)",
+    "(set-option :produce-models false)",
+    "(declare-const x (_ BitVec 16))",
+    "(assert (not (bvugt (bvadd x #x0001) x)))",
+    "(check-sat)",
+  ].join("\n");
+  const resFalse16 = await solveVcBatchWithEvidenceAsync({
+    solver: "z3",
+    solverMode: "single",
+    vcs: [{ name: "vc_u16_wrap_false", kind: "proof", smt2: falseU16Wrap, sha256: sha256Smt(falseU16Wrap) }],
+    timeoutMs: 5_000,
+    evidenceSink: [],
+  });
+  assert.equal(resFalse16.ok, false);
+  assert.equal(resFalse16.verdict, "REFUTED");
+
+  // Live Z3 negative: false u65 wraparound claim MUST refute (never false PROVED)
+  const falseU65Wrap = [
+    "(set-logic QF_BV)",
+    "(set-option :produce-models false)",
+    "(declare-const s (_ BitVec 65))",
+    "(assert (not (bvugt (bvadd s (_ bv1 65)) s)))",
+    "(check-sat)",
+  ].join("\n");
+  const resFalse65 = await solveVcBatchWithEvidenceAsync({
+    solver: "z3",
+    solverMode: "single",
+    vcs: [{ name: "vc_u65_wrap_false", kind: "proof", smt2: falseU65Wrap, sha256: sha256Smt(falseU65Wrap) }],
+    timeoutMs: 5_000,
+    evidenceSink: [],
+  });
+  assert.equal(resFalse65.ok, false);
+  assert.equal(resFalse65.verdict, "REFUTED");
+});
+
 test("live Z3 integration: Gate 0-checked LIA fast path discharges unsat proof VCs and falls back to BV on sat refutations", async () => {
   if (!HAS_Z3) {
     assert.equal(REQUIRE_Z3, false, "ZERO_REQUIRE_Z3=1 set but z3 missing");

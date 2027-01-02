@@ -19,9 +19,16 @@ import { dirname, join } from "node:path";
 
 import { archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { defaultProfileForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import { profileById } from "../verify/index.ts";
 import { arm64ProfileById } from "../verify/isa-arm64.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
+import { isGuestExecForeignSignature } from "./abi.ts";
+import {
+  verifyEhFrameCfaEquivalence,
+  type EhFrameCieMeta,
+  type FixedFrameUnwindTable,
+} from "./eh-frame-cfa.ts";
 import {
   buildSymbolSubjectAndProvenance,
   parseForeignElf,
@@ -246,11 +253,11 @@ export function applyNativePatch(
       failed_checks: "failed_checks" in preInspect ? preInspect.failed_checks : undefined,
     };
   }
-  if (preInspect.elf_type !== "ET_DYN") {
+  if (preInspect.elf_type !== "ET_DYN" && preInspect.elf_type !== "ET_EXEC") {
     return {
       ok: false,
-      code: "elf-non-pie-unsupported",
-      message: `Phase 1 apply requires ET_DYN PIE ELF64 (got ${preInspect.elf_type})`,
+      code: "elf-type",
+      message: `native-patch-apply requires ET_DYN or ET_EXEC ELF64 (got ${preInspect.elf_type})`,
     };
   }
 
@@ -654,6 +661,13 @@ export function applyNativePatch(
           message: 'manifest declares struct_bounds, which native-patch-fuzz does not synthesize; "differential-tested" assurance is refused',
         };
       }
+      if (argContract.kind !== "opaque-ints" && !isGuestExecForeignSignature(argContract.kind)) {
+        return {
+          ok: false,
+          code: "fuzz-unsupported-convention",
+          message: `arg_contract "${argContract.kind}" is a multi-buffer/writable preset not yet synthesized by native-patch-fuzz; "differential-tested" assurance is refused`,
+        };
+      }
       if (proofEvNs !== null) {
         return {
           ok: false,
@@ -766,6 +780,12 @@ export function applyNativePatch(
 
   const decodedSplices: { splice: NativePatchSplice; newBytes: number[] }[] = [];
   let hasEhFrameCfaSplice = false;
+  let ehFrameSpliceNewBytes: number[] | null = null;
+  let ehFrameSpliceOffset = 0;
+  let ehFrameSpliceLabel = "";
+  let codeStackBytes = 0;
+  let codeUnwindTable: FixedFrameUnwindTable | null = null;
+  let codeDecodedInsns: readonly DecodedInsn[] | null = null;
   let empiricalSummary: EmpiricalContractSummary | null = null;
   let assumptionsLedger: string[] = [];
   for (let i = 0; i < manifest.splices.length; i++) {
@@ -842,6 +862,7 @@ export function applyNativePatch(
         manifest.abi,
         argContract,
         normalizedStructBounds,
+        fde.found,
       );
       if (leafCheck.ok === false) {
         return {
@@ -858,6 +879,7 @@ export function applyNativePatch(
         replacementInsns: leafCheck.decodedInsns,
         replacementByteLength: stripped.length,
         replacementStackBytes: leafCheck.stackBytes,
+        replacementProvenRestoredRegs: leafCheck.restoredCalleeSaved,
         abiId: leafCheck.abiId,
         argContract,
         clobberAssumption: normalizedClobberAssumption,
@@ -872,11 +894,16 @@ export function applyNativePatch(
           bytes_hex: empiricalRes.bytes_hex,
         };
       }
+      codeStackBytes = leafCheck.stackBytes;
+      codeUnwindTable = leafCheck.unwindTable ?? null;
+      codeDecodedInsns = leafCheck.decodedInsns;
       empiricalSummary = empiricalRes.summary;
-      assumptionsLedger = empiricalRes.assumptions;
+      assumptionsLedger = empiricalRes.assumptions.slice();
     } else {
       hasEhFrameCfaSplice = true;
-      // `eh_frame_cfa` splice: must match the exact FDE CFA range and write strictly DW_CFA_nop (0x00).
+      ehFrameSpliceNewBytes = newBytes;
+      ehFrameSpliceOffset = sp.file_offset;
+      ehFrameSpliceLabel = sp.label;
       if (!fde.found) {
         return {
           ok: false,
@@ -897,29 +924,75 @@ export function applyNativePatch(
           offset: sp.file_offset,
         };
       }
-      for (let k = 0; k < newBytes.length; k++) {
-        if ((newBytes[k] as number) !== 0) {
-          return {
-            ok: false,
-            code: "eh-frame-cfa-not-nop",
-            message: `Phase 1 eh_frame_cfa splice "${sp.label}" may only write DW_CFA_nop (0x00) bytes`,
-            offset: sp.file_offset + k,
-          };
-        }
-      }
     }
 
     decodedSplices.push({ splice: sp, newBytes });
   }
 
-  // Require an eh_frame_cfa splice whenever the target's FDE contains non-NOP DW_CFA instructions.
-  if (fde.found && !fde.allNop && fde.cfaLength > 0 && !hasEhFrameCfaSplice) {
-    return {
-      ok: false,
-      code: "eh-frame-cfa-splice-required",
-      message: `target "${resolved.symbol}" FDE has non-NOP DW_CFA instructions at offset ${String(fde.cfaFileOffset)}; manifest must include an eh_frame_cfa splice`,
-      offset: fde.cfaFileOffset,
+  // Enforce `.eh_frame` CFA invariants for both frameless (`stackBytes === 0`) and fixed-frame
+  // (`stackBytes > 0`) replacements.
+  if (codeStackBytes > 0) {
+    if (!fde.found || codeUnwindTable === null || codeDecodedInsns === null) {
+      return {
+        ok: false,
+        code: "eh-frame-fde-required",
+        message: `fixed-frame replacement (${String(codeStackBytes)} B stack) requires a matching .eh_frame FDE for "${resolved.symbol}"`,
+      };
+    }
+    const cieMeta: EhFrameCieMeta = {
+      codeAlignFactor: fde.cieCodeAlignFactor,
+      dataAlignFactor: fde.cieDataAlignFactor,
+      returnAddressReg: fde.cieReturnAddressReg,
+      initialInstructions: fde.cieInitialInstructions,
     };
+    const effectiveCfaBytes = ehFrameSpliceNewBytes !== null ? ehFrameSpliceNewBytes : fde.cfaBytes;
+    const cfaVer = verifyEhFrameCfaEquivalence(
+      arch,
+      codeUnwindTable,
+      codeDecodedInsns,
+      resolved.size,
+      cieMeta,
+      effectiveCfaBytes,
+    );
+    if (cfaVer.ok === false) {
+      if (!hasEhFrameCfaSplice) {
+        return {
+          ok: false,
+          code: "eh-frame-cfa-splice-required",
+          message: `fixed-frame replacement (${String(codeStackBytes)} B) does not match existing .eh_frame FDE (${cfaVer.message}); manifest must include a verified eh_frame_cfa splice`,
+          offset: fde.cfaFileOffset,
+        };
+      }
+      return {
+        ok: false,
+        code: cfaVer.code,
+        message: `eh_frame_cfa splice "${ehFrameSpliceLabel}" failed per-PC DWARF CFA verification: ${cfaVer.message}`,
+        offset: ehFrameSpliceOffset + (cfaVer.offset ?? 0),
+      };
+    }
+    assumptionsLedger.push(`fixed_frame_cfa:verified stack_bytes=${String(codeStackBytes)}`);
+  } else {
+    if (ehFrameSpliceNewBytes !== null) {
+      for (let k = 0; k < ehFrameSpliceNewBytes.length; k++) {
+        if ((ehFrameSpliceNewBytes[k] as number) !== 0) {
+          return {
+            ok: false,
+            code: "eh-frame-cfa-not-nop",
+            message: `frameless eh_frame_cfa splice "${ehFrameSpliceLabel}" may only write DW_CFA_nop (0x00) bytes`,
+            offset: ehFrameSpliceOffset + k,
+          };
+        }
+      }
+    }
+    // Require an eh_frame_cfa splice whenever the target's FDE contains non-NOP DW_CFA instructions.
+    if (fde.found && !fde.allNop && fde.cfaLength > 0 && !hasEhFrameCfaSplice) {
+      return {
+        ok: false,
+        code: "eh-frame-cfa-splice-required",
+        message: `target "${resolved.symbol}" FDE has non-NOP DW_CFA instructions at offset ${String(fde.cfaFileOffset)}; manifest must include an eh_frame_cfa splice`,
+        offset: fde.cfaFileOffset,
+      };
+    }
   }
 
   // 4. Stamp ONLY the author-committed `new_hex` bytes (zero synthesis).
@@ -1038,6 +1111,13 @@ export function applyNativePatch(
         ok: false,
         code: "fuzz-unsupported-convention",
         message: 'manifest declares struct_bounds, which native-patch-fuzz does not synthesize; "differential-tested" assurance is refused for struct-bound patches',
+      };
+    }
+    if (argContract.kind !== "opaque-ints" && !isGuestExecForeignSignature(argContract.kind)) {
+      return {
+        ok: false,
+        code: "fuzz-unsupported-convention",
+        message: `arg_contract "${argContract.kind}" is a multi-buffer/writable preset not yet synthesized by native-patch-fuzz; "differential-tested" assurance is refused`,
       };
     }
     if (proofEv !== null) {

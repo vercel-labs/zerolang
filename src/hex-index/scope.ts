@@ -609,6 +609,7 @@ export function buildScopedLintPayload(report: LintReport, scope: ResolvedScope)
     problems_in_scope: inScopeProblems,
     problems_outside_scope: outsideProblems,
     advisories: inScopeAdvisories,
+    advisories_truncated: report.advisories_truncated,
     codes: report.codes,
   };
   return JSON.stringify(payload);

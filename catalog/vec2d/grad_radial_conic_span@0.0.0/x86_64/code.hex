@@ -1,0 +1,222 @@
+; vec2d/grad_radial_conic_span@0.0.0 — linux-x86_64 (zerolang-simd-v1)
+; rdi=lut(1024B), rsi=params(32B), rdx=out_rgba, rcx=out_bytes(4..8192) -> rax (0/-1)
+; Regs: r8=mode, r9=spread, r10=count, r11=i, rbx=swapped
+; XMM: xmm8=cx, xmm9=dy, xmm10=param0, xmm11=start_x, xmm12=inv_r/inv_2pi, xmm13=1.0f, xmm14=0.0f, xmm15=abs_mask
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+; Validate out_bytes in [4..8192]
+0002: 48 83 f9 04                   ; cmp rcx, 4
+0006: 0f 82 26 03 00 00             ; jb ret_err ; -> 0x332
+000c: 48 81 f9 00 20 00 00          ; cmp rcx, 8192
+0013: 0f 87 19 03 00 00             ; ja ret_err ; -> 0x332
+; Load params
+0019: 44 8b 06                      ; mov r8d, dword [rsi] ; mode
+001c: 44 8b 4e 04                   ; mov r9d, dword [rsi+4] ; spread
+0020: f3 44 0f 10 46 08             ; movss xmm8, dword [rsi+8] ; center_x
+0026: f3 0f 10 46 0c                ; movss xmm0, dword [rsi+12] ; cy
+002b: f3 44 0f 10 56 10             ; movss xmm10, dword [rsi+16] ; param0
+0031: f3 44 0f 10 5e 14             ; movss xmm11, dword [rsi+20] ; start_x
+0037: f3 44 0f 10 4e 18             ; movss xmm9, dword [rsi+24] ; scan_y
+003d: 44 8b 56 1c                   ; mov r10d, dword [rsi+28] ; count
+; Validate mode <= 1, spread <= 2, count in [1..2048], count*4 <= out_bytes
+0041: 49 83 f8 01                   ; cmp r8, 1
+0045: 0f 87 e7 02 00 00             ; ja ret_err ; -> 0x332
+004b: 49 83 f9 02                   ; cmp r9, 2
+004f: 0f 87 dd 02 00 00             ; ja ret_err ; -> 0x332
+0055: 49 83 fa 01                   ; cmp r10, 1
+0059: 0f 82 d3 02 00 00             ; jb ret_err ; -> 0x332
+005f: 49 81 fa 00 08 00 00          ; cmp r10, 2048
+0066: 0f 87 c6 02 00 00             ; ja ret_err ; -> 0x332
+006c: 4c 89 d0                      ; mov rax, r10
+006f: 48 c1 e0 02                   ; shl rax, 2
+0073: 48 39 c8                      ; cmp rax, rcx
+0076: 0f 87 b6 02 00 00             ; ja ret_err ; -> 0x332
+; Validate all 5 floats finite: sum(|v|) <= 5e7 (0x4c3ebc20)
+007c: b8 ff ff ff 7f                ; mov eax, 0x7fffffff
+0081: 66 44 0f 6e f8                ; movd xmm15, eax ; abs_mask
+0086: b8 00 00 80 3f                ; mov eax, 0x3f800000
+008b: 66 44 0f 6e e8                ; movd xmm13, eax ; 1.0f
+0090: 45 0f 57 f6                   ; xorps xmm14, xmm14 ; 0.0f
+0094: f3 41 0f 10 c8                ; movss xmm1, xmm8
+0099: 41 0f 54 cf                   ; andps xmm1, xmm15
+009d: f3 0f 10 d0                   ; movss xmm2, xmm0
+00a1: 41 0f 54 d7                   ; andps xmm2, xmm15
+00a5: f3 0f 58 ca                   ; addss xmm1, xmm2
+00a9: f3 41 0f 10 d2                ; movss xmm2, xmm10
+00ae: 41 0f 54 d7                   ; andps xmm2, xmm15
+00b2: f3 0f 58 ca                   ; addss xmm1, xmm2
+00b6: f3 41 0f 10 d3                ; movss xmm2, xmm11
+00bb: 41 0f 54 d7                   ; andps xmm2, xmm15
+00bf: f3 0f 58 ca                   ; addss xmm1, xmm2
+00c3: f3 41 0f 10 d1                ; movss xmm2, xmm9
+00c8: 41 0f 54 d7                   ; andps xmm2, xmm15
+00cc: f3 0f 58 ca                   ; addss xmm1, xmm2
+00d0: b8 20 bc 3e 4c                ; mov eax, 0x4c3ebc20 ; 5e7f
+00d5: 66 0f 6e d0                   ; movd xmm2, eax
+00d9: 0f 2e ca                      ; ucomiss xmm1, xmm2
+00dc: 0f 87 50 02 00 00             ; ja ret_err ; -> 0x332
+00e2: 0f 8a 4a 02 00 00             ; jp ret_err ; -> 0x332
+; dy(xmm9) = scan_y - cy; inv_r/inv_2pi(xmm12)
+00e8: f3 44 0f 5c c8                ; subss xmm9, xmm0 ; dy
+00ed: 4d 85 c0                      ; test r8, r8
+00f0: 75 16                         ; jnz set_conic ; -> 0x108
+00f2: 45 0f 2e d6                   ; ucomiss xmm10, xmm14 ; radius > 0?
+00f6: 0f 86 36 02 00 00             ; jbe ret_err ; -> 0x332
+00fc: f3 45 0f 10 e5                ; movss xmm12, xmm13
+0101: f3 45 0f 5e e2                ; divss xmm12, xmm10 ; 1/radius
+0106: eb 0a                         ; jmp px_init ; -> 0x112
+0108: b8 83 f9 22 3e                ; set_conic: mov eax, 0x3e22f983 ; 1/(2*pi)
+010d: 66 44 0f 6e e0                ; movd xmm12, eax
+; === PIXEL LOOP: r11 = i = 0 .. count - 1 ===
+0112: 45 31 db                      ; px_init: xor r11d, r11d
+0115: 4d 39 d3                      ; px_lp: cmp r11, r10
+0118: 0f 83 0f 02 00 00             ; jae ret_ok ; -> 0x32d
+011e: 49 81 fb 00 08 00 00          ; cmp r11, 2048
+0125: 0f 83 02 02 00 00             ; jae ret_ok ; -> 0x32d
+; d_x(xmm0) = start_x + f32(i) - cx
+012b: f3 41 0f 2a c3                ; cvtsi2ss xmm0, r11d
+0130: f3 41 0f 58 c3                ; addss xmm0, xmm11
+0135: f3 41 0f 5c c0                ; subss xmm0, xmm8 ; d_x
+013a: 4d 85 c0                      ; test r8, r8
+013d: 75 1f                         ; jnz do_conic ; -> 0x15e
+; Mode 0 (radial): t(xmm0) = sqrt(d_x^2 + dy^2) * inv_r
+013f: f3 0f 59 c0                   ; mulss xmm0, xmm0
+0143: f3 41 0f 10 c9                ; movss xmm1, xmm9
+0148: f3 0f 59 c9                   ; mulss xmm1, xmm1
+014c: f3 0f 58 c1                   ; addss xmm0, xmm1
+0150: f3 0f 51 c0                   ; sqrtss xmm0, xmm0
+0154: f3 41 0f 59 c4                ; mulss xmm0, xmm12 ; t
+0159: e9 17 01 00 00                ; jmp do_spread ; -> 0x275
+; Mode 1 (conic): atan2(dy=xmm9, d_x=xmm0) -> xmm2
+015e: f3 0f 10 c8                   ; do_conic: movss xmm1, xmm0
+0162: 41 0f 54 cf                   ; andps xmm1, xmm15 ; |d_x|
+0166: f3 41 0f 10 d1                ; movss xmm2, xmm9
+016b: 41 0f 54 d7                   ; andps xmm2, xmm15 ; |dy|
+016f: 0f 57 db                      ; xorps xmm3, xmm3 ; a = 0.0f
+0172: 41 0f 2e ce                   ; ucomiss xmm1, xmm14
+0176: 75 0a                         ; jne at_nz ; -> 0x182
+0178: 41 0f 2e d6                   ; ucomiss xmm2, xmm14
+017c: 0f 84 ca 00 00 00             ; je at_fin ; -> 0x24c
+0182: 31 db                         ; at_nz: xor ebx, ebx ; swapped = 0
+0184: 0f 2e d1                      ; ucomiss xmm2, xmm1 ; |dy| > |d_x|?
+0187: 76 0f                         ; jbe at_nosw ; -> 0x198
+0189: bb 01 00 00 00                ; mov ebx, 1
+018e: f3 0f 10 d9                   ; movss xmm3, xmm1
+0192: f3 0f 5e da                   ; divss xmm3, xmm2 ; s = |d_x|/|dy|
+0196: eb 08                         ; jmp at_red ; -> 0x1a0
+0198: f3 0f 10 da                   ; at_nosw: movss xmm3, xmm2
+019c: f3 0f 5e d9                   ; divss xmm3, xmm1 ; s = |dy|/|d_x|
+; Half-angle: z(xmm3) = s / (1 + sqrt(1 + s*s)); z2(xmm4) = z*z
+01a0: f3 0f 10 e3                   ; at_red: movss xmm4, xmm3
+01a4: f3 0f 59 e4                   ; mulss xmm4, xmm4
+01a8: f3 41 0f 58 e5                ; addss xmm4, xmm13
+01ad: f3 0f 51 e4                   ; sqrtss xmm4, xmm4
+01b1: f3 41 0f 58 e5                ; addss xmm4, xmm13
+01b6: f3 0f 5e dc                   ; divss xmm3, xmm4 ; z
+01ba: f3 0f 10 e3                   ; movss xmm4, xmm3
+01be: f3 0f 59 e4                   ; mulss xmm4, xmm4 ; z2
+; poly(z2) -> xmm5
+01c2: b8 39 8e e3 3d                ; mov eax, 0x3de38e39 ; 1/9
+01c7: 66 0f 6e e8                   ; movd xmm5, eax
+01cb: f3 0f 59 ec                   ; mulss xmm5, xmm4
+01cf: b8 25 49 12 be                ; mov eax, 0xbe124925 ; -1/7
+01d4: 66 0f 6e f0                   ; movd xmm6, eax
+01d8: f3 0f 58 ee                   ; addss xmm5, xmm6
+01dc: f3 0f 59 ec                   ; mulss xmm5, xmm4
+01e0: b8 cd cc 4c 3e                ; mov eax, 0x3e4ccccd ; 1/5
+01e5: 66 0f 6e f0                   ; movd xmm6, eax
+01e9: f3 0f 58 ee                   ; addss xmm5, xmm6
+01ed: f3 0f 59 ec                   ; mulss xmm5, xmm4
+01f1: b8 ab aa aa be                ; mov eax, 0xbeaaaaab ; -1/3
+01f6: 66 0f 6e f0                   ; movd xmm6, eax
+01fa: f3 0f 58 ee                   ; addss xmm5, xmm6
+01fe: f3 0f 59 ec                   ; mulss xmm5, xmm4
+0202: f3 0f 59 eb                   ; mulss xmm5, xmm3
+0206: f3 0f 58 dd                   ; addss xmm3, xmm5
+020a: f3 0f 58 db                   ; addss xmm3, xmm3 ; a = 2*(...)
+; Quadrant restore
+020e: 85 db                         ; test ebx, ebx
+0210: 74 11                         ; jz at_q1 ; -> 0x223
+0212: b8 db 0f c9 3f                ; mov eax, 0x3fc90fdb ; pi/2
+0217: 66 0f 6e e0                   ; movd xmm4, eax
+021b: f3 0f 5c e3                   ; subss xmm4, xmm3
+021f: f3 0f 10 dc                   ; movss xmm3, xmm4
+0223: 41 0f 2e c6                   ; at_q1: ucomiss xmm0, xmm14 ; d_x < 0?
+0227: 73 11                         ; jae at_q2 ; -> 0x23a
+0229: b8 db 0f 49 40                ; mov eax, 0x40490fdb ; pi
+022e: 66 0f 6e e0                   ; movd xmm4, eax
+0232: f3 0f 5c e3                   ; subss xmm4, xmm3
+0236: f3 0f 10 dc                   ; movss xmm3, xmm4
+023a: 45 0f 2e ce                   ; at_q2: ucomiss xmm9, xmm14 ; dy < 0?
+023e: 73 0c                         ; jae at_fin ; -> 0x24c
+0240: b8 00 00 00 80                ; mov eax, 0x80000000
+0245: 66 0f 6e e0                   ; movd xmm4, eax
+0249: 0f 57 dc                      ; xorps xmm3, xmm4 ; -a
+; t(xmm0) = (a - start_ang) * inv_2pi; normalize t = t - floor(t)
+024c: f3 0f 10 c3                   ; at_fin: movss xmm0, xmm3
+0250: f3 41 0f 5c c2                ; subss xmm0, xmm10
+0255: f3 41 0f 59 c4                ; mulss xmm0, xmm12
+025a: f3 48 0f 2c c0                ; cvttss2si rax, xmm0
+025f: f3 48 0f 2a c8                ; cvtsi2ss xmm1, rax
+0264: 0f 2e c8                      ; ucomiss xmm1, xmm0
+0267: 76 08                         ; jbe cn_fl ; -> 0x271
+0269: 48 ff c8                      ; dec rax
+026c: f3 48 0f 2a c8                ; cvtsi2ss xmm1, rax
+0271: f3 0f 5c c1                   ; cn_fl: subss xmm0, xmm1 ; t in [0, 1)
+; === SPREAD MODE (r9: 0=pad, 1=repeat, 2=reflect) ===
+0275: 4d 85 c9                      ; do_spread: test r9, r9
+0278: 75 0c                         ; jnz sp_1 ; -> 0x286
+027a: f3 41 0f 5f c6                ; maxss xmm0, xmm14
+027f: f3 41 0f 5d c5                ; minss xmm0, xmm13 ; clamp [0, 1]
+0284: eb 5d                         ; jmp lut_lk ; -> 0x2e3
+0286: 49 83 f9 01                   ; sp_1: cmp r9, 1
+028a: 75 1d                         ; jne sp_2 ; -> 0x2a9
+028c: f3 48 0f 2c c0                ; cvttss2si rax, xmm0
+0291: f3 48 0f 2a c8                ; cvtsi2ss xmm1, rax
+0296: 0f 2e c8                      ; ucomiss xmm1, xmm0
+0299: 76 08                         ; jbe rp_fl ; -> 0x2a3
+029b: 48 ff c8                      ; dec rax
+029e: f3 48 0f 2a c8                ; cvtsi2ss xmm1, rax
+02a3: f3 0f 5c c1                   ; rp_fl: subss xmm0, xmm1
+02a7: eb 3a                         ; jmp lut_lk ; -> 0x2e3
+02a9: 41 0f 54 c7                   ; sp_2: andps xmm0, xmm15 ; |t|
+02ad: b8 00 00 00 3f                ; mov eax, 0x3f000000 ; 0.5f
+02b2: 66 0f 6e c8                   ; movd xmm1, eax
+02b6: f3 0f 59 c8                   ; mulss xmm1, xmm0 ; |t|*0.5 >= 0
+02ba: f3 48 0f 2c c1                ; cvttss2si rax, xmm1 ; floor
+02bf: f3 48 0f 2a c8                ; cvtsi2ss xmm1, rax
+02c4: f3 0f 58 c9                   ; addss xmm1, xmm1 ; * 2.0f
+02c8: f3 0f 5c c1                   ; subss xmm0, xmm1 ; m in [0, 2)
+02cc: 41 0f 2e c5                   ; ucomiss xmm0, xmm13 ; m > 1?
+02d0: 76 11                         ; jbe lut_lk ; -> 0x2e3
+02d2: b8 00 00 00 40                ; mov eax, 0x40000000 ; 2.0f
+02d7: 66 0f 6e c8                   ; movd xmm1, eax
+02db: f3 0f 5c c8                   ; subss xmm1, xmm0
+02df: f3 0f 10 c1                   ; movss xmm0, xmm1 ; 2 - m
+; LUT sample: idx = clamp(round(t * 255.0f), 0, 255), copy u32 lut[idx*4] -> out_rgba[i*4]
+02e3: b8 00 00 7f 43                ; lut_lk: mov eax, 0x437f0000 ; 255.0f
+02e8: 66 0f 6e c8                   ; movd xmm1, eax
+02ec: f3 0f 59 c1                   ; mulss xmm0, xmm1
+02f0: f3 0f 2d c0                   ; cvtss2si eax, xmm0
+02f4: 85 c0                         ; test eax, eax
+02f6: 79 02                         ; jns idx_c1 ; -> 0x2fa
+02f8: 31 c0                         ; xor eax, eax
+02fa: 3d ff 00 00 00                ; idx_c1: cmp eax, 255
+02ff: 76 05                         ; jbe idx_c2 ; -> 0x306
+0301: b8 ff 00 00 00                ; mov eax, 255
+0306: 25 ff 00 00 00                ; idx_c2: and eax, 255 ; tag="int" [0..255]
+030b: 8b 1c 87                      ; mov ebx, dword [rdi+rax*4] ; pix = lut[idx]
+030e: 4c 89 d8                      ; mov rax, r11
+0311: 48 c1 e0 02                   ; shl rax, 2 ; i*4
+0315: 48 8d 69 fc                   ; lea rbp, [rcx-4]
+0319: 48 39 e8                      ; cmp rax, rbp
+031c: 0f 87 10 00 00 00             ; ja ret_err ; -> 0x332
+0322: 89 1c 02                      ; mov dword [rdx+rax], ebx
+0325: 49 ff c3                      ; inc r11
+0328: e9 e8 fd ff ff                ; jmp px_lp ; -> 0x115
+032d: 31 c0                         ; ret_ok: xor eax, eax
+032f: 5d                            ; ret_cmn: pop rbp
+0330: 5b                            ; pop rbx
+0331: c3                            ; ret
+0332: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
+0339: eb f4                         ; jmp ret_cmn ; -> 0x32f
