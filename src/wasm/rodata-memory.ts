@@ -14,8 +14,11 @@
  *  - Memory `#1` must exist (`totalMemories >= 2`), be strictly non-shared, have an explicit
  *    bounded max limit (`<= maxPages`, default 4 pages = 256 KiB) with `min <= max`, and be
  *    32-bit unless `options.memory64 === true`.
- *  - Memory `#1` must be module-owned (not imported, unless `attestedImmutableMem1: true`)
- *    and never exported (unless `attestedReadOnlyExportMem1: true`).
+ *  - Memory `#1` must be module-owned (not imported): because WebAssembly assigns imported
+ *    memories starting at index `0`, an imported memory `#1` always coexists with imported
+ *    memory `#0`, and two imported memories (even with distinct import names) can be bound
+ *    to the same host `WebAssembly.Memory` instance.
+ *  - Memory `#1` must never be exported (unless `attestedReadOnlyExportMem1: true`).
  *  - Every function body in `mod.codes` is scanned over the decoded AST: any scalar, SIMD, or
  *    atomic store/RMW/wait/notify, `memory.grow`, `memory.fill`, `memory.init`, or `memory.copy`
  *    with destination `memIdx === 1`, or any out-of-range `memIdx >= totalMemories`, fails closed.
@@ -126,14 +129,12 @@ export function verifyDecodedWasmReadOnlyMemory1(
   let importedMemories = 0;
   let importedTables = 0;
   const allMemories: WasmLimits[] = [];
-  const importedMemKeys: string[] = [];
 
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     if (imp.desc.kind === "memory") {
       importedMemories += 1;
       allMemories.push(imp.desc.memoryType.limits);
-      importedMemKeys.push(imp.module + "\0" + imp.name);
     } else if (imp.desc.kind === "table") {
       importedTables += 1;
     }
@@ -152,20 +153,14 @@ export function verifyDecodedWasmReadOnlyMemory1(
   }
 
   const mem1IsImported = importedMemories >= 2;
-  if (mem1IsImported && !attestedImmutableMem1) {
-    return fail("wasm-rodata-mem1-imported", 0, "read-only memory #1 must be module-owned, not imported");
-  }
   if (mem1IsImported) {
-    const mem1Key = importedMemKeys[1]!;
-    for (let mi = 0; mi < importedMemKeys.length; mi++) {
-      if (mi !== 1 && importedMemKeys[mi] === mem1Key) {
-        return fail(
-          "wasm-rodata-mem1-imported",
-          0,
-          `read-only memory #1 shares import tuple with memory #${String(mi)} and aliases the same host memory`,
-        );
-      }
-    }
+    return fail(
+      "wasm-rodata-mem1-imported",
+      0,
+      attestedImmutableMem1
+        ? "read-only memory #1 cannot be imported alongside another imported memory (distinct host memory imports can alias the same WebAssembly.Memory)"
+        : "read-only memory #1 must be module-owned, not imported",
+    );
   }
 
   const mem1 = allMemories[1]!;

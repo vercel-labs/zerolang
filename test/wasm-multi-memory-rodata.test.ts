@@ -874,7 +874,10 @@ test("security regressions: aliasing imported memories invalidate mem0 struct po
   });
   assert.equal(disjointOk.ok, true, `imported mem0 + local mem1 must verify cleanly: ${disjointOk.message}`);
 
-  // Also verify rodata-memory refuses duplicate `(module, name)` imported memory aliasing mem1 even when attested.
+  // Also verify rodata-memory refuses BOTH duplicate `(module, name)` AND distinct-name
+  // imported memory #1 (`env.m0` + `env.m1`) even when `attestedImmutableMem1: true` is passed,
+  // because two distinct host memory imports can still resolve to the same WebAssembly.Memory
+  // (allowing stores to mem0 to mutate mem1).
   const dupImpMem1 = mod(
     sec(1, [0x01, 0x60, 0x00, 0x00]),
     sec(2, [
@@ -888,6 +891,41 @@ test("security regressions: aliasing imported memories invalidate mem0 struct po
   const dupImpRo = verifyWasmReadOnlyMemory1(dupImpMem1, { attestedImmutableMem1: true });
   assert.equal(dupImpRo.ok, false, "duplicate env.memory import aliasing mem1 must fail rodata proof");
   if (!dupImpRo.ok) assert.equal(dupImpRo.code, "wasm-rodata-mem1-imported");
+
+  const distinctImpMem1WriteMem0 = mod(
+    sec(1, [0x01, 0x60, 0x00, 0x00]),
+    sec(2, [
+      0x02,
+      ...utf8("env"), ...utf8("m0"), 0x02, 0x01, 0x01, 0x01,
+      ...utf8("env"), ...utf8("m1"), 0x02, 0x01, 0x01, 0x01,
+    ]),
+    sec(3, [0x01, 0x00]),
+    // Store through mem0 could mutate mem1 if host links env.m0 and env.m1 to the same Memory!
+    sec(10, [0x01, ...body([0x41, 0x00, 0x41, 0x2a, 0x36, 0x02, 0x00])]),
+  );
+  const distinctImpRo = verifyWasmReadOnlyMemory1(distinctImpMem1WriteMem0, { attestedImmutableMem1: true });
+  assert.equal(distinctImpRo.ok, false, "distinct imported mem0 + mem1 must fail rodata proof even with attestedImmutableMem1");
+  if (!distinctImpRo.ok) assert.equal(distinctImpRo.code, "wasm-rodata-mem1-imported");
+  const decDistinct = decodeWasmModule(distinctImpMem1WriteMem0);
+  assert.equal(decDistinct.ok, true);
+  if (decDistinct.ok) {
+    const distinctAstRo = verifyDecodedWasmReadOnlyMemory1(decDistinct.module, { attestedImmutableMem1: true });
+    assert.equal(distinctAstRo.ok, false, "standalone verifyDecodedWasmReadOnlyMemory1 must reject distinct imported mem0 + mem1");
+    if (!distinctAstRo.ok) assert.equal(distinctAstRo.code, "wasm-rodata-mem1-imported");
+  }
+
+  // Positive control: 1 imported mem0 (`env.memory`) + 1 module-defined local mem1 writing mem0
+  // and reading mem1 is guaranteed disjoint and passes `verifyWasmReadOnlyMemory1`.
+  const singleImpMem0LocalMem1 = mod(
+    sec(1, [0x01, 0x60, 0x00, 0x01, 0x7f]),
+    sec(2, [0x01, ...utf8("env"), ...utf8("memory"), 0x02, 0x01, 0x01, 0x01]),
+    sec(3, [0x01, 0x00]),
+    sec(5, [0x01, 0x01, 0x01, 0x02]),
+    sec(10, [0x01, ...body([0x41, 0x00, 0x41, 0x2a, 0x36, 0x02, 0x00, 0x41, 0x00, 0x28, 0x42, 0x01, 0x00])]),
+  );
+  const singleImpRo = verifyWasmReadOnlyMemory1(singleImpMem0LocalMem1);
+  assert.equal(singleImpRo.ok, true, singleImpRo.ok ? "" : singleImpRo.message);
+  if (singleImpRo.ok) assert.equal(singleImpRo.mem1Loads, 1);
 
   // Finding 2: Authenticated `wasm-mod-v1` verify cache key MUST include `memorySubRegions[].memIdx`
   // so an approval cached under `memIdx: 1` can NEVER be reused under `memIdx: 0`.

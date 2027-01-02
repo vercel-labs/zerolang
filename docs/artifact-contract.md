@@ -1647,11 +1647,12 @@ refused as `cov-empty-target`.
   - `verifyWasmReadOnlyMemory1` and `verifyDecodedWasmReadOnlyMemory1` (`src/wasm/rodata-memory.ts`)
     statically prove over the decoded `WasmDecodedModule` AST that a WebAssembly module's second
     linear memory (`memIdx === 1`) is non-shared, bounded (`<= 4` pages = `256 KiB` by default),
-    module-owned (or explicitly attested immutable via `attestedImmutableMem1`), unexported (or
-    explicitly attested read-only via `attestedReadOnlyExportMem1`), and free of all local,
-    intra-module callee, SIMD, atomic, bulk (`memory.grow`, `memory.fill`, `memory.init`,
-    `memory.copy` with destination `memIdx === 1`), and host writes (`wasm-rodata-mem1-host-write`)
-    while permitting loads, non-memory Core/SIMD ops, and `memory.copy` with source `memIdx === 1`.
+    module-owned (not imported, since any imported memory `#1` coexists with imported memory `#0`
+    and could alias the same host memory), unexported (or explicitly attested read-only via
+    `attestedReadOnlyExportMem1`), and free of all local, intra-module callee, SIMD, atomic, bulk
+    (`memory.grow`, `memory.fill`, `memory.init`, `memory.copy` with destination `memIdx === 1`),
+    and host writes (`wasm-rodata-mem1-host-write`) while permitting loads, non-memory Core/SIMD
+    ops, and `memory.copy` with source `memIdx === 1`.
 - Catalog revocation registry (`catalog/yanked.json`, schema `zerolang-yanked-v1`) and
   dependent-closure inspection (`zero catalog dependents`):
   - `<catalog-root>/yanked.json` declares `{ schema: "zerolang-yanked-v1", entries: [{ bundle_digest, id, version, advisory_id, reason[, replaced_by] }] }`
