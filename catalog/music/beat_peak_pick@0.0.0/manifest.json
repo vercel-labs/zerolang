@@ -423,10 +423,13 @@
       "files": {
         "intent.md": "sha256:b1a3846e817a60d84199e2ef91cc331053cb1f369df7bb80e92f996e38d62601",
         "wasm32/code.hex": "sha256:c325b654c923db22787f8570e6d392bc7f36811e722b9e3359296368f0982c99",
+        "wasm32/proof.json": "sha256:f5aa91738338a3e3101504fa321fbb854a100ba486167e38d147eb18bff79191",
+        "wasm32/spec.json": "sha256:135ffe52d5e2e00fae507064a542ce42352df53ec378a8111ca162e25620b09e",
         "wasm32/tests/public.json": "sha256:e4ec6d9ffc820db22fea2b8e1ef429b6aba9db97a2890f0d9568acf8e35c6a41"
       },
-      "bundle_digest": "sha256:d39bea8c621de1da2526253ef6333bbfcf84fe387b47c51418e46a44b9fc75db",
-      "tests_digest": "sha256:1f9d4a59bfb1c9d4056961120e9d9e3d77c8f29bdfd03a07941e1de220bd423f"
+      "bundle_digest": "sha256:7a5b79296470157e9bfb35819643ffa788d887d9b6fbdfd6e79b633976ff9a95",
+      "tests_digest": "sha256:1f9d4a59bfb1c9d4056961120e9d9e3d77c8f29bdfd03a07941e1de220bd423f",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_peaks/flux/cfg): peaks in {-1, 0..out_cap}, invalid bounds -> -1 + mem_unchanged_all, exact 2-sample peak witness (hw=1, delta=10, min_gap=1, flux=[0,100] -> out_peaks[0]=1, peaks=1), and nested loop termination."
     }
   }
 }
