@@ -1320,6 +1320,10 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "shade/sh9_irradiance_eval", code: "capacity-overflow" },
   { id: "rast/tri_raster_depth_only", code: "capacity-overflow" },
   { id: "rast/clip_tri_frustum_6plane", code: "capacity-overflow" },
+  { id: "font/avar_axis_map", code: "capacity-overflow" },
+  { id: "font/fvar_table_parse", code: "capacity-overflow" },
+  { id: "font/gvar_packed_deltas_decode", code: "capacity-overflow" },
+  { id: "font/glyf_contour_flatten", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
