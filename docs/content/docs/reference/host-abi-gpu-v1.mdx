@@ -1,0 +1,273 @@
+---
+title: GPU host ABI (host-abi-gpu-v1)
+description: Slots 47 to 50, ZLGPU1 and ZLGPU2 command streams, built-in pipelines, readback, presentation via CAMetalLayer, quotas, deterministic CPU rendering, and backendKind semantics
+summary: Opt-in four-slot GPU host ABI backed by the shared deterministic C11 renderer in native/zl-gpu-v1.h and GpuNullBackend.
+related:
+  - /docs/reference/failure-codes
+  - /docs/runtime
+  - /docs/cli/host-execution
+---
+
+`host-abi-gpu-v1` (profile ID `host-abi-gpu-v1-draft`) is an opt-in four-slot GPU host ABI layered on
+`host-abi-app-v1` (`host-abi-app-v1-draft`). You enable it by passing `--gpu` to
+`zero xplat-app-pack`, `zero xplat-app-verify-image`, or `zero xplat-app-run`. Custom unverified
+shaders remain disabled unless you also pass `--allow-unverified-shaders`.
+
+Every shipped native host template (`native/app-template-linux.c`, `native/app-template-win32.c`,
+and `native/app-template-macos.m`) executes `host-abi-gpu-v1` through the shared single-header C11
+validator and deterministic CPU renderer in `native/zl-gpu-v1.h`. Headless Replay v2 executes the
+same contract through `GpuNullBackend` in `src/xplat/gpu-v1.ts`. The normative wire specification
+lives in `docs/artifact-contract.md`.
+
+## Host slots (`47` to `50`)
+
+Guest code calls each slot with a direct relative `call` (`x86_64`, SysV arguments `rdi`, `rsi`,
+`rdx`, `rcx`, return `rax`) or `bl` (`aarch64`, arguments `x0` through `x3`, return `x0`) to offset
+`-0x10 * (slot + 1)` from `core_base`. Every slot takes at most four register arguments.
+
+| Slot | Offset | Name | Signature |
+| --- | --- | --- | --- |
+| <Num>47</Num> | `-0x300` | `host_gpu_init` | `(win_h, desc_ptr[32]) -> gpu_h \| -errno` |
+| <Num>48</Num> | `-0x310` | `host_gpu_submit` | `(gpu_h, stream_ptr, stream_len, out_result[32]) -> 0 \| -errno` |
+| <Num>49</Num> | `-0x320` | `host_gpu_readback` | `(gpu_h, res_id, out_buf, byte_len) -> bytes_copied \| -errno` |
+| <Num>50</Num> | `-0x330` | `host_gpu_destroy` | `(gpu_h) -> 0 \| -errno` |
+
+- **`host_gpu_init`** takes an open window handle `win_h` and a 32-byte little-endian descriptor.
+  Offset `+0` holds `u32 max_mem_bytes`, where `0` selects the `128 MiB` default and any value above
+  `128 MiB` fails with `-EINVAL`. Offset `+4` holds `u32 flags`, which must be `0`, and bytes
+  `+8..+31` are reserved and must all be `0`. At most one GPU context can be open at a time, so a
+  second init returns `-EMFILE`. Destroying the owning window with `host_win_destroy` also destroys
+  the active GPU context and retires its handle.
+- **`host_gpu_submit`** validates and executes one little-endian `ZLGPU1` or `ZLGPU2` binary stream
+  (`16 B` to `4 MiB`). On success it writes a 32-byte `ZLGpuSubmitResult` structure to `out_result`
+  containing eight `u32` fields in order: `command_count`, `draw_count`, `pass_count`,
+  `present_count`, `frames_presented`, `live_mem_bytes`, `total_shader_bytes`, and `reserved` (`0`).
+- **`host_gpu_readback`** copies a bounded byte range from the swapchain or a live resource into
+  guest memory.
+- **`host_gpu_destroy`** frees all live GPU resources and swapchain memory and retires `gpu_h`.
+
+When `--gpu` is not enabled in the payload header (`ZL_PAYLOAD_FLAG_GPU_V1`), calling slots `47` to
+`50` returns `-ENOSYS` (or traps if the slot is outside the payload's allowed slot mask). Runtime
+errors use negative errno integers: `0` (`OK`), `-1` (`EPERM`), `-9` (`EBADF`), `-12` (`ENOMEM`),
+`-14` (`EFAULT`), `-22` (`EINVAL`), and `-108` (`DEVICE_LOST`).
+
+## Command streams (`ZLGPU1` and `ZLGPU2`)
+
+Each submitted stream starts with a 16-byte little-endian header:
+
+- `+0..+7`: 8-byte ASCII magic, either `"ZLGPU1\0\0"` or `"ZLGPU2\0\0"`.
+- `+8`: `u32 command_count` (at most `4,096`).
+- `+12`: `u32 body_bytes` (must equal `stream_len - 16`).
+
+Each command record begins with `u32 opcode` at `+0` and `u32 payload_bytes` at `+4`, followed by
+little-endian operands at `+8`. `payload_bytes` must be at least `4` and a multiple of `4`, and the
+total record length on the wire is `4 + payload_bytes` bytes. Variable-length uploads are zero-padded
+to a 4-byte boundary.
+
+### `ZLGPU1` opcodes (`1` to `11`)
+
+| Opcode | Name | Context | `payload_bytes` | Operands and rules |
+| --- | --- | --- | --- | --- |
+| <Num>1</Num> | `CREATE_BUFFER` | Outside pass | <Num>16</Num> | `res_id`, `byte_size` (`> 0`), `usage` bitmask (`bit0=VERTEX`, `bit1=INDEX`, `bit2=UNIFORM`, `bit3=STORAGE`, `bit4=READBACK`, mask `0x1f`, non-zero). Zero-initialized |
+| <Num>2</Num> | `UPLOAD_BUFFER` | Outside pass | `16 + align4(len)` | `res_id`, `dst_off`, `byte_len`, followed by raw bytes within buffer bounds |
+| <Num>3</Num> | `DESTROY_RESOURCE` | Outside pass | <Num>8</Num> | `res_id` (must be live) |
+| <Num>4</Num> | `CREATE_TEXTURE_2D` | Outside pass | <Num>20</Num> | `res_id`, `width`, `height` (`1..4096`), `format` (`1=BGRA8_UNORM_SRGB`, `2=RGBA8_UNORM`, `3=DEPTH32_FLOAT`). Allocates `width * height * 4` zero-initialized bytes |
+| <Num>5</Num> | `CREATE_SHADER_PIPELINE` | Outside pass | `16 + align4(len)` | `pipe_id`, `stage_mask` (`0x1..0x3`), `src_len` (`1..262144`), followed by shader source bytes. Requires `--allow-unverified-shaders` |
+| <Num>6</Num> | `BEGIN_PASS` | Outside pass | <Num>12</Num> | `target_id` (`0` for swapchain, or a `BGRA8_UNORM_SRGB` or `RGBA8_UNORM` texture), `clear_argb` (`0xAARRGGBB`). Clears all pass bindings and fills the target |
+| <Num>7</Num> | `BIND_PIPELINE` | Inside pass | <Num>12</Num> | `pipe_kind` (`1=BUILTIN`, `2=CUSTOM_UNVERIFIED`), `pipe_id` |
+| <Num>8</Num> | `BIND_VERTEX_BUFFER` | Inside pass | <Num>20</Num> | `slot` (`0..3`), `res_id` (`VERTEX` usage), `offset` (`< byte_size`), `stride` (`1..256`) |
+| <Num>9</Num> | `DRAW` | Inside pass | <Num>16</Num> | `vertex_count` (`1..1,000,000`), `instance_count` (`1..65,536`), `first_vertex` (`0..1,000,000`). Checks `offset + (first_vertex + vertex_count) * stride <= byte_size` on every bound vertex buffer |
+| <Num>10</Num> | `END_PASS` | Inside pass | <Num>4</Num> | Closes the active render pass and resets pass bindings |
+| <Num>11</Num> | `PRESENT_SWAPCHAIN` | Outside pass | <Num>8</Num> | `flags` (`u32`). Increments `frames_presented` and triggers display presentation on native hosts |
+
+### Additive `ZLGPU2` opcodes (`12` to `16`)
+
+`ZLGPU2` streams keep all `ZLGPU1` opcodes (`1..11`) and add five opcodes. Submitting opcodes `12` to
+`16` in a `ZLGPU1` stream fails closed with `gpu-cmd-unknown-opcode` (`-EINVAL`).
+
+| Opcode | Name | Context | `payload_bytes` | Operands and rules |
+| --- | --- | --- | --- | --- |
+| <Num>12</Num> | `BIND_INDEX_BUFFER` | Inside pass | <Num>16</Num> | `res_id` (`INDEX` usage), `offset` (2-byte aligned for `U16`, 4-byte aligned for `U32`), `index_format` (`1=U16`, `2=U32`) |
+| <Num>13</Num> | `DRAW_INDEXED` | Inside pass | <Num>24</Num> | `index_count` (`1..1,000,000`), `instance_count` (`1..65,536`), `first_index` (`0..1,000,000`), `base_vertex` (`0..1,000,000`), `first_instance` (`0..65,536`). Validates index buffer byte bounds and checks `base_vertex + index < vertex_capacity` for every referenced index against every bound vertex buffer |
+| <Num>14</Num> | `BIND_UNIFORM_BUFFER` | Inside pass | <Num>20</Num> | `slot` (`0..7`), `res_id` (`UNIFORM` usage), `offset` (16-byte aligned), `byte_size` (`1..65,536`, within buffer bounds) |
+| <Num>15</Num> | `UPLOAD_TEXTURE_2D` | Outside pass | `28 + byte_len` | `res_id`, `dst_x`, `dst_y`, `width`, `height`, `byte_len` (must equal `width * height * 4`), followed by sub-rectangle texel bytes within texture bounds |
+| <Num>16</Num> | `BIND_TEXTURE_2D` | Inside pass | <Num>16</Num> | `slot` (`0..7`), `res_id`, `sampler_flags` (`bit0=FILTER_LINEAR`, `bit1=ADDRESS_REPEAT`, mask `0x3`). Refuses binding the active render pass color target (`gpu-texture-target-hazard`) |
+
+## Built-in pipelines and custom shaders
+
+`BIND_PIPELINE` identifies pipelines with an explicit `pipe_kind` tag (`1 = BUILTIN`,
+`2 = CUSTOM_UNVERIFIED`) instead of packing a flag into handle bit 31. In default `--gpu` mode, only
+the three host-pinned zero-shader built-in pipelines are valid:
+
+| `pipe_id` | TypeScript constant | C11 constant |
+| --- | --- | --- |
+| <Num>1</Num> | `GPU_BUILTIN_PIPE.SOLID_QUAD_2D` | `ZL_GPU_BUILTIN_QUAD_2D` |
+| <Num>2</Num> | `GPU_BUILTIN_PIPE.MESH_LIT_3D` | `ZL_GPU_BUILTIN_MESH_3D` |
+| <Num>3</Num> | `GPU_BUILTIN_PIPE.OCEAN_WAVE_3D` | `ZL_GPU_BUILTIN_OCEAN_3D` |
+
+Any `CREATE_SHADER_PIPELINE` command or `BIND_PIPELINE` command with `pipe_kind = 2` fails closed
+with `-EPERM` (`gpu-shader-unverified-disallowed`) unless `--allow-unverified-shaders` is passed
+alongside `--gpu` (setting payload flag `ZL_PAYLOAD_FLAG_GPU_SHADER`). When enabled, custom shader
+payload bytes are counted in `total_shader_bytes` in `ZLGpuSubmitResult` and reported separately as
+`shader_bytes` in `zerolang-app-receipt-v1` receipts alongside `authored_core_bytes`,
+`catalog_bytes`, and `host_template_bytes`.
+
+## Deterministic CPU rendering in `native/zl-gpu-v1.h`
+
+All draw commands run on the CPU in `native/zl-gpu-v1.h` (`zl_gpu_render_draw`) on native hosts and
+in `src/xplat/gpu-v1.ts` (`renderDrawToTarget`) during Headless Replay v2. Neither engine invokes a
+hardware rasterizer or compiles shader source on a GPU.
+
+For each `DRAW` or `DRAW_INDEXED`, the renderer computes a 32-bit unsigned seed from
+`frames_presented`, `pipe_kind`, `pipe_id`, draw parameters (including the first referenced index
+for `DRAW_INDEXED`), and every bound uniform buffer and texture (`slot`, `res_id`, `offset`,
+`byte_size`, `sampler_flags`, and first 32-bit word). It then writes a deterministic non-blank
+pattern across every pixel of the active render target, XOR-compositing tiled texels from texture
+slot `0` when bound and writing bytes in the target's exact channel order (`BGRA8_UNORM_SRGB` or
+`RGBA8_UNORM`).
+
+Rendering stays in the deterministic CPU engine for two reasons:
+
+1. **Bit-for-bit receipts across platforms.** Headless Replay v2 (`zero xplat-app-run --gpu`) hashes
+   every presented swapchain (`swapchainSha256`) and binds the full host-call transcript
+   (`transcript_sha256`). Native runs on Linux, macOS, and Windows execute the exact same integer
+   pixel math, so framebuffer bytes and readback bytes match bit-for-bit across operating systems
+   and runs. Hardware GPU drivers vary across vendors, OS releases, and rounding modes, which would
+   break bit-exact framebuffer digests.
+2. **Differential testing between TypeScript and C11.** The test suites (`test/xplat-gpu-v1.test.ts`
+   and `test/xplat-gpu-v2.test.ts`) submit identical valid and adversarial command streams to both
+   `GpuNullBackend` (`src/xplat/gpu-v1.ts`) and compiled native binaries (`native/zl-gpu-v1.h` and
+   `native/app-template-linux.c`), checking exact byte-for-byte parity on submit results, readback
+   outputs, error returns, and zero-mutation rollback.
+
+Stream submission in `native/zl-gpu-v1.h` runs in two phases so malformed or over-quota streams
+never mutate live state. Phase 1 (`zl_gpu_validate_stream`) walks the entire stream against a shadow
+resource table (and sparse 1 KiB paged index-buffer overlays for `ZLGPU2` uploads) to verify framing,
+resource lifecycles, bounds, hazards, and quotas. Before Phase 2 begins, `zl_gpu_submit`
+pre-allocates every new buffer, texture, and shader record, freeing all pre-allocations and
+returning `-ENOMEM` if allocation fails. Phase 2 then commits the validated stream without failing.
+
+## Readback (`host_gpu_readback`)
+
+`host_gpu_readback(gpu_h, res_id, out_buf, byte_len)` copies a bounded prefix of a resource into
+guest memory starting at offset `0`:
+
+- Passing `res_id = 0` reads from the active swapchain pixel buffer (`swapchain_w * swapchain_h * 4`
+  bytes in `BGRA8_UNORM_SRGB`).
+- Passing a non-zero `res_id` reads from a live 2D texture, a live custom pipeline, or a live buffer
+  created with the `READBACK` (`1 << 4`) usage flag. Attempting to read back a buffer without
+  `READBACK` returns `-EINVAL`.
+- The engine copies `min(byte_len, available)` bytes and returns the exact count copied (`0` when
+  `byte_len` is `0` or the resource has zero bytes) without cloning the entire backing allocation on
+  tiny or zero-length reads.
+
+Host dispatch caps `byte_len` at `4 MiB` (`ZL_GPU_MAX_STREAM_BYTES`), returning `-EINVAL` for larger
+requests or for `res_id > 0xffffffff`, `-EFAULT` if `out_buf` is not writable for `byte_len` bytes,
+and `-EBADF` if `gpu_h` is invalid or closed. In Headless Replay v2, readback bytes are also metered
+against `maxPayloadBytes` (`transcript-cap-exceeded`).
+
+## Presentation path
+
+When a submitted stream contains one or more `PRESENT_SWAPCHAIN` commands (`present_count > 0`), the
+native host copies `swapchain_pixels` into the window's staging buffer (`g_stage_pixels`, stride
+`swapchain_w * 4`) and increments the window's submitted frame ID before presenting:
+
+- **macOS (`native/app-template-macos.m`, `CAMetalLayer`).** During `host_win_create`, the template
+  creates the system default `MTLDevice`, an `MTLCommandQueue`, and a `CAMetalLayer` attached to the
+  window's `NSView` (`MTLPixelFormatBGRA8Unorm_sRGB`, `framebufferOnly = NO`,
+  `displaySyncEnabled = YES`, and `drawableSize` scaled by `backingScaleFactor`). `host_gpu_init`
+  sizes the GPU swapchain to the window's logical dimensions (falling back to framebuffer dimensions,
+  clamped to `4096 × 4096`). On present, `zl_metal_present_staged` runs with
+  `ZL_PRESENT_SCALE_NEAREST`. If the Metal drawable's pixel size differs from the logical swapchain
+  (such as on Retina displays), the host performs nearest-neighbor scaling on the CPU into a
+  temporary `BGRA8` buffer. It uploads the staged bytes into a shared-storage (`MTLStorageModeShared`)
+  `BGRA8Unorm_sRGB` `MTLTexture` using `replaceRegion:mipmapLevel:withBytes:bytesPerRow:`, encodes an
+  `MTLBlitCommandEncoder` copy onto `[g_metal_layer nextDrawable].texture`, registers a
+  `presentedHandler` to update `last_presented_id` and `last_present_ns`, calls `presentDrawable:`,
+  and commits the command buffer. Metal and `CAMetalLayer` handle display presentation only, while
+  all command-stream drawing runs on the CPU in `native/zl-gpu-v1.h`.
+- **Linux (`native/app-template-linux.c`).** Stages `swapchain_pixels` with
+  `ZL_PRESENT_SCALE_NEAREST` and blits to the X11 window through `XCreateImage`, `XPutImage`, and
+  `XFlush`.
+- **Windows (`native/app-template-win32.c`).** Stages `swapchain_pixels` and posts `WM_ZL_PRESENT`
+  to the UI control window so `WM_PAINT` presents the top-down 32-bit `BGRA8` image through Win32
+  GDI `StretchDIBits`.
+- **Headless Replay v2 (`src/xplat/headless-app.ts`).** Has no display surface. On
+  `present_count > 0`, it computes the swapchain SHA-256 digest and appends `{ sha256, bytes }` to
+  `presentedDigests`.
+
+## Quotas and pixel-work budgets
+
+Every quota is enforced fail-closed during Phase 1 validation before any resource or pixel buffer is
+mutated.
+
+| Resource or metric | Limit | Scope |
+| --- | --- | --- |
+| Memory budget (`max_mem_bytes`) | `128 MiB` (`134,217,728 B`) default and ceiling | Live resources plus cumulative peak pre-allocations in one submit (`-ENOMEM`) |
+| Command stream size | `16 B` to `4 MiB` (`4,194,304 B`) | Per `host_gpu_submit` (`-EINVAL`) |
+| Commands per submit | <Num>4096</Num> | Per `host_gpu_submit` (`-EINVAL`) |
+| Live resources | <Num>1024</Num> | Buffers, textures, and custom pipelines combined (`-ENOMEM`) |
+| 2D texture or swapchain dimensions | `1..4096` width, `1..4096` height | 4 bytes per pixel (`-EINVAL`) |
+| Vertex buffer slots | <Num>4</Num> (`0..3`), stride `1..256 B` | Per render pass (`-EINVAL`) |
+| Draws per submit (`DRAW` + `DRAW_INDEXED`) | <Num>1024</Num> | Per `host_gpu_submit` (`-EINVAL`) |
+| Vertices per `DRAW` | `1..1,000,000` (`first_vertex <= 1,000,000`) | Per `DRAW` (`-EINVAL`) |
+| Instances per draw | `1..65,536` (`first_instance <= 65,536`) | Per `DRAW` or `DRAW_INDEXED` (`-EINVAL`) |
+| Custom shader source size | `1..256 KiB` (`262,144 B`) | Per `CREATE_SHADER_PIPELINE` (`-EINVAL`) |
+| Uniform buffer slots (`ZLGPU2`) | <Num>8</Num> (`0..7`), `16 B`-aligned offset, `1..64 KiB` slice | Per render pass (`-EINVAL`) |
+| Sampled texture slots (`ZLGPU2`) | <Num>8</Num> (`0..7`), sampler mask `0x3` | Per render pass (`-EINVAL`) |
+| Indices per `DRAW_INDEXED` (`ZLGPU2`) | `1..1,000,000` (`first_index`, `base_vertex <= 1,000,000`) | Per `DRAW_INDEXED` (`-EINVAL`) |
+| Total indices per submit (`ZLGPU2`) | <Num>4000000</Num> | Across all `DRAW_INDEXED` commands in one submit (`-EINVAL`) |
+| Sparse index shadow pages (`ZLGPU2`, C11) | <Num>8192</Num> pages (`1 KiB` each, `8 MiB` touched) | Per `host_gpu_submit` validation (`-ENOMEM`) |
+
+### Per-submit pixel-work budget
+
+Validation checks pixel work incrementally in stream order. Each `BEGIN_PASS` updates
+`max_pass_target_pixels` to the largest render pass target area encountered up to that command, then
+each `BEGIN_PASS` clear and each `DRAW` or `DRAW_INDEXED` adds `pass_width * pass_height` pixels to
+the running total and checks it against the budget for `ref_pixels = max(swapchain_w * swapchain_h,
+max_pass_target_pixels)` at that point in the stream. A larger target in a later pass does not
+retroactively raise the budget for earlier commands, so earlier passes that exceed the current
+budget are refused before the later pass is reached.
+
+| Stream and backend | Formula | Floor | Ceiling | Full-4K (`3840 × 2160`) clears or draws |
+| --- | --- | --- | --- | --- |
+| `ZLGPU1` (all backends) | Fixed | `16 Mi` (`16,777,216`) | `16 Mi` (`16,777,216`) | <Num>2</Num> |
+| `ZLGPU2` with `backendKind: "null"` | `ref_pixels * 8` | `16 Mi` (`16,777,216`) | `128 Mi` (`134,217,728`) | <Num>8</Num> (`66,355,200` px) |
+| `ZLGPU2` with `backendKind: "hardware"` | `ref_pixels * 64` | `256 Mi` (`268,435,456`) | `512 Mi` (`536,870,912`) | <Num>64</Num> (`530,841,600` px) |
+
+Exceeding the pixel-work budget fails closed with `gpu-work-budget-exceeded` (`-EINVAL`) before any
+pixels are written. In Headless Replay v2, `src/xplat/headless-app.ts` also meters
+`pixelWork * 4 + indexedVerticesScanned * 4 + swapchainHashBytes` against `maxPayloadBytes` and
+stops the run with `transcript-cap-exceeded` if the combined budget would overflow.
+
+## What `backendKind: "hardware"` does and does not mean
+
+<Callout title="Budget scaling only, not hardware rendering">
+  Setting `backendKind` to `"hardware"` in `validateGpuCommandStream` or `ZL_GPU_BACKEND_HARDWARE`
+  on `ZLGpuContext` raises the `ZLGPU2` pixel-work budget ceiling. It does not turn on hardware GPU
+  rasterization or shader compilation.
+</Callout>
+
+**What it does:**
+
+- In `src/xplat/gpu-v1.ts` (`computeGpuV2PixelBudget` and `gpuV2HardPixelWorkCap`) and
+  `native/zl-gpu-v1.h` (`zl_gpu_pixel_budget`), selecting `"hardware"` changes the `ZLGPU2`
+  per-submit pixel-work budget from `8×` target pixels (`16 Mi` floor, `128 Mi` ceiling) to `64×`
+  target pixels (`256 Mi` floor, `512 Mi` ceiling).
+- In `validateGpuCommandStream`, it also raises the upper bound for an explicit `maxPixelWork`
+  override from `128 Mi` to `512 Mi` pixels.
+
+**What it does not do:**
+
+- It does not execute draws on Metal, Vulkan, or Direct3D, and it does not compile custom shaders on
+  a GPU. Both `GpuNullBackend` and `native/zl-gpu-v1.h` still run the deterministic CPU renderer.
+- It does not change `ZLGPU1` budgets (still fixed at `16 Mi` pixels), memory quotas, resource
+  limits, draw or index caps, or custom shader restrictions.
+- None of the three shipped native OS templates (`native/app-template-linux.c`,
+  `native/app-template-win32.c`, `native/app-template-macos.m`) set `backend_kind` to
+  `ZL_GPU_BACKEND_HARDWARE`, and neither `host_gpu_init` nor the `zero xplat-app-*` CLI flags expose
+  an option to select it. In the current codebase, `"hardware"` is used only through direct
+  validation API calls and unit tests (`test/xplat-gpu-v2.test.ts`).
+
+For the full list of `gpu-*` structured validation codes, see
+[Cross-platform (`xplat`) failure codes](/docs/reference/failure-codes#cross-platform-xplat).
