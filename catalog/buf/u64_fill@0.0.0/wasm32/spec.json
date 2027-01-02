@@ -3,8 +3,10 @@
   "params": [
     {
       "name": "arr",
-      "kind": "int",
-      "sort": "u32"
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "write",
+      "fixed_span": 8192
     },
     {
       "name": "len",
@@ -23,35 +25,128 @@
       "sort": "u64"
     }
   ],
-  "requires": [],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1024
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "arr"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 57344
+      }
+    }
+  ],
   "ensures": [
     {
-      "op": "or",
-      "args": [
-        {
-          "op": "eq",
-          "a": {
-            "op": "result",
-            "name": "written"
-          },
-          "b": {
-            "op": "lit",
-            "sort": "u64",
-            "v": 0
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "written"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "arr",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "shl",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 3
+        }
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "k",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "shl",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 3
+        }
+      },
+      "body": {
+        "op": "eq",
+        "a": {
+          "op": "load_u8",
+          "mem": "post",
+          "ptr": "arr",
+          "off": {
+            "op": "var",
+            "name": "k"
           }
         },
-        {
-          "op": "eq",
-          "a": {
-            "op": "result",
-            "name": "written"
-          },
-          "b": {
-            "op": "param",
-            "name": "len"
+        "b": {
+          "op": "trunc",
+          "target": "u8",
+          "x": {
+            "op": "lshr",
+            "a": {
+              "op": "param",
+              "name": "val"
+            },
+            "b": {
+              "op": "shl",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "var",
+                  "name": "k"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 7
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 3
+              }
+            }
           }
         }
-      ]
+      }
     }
   ]
 }
