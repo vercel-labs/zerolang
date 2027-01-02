@@ -25,6 +25,8 @@ export function normalizeCond(cc: string): string {
   if (cc === "ns" || cc === "pl") return "ns";
   if (cc === "o" || cc === "vs") return "vs";
   if (cc === "no" || cc === "vc") return "vc";
+  if (cc === "p" || cc === "pe") return "p";
+  if (cc === "np" || cc === "po") return "np";
   return cc;
 }
 
@@ -46,6 +48,8 @@ export function negateCondition(cc: string): string {
   if (cc === "vc") return "vs";
   if (cc === "o") return "no";
   if (cc === "no") return "o";
+  if (cc === "p" || cc === "pe") return "np";
+  if (cc === "np" || cc === "po") return "p";
   return cc;
 }
 
