@@ -551,9 +551,10 @@ function normalizeX64MnemonicForKey(raw: string): string {
   return m;
 }
 
-function x64EncodingFromClass(opClass: string): "base" | "sse" | "vex" | "evex" {
+function x64EncodingFromClass(opClass: string, opName: string = ""): "base" | "sse" | "vex" | "evex" {
   if (opClass.startsWith("evex_")) return "evex";
   if (opClass.startsWith("avx_") || opClass === "bmi" || opClass === "kmask") return "vex";
+  if (opClass === "crypto") return opName.startsWith("v") ? "vex" : "sse";
   if (opClass.startsWith("sse_")) return "sse";
   return "base";
 }
@@ -630,6 +631,11 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "roundps", "roundpd", "roundss", "roundsd",
   "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
   "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
+  // Legacy SSE hardware crypto (AES-NI, PCLMULQDQ, SHA-NI)
+  "aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc", "aeskeygenassist",
+  "pclmulqdq",
+  "sha1rnds4", "sha1nexte", "sha1msg1", "sha1msg2",
+  "sha256rnds2", "sha256msg1", "sha256msg2",
 ]);
 
 function splitTopLevelCommas(text: string): string[] {
@@ -661,8 +667,8 @@ function isImmText(op: string): boolean {
  * Derives the canonical x86-64 `formKey` (`encoding:op:shape`) from `decode-x64.ts` facts.
  */
 export function deriveX64FormKeyFromDecoded(insn: PolicyInsnShape): string {
-  const enc = x64EncodingFromClass(insn.opClass);
   const op = normalizeX64MnemonicForKey(insn.opName);
+  const enc = x64EncodingFromClass(insn.opClass, op);
   const mems = insn.memAccess ?? [];
   let shape = "reg";
 
@@ -1211,7 +1217,7 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
       const modrmLen = x64ModrmExtraBytes(bytes, pos);
       if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated EVEX ModRM" } : finish();
       pos += modrmLen;
-      if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2))) {
+      if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2 || op === 0xc6))) {
         pos += 1;
       }
       if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated EVEX imm" } : finish();

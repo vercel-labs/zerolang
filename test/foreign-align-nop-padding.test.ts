@@ -1,11 +1,10 @@
 /**
- * Positive and negative tests for unreachable pure `nop` alignment padding under foreign ABI
- * leaf verification (`abiCtx !== null`).
+ * Positive and negative tests for disconnected unreachable pure `nop` alignment padding under both
+ * native leaf verification (`abiCtx === null`) and foreign ABI leaf verification (`abiCtx !== null`).
  *
- * Compilers (e.g. GCC `-O2`) routinely emit multi-byte `nop` padding (`0f 1f ...`, `66 90`, `90`,
+ * Compilers and hand-tuned loops routinely emit multi-byte `nop` padding (`0f 1f ...`, `66 90`, `90`,
  * or AArch64 `1f 20 03 d5`) after `ret`/`jmp` to align a subsequent branch target or function end.
- * Under foreign ABI verification, pure `nop` padding with zero predecessors is skipped while:
- * - strict zerolang authored leaves (`abiCtx === null`) still reject unreachable `nop`s;
+ * Pure `nop` padding with zero predecessors is disconnected and skipped unconditionally while:
  * - unreachable non-`nop` instructions still fail closed under both native and foreign ABI;
  * - reachable trailing `nop` instructions that fall off the end still fail closed (`edge-into-trap`).
  */
@@ -50,7 +49,7 @@ function arm64AapcsU64Ctx() {
   return { profile, abiCtx: abi.verifyCtx };
 }
 
-test("x86-64: foreign ABI allows unreachable pure nop alignment padding while native leaves and non-nops stay fail-closed", () => {
+test("x86-64: disconnected unreachable pure nop padding is allowed unconditionally while non-nops and fallthrough nops stay fail-closed", () => {
   const { profile, abiCtx } = x64SysvU64Ctx();
 
   // test rdi, rdi (48 85 ff)
@@ -72,15 +71,14 @@ test("x86-64: foreign ABI allows unreachable pure nop alignment padding while na
     0x90,
   ];
 
-  // 1. Positive: foreign ABI verifies cleanly.
+  // 1. Positive: both foreign ABI and native leaf verify cleanly.
   const foreignOk = verifyLeaf(withNopPadding, profile, null, null, null, "bytes", null, null, abiCtx);
   assert.equal(foreignOk.ok, true, foreignOk.ok ? "" : `${foreignOk.code}: ${foreignOk.message}`);
 
-  // 2. Negative: strict zerolang authored leaf (abiCtx === null) still fails closed.
-  const nativeRefused = verifyLeaf(withNopPadding, profile);
-  assert.equal(nativeRefused.ok, false);
+  const nativeOk = verifyLeaf(withNopPadding, profile);
+  assert.equal(nativeOk.ok, true, nativeOk.ok ? "" : `${nativeOk.code}: ${nativeOk.message}`);
 
-  // 3. Positive: consecutive unreachable 1-byte nops between ret and label verify under foreign ABI.
+  // 2. Positive: consecutive unreachable 1-byte nops between ret and label verify under both ABIs.
   const multiNop: number[] = [
     0x48, 0x85, 0xff,
     0x74, 0x05,
@@ -92,9 +90,10 @@ test("x86-64: foreign ABI allows unreachable pure nop alignment padding while na
   ];
   const multiOk = verifyLeaf(multiNop, profile, null, null, null, "bytes", null, null, abiCtx);
   assert.equal(multiOk.ok, true, multiOk.ok ? "" : `${multiOk.code}: ${multiOk.message}`);
-  assert.equal(verifyLeaf(multiNop, profile).ok, false);
+  const multiNativeOk = verifyLeaf(multiNop, profile);
+  assert.equal(multiNativeOk.ok, true, multiNativeOk.ok ? "" : `${multiNativeOk.code}: ${multiNativeOk.message}`);
 
-  // 4. Negative: unreachable non-nop (`xor eax, eax`) after `ret` still fails closed under foreign ABI.
+  // 3. Negative: unreachable non-nop (`xor eax, eax`) after `ret` still fails closed under both ABIs.
   const unreachableNonNop: number[] = [
     0x48, 0x85, 0xff,
     0x74, 0x05,
@@ -109,8 +108,13 @@ test("x86-64: foreign ABI allows unreachable pure nop alignment padding while na
   if (nonNopRes.ok === false) {
     assert.equal(nonNopRes.code, "unreachable-instruction");
   }
+  const nonNopNativeRes = verifyLeaf(unreachableNonNop, profile);
+  assert.equal(nonNopNativeRes.ok, false);
+  if (nonNopNativeRes.ok === false) {
+    assert.equal(nonNopNativeRes.code, "unreachable-instruction");
+  }
 
-  // 5. Negative: reachable trailing nop that falls through the end still fails closed with edge-into-trap.
+  // 4. Negative: reachable trailing nop that falls through the end still fails closed with edge-into-trap.
   const reachableTrailingNop: number[] = [
     0x31, 0xc0, // xor eax, eax
     0x90,       // reachable nop falling off the end
@@ -120,9 +124,14 @@ test("x86-64: foreign ABI allows unreachable pure nop alignment padding while na
   if (fallRes.ok === false) {
     assert.equal(fallRes.code, "edge-into-trap");
   }
+  const fallNativeRes = verifyLeaf(reachableTrailingNop, profile);
+  assert.equal(fallNativeRes.ok, false);
+  if (fallNativeRes.ok === false) {
+    assert.equal(fallNativeRes.code, "edge-into-trap");
+  }
 });
 
-test("AArch64: foreign ABI allows unreachable nop padding while native leaves and non-nops stay fail-closed", () => {
+test("AArch64: disconnected unreachable pure nop padding is allowed unconditionally while non-nops stay fail-closed", () => {
   const { profile, abiCtx } = arm64AapcsU64Ctx();
 
   // cbz x0, +16  (80 00 00 b4) -> jumps to offset 16
@@ -144,7 +153,8 @@ test("AArch64: foreign ABI allows unreachable nop padding while native leaves an
 
   const foreignOk = verifyLeaf(armWithNop, profile, null, null, null, "bytes", null, null, abiCtx);
   assert.equal(foreignOk.ok, true, foreignOk.ok ? "" : `${foreignOk.code}: ${foreignOk.message}`);
-  assert.equal(verifyLeaf(armWithNop, profile).ok, false);
+  const nativeOk = verifyLeaf(armWithNop, profile);
+  assert.equal(nativeOk.ok, true, nativeOk.ok ? "" : `${nativeOk.code}: ${nativeOk.message}`);
 
   // Negative: unreachable non-nop (`movz x0, #2`) between ret and target fails closed.
   const armNonNop: number[] = [
@@ -159,6 +169,11 @@ test("AArch64: foreign ABI allows unreachable nop padding while native leaves an
   assert.equal(nonNopRes.ok, false);
   if (nonNopRes.ok === false) {
     assert.equal(nonNopRes.code, "unreachable-instruction");
+  }
+  const nonNopNativeRes = verifyLeaf(armNonNop, profile);
+  assert.equal(nonNopNativeRes.ok, false);
+  if (nonNopNativeRes.ok === false) {
+    assert.equal(nonNopNativeRes.code, "unreachable-instruction");
   }
 });
 

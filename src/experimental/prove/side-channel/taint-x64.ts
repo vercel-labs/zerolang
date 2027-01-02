@@ -1616,7 +1616,7 @@ function stepTaintInsn(
           `vector shift '${insn.opName}' uses secret shift count at 0x${insn.offset.toString(16)}`,
         );
       }
-    } else if (insn.opClass === "avx_shift" || insn.opName === "vpsllvd") {
+    } else if (insn.opClass === "avx_shift" || insn.opClass === "evex_shift") {
       if (insn.memAccess.length > 0) {
         for (let i = 0; i < insn.memAccess.length; i++) {
           const m = insn.memAccess[i] as MemAccess;

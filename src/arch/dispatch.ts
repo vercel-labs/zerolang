@@ -220,6 +220,12 @@ const X64_LINT_MNEMONICS: readonly string[] = [
   "pxor", "rcpps", "rcpss", "roundpd", "roundps", "roundsd", "roundss", "rsqrtps", "rsqrtss",
   "shufpd", "shufps", "sqrtpd", "sqrtps", "sqrtsd", "sqrtss", "subpd", "subps", "subsd", "subss", "ucomisd", "ucomiss",
   "unpckhpd", "unpckhps", "unpcklpd", "unpcklps", "xorpd", "xorps",
+  // Hardware crypto (AES-NI, PCLMULQDQ, SHA-NI, and VEX-128 VAES/VPCLMULQDQ).
+  "aesdec", "aesdeclast", "aesenc", "aesenclast", "aesimc", "aeskeygenassist",
+  "pclmulqdq",
+  "sha1msg1", "sha1msg2", "sha1nexte", "sha1rnds4", "sha256msg1", "sha256msg2", "sha256rnds2",
+  "vaesdec", "vaesdeclast", "vaesenc", "vaesenclast", "vaesimc", "vaeskeygenassist",
+  "vpclmulqdq",
   // AVX2 and AVX-512 forms.
   "vbroadcasti128", "vbroadcasti32x4", "vcvtph2ps", "vcvtps2ph", "vextracti128", "vinserti128",
   "vmovd", "vmovdqa", "vmovdqa64", "vmovdqu", "vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovq",

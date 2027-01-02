@@ -136,12 +136,18 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
   `shrx`, `sarx`, `mulx`, `rorx`) stay `havoc` and are refused by the prover. Static PIE ELF64
   templates `elf64-pie-avx2` and `elf64-pie-avx2-cet` carry the `x86-64-v3`
   `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned CPUID/OSXSAVE/XGETBV startup gate.
-- `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 integer instructions (`zmm0`–`zmm31`) and
-  `k0`–`k7` opmask instructions across 128, 256, and 512 bits (unmasked, merging `{k1}`, and zeroing
-  `{k1}{z}`, with per-lane masked memory fault suppression). It has `full` scope for verification,
-  projects, ELF64 images, and functional and side-channel proving. Static PIE ELF64 templates
-  `elf64-pie-avx512` and `elf64-pie-avx512-cet` carry the `x86-64-v4`
-  `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned CPUID/OSXSAVE/XGETBV(`0xe6`) startup gate.
+- `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 instructions (`zmm0`–`zmm31`) and `k0`–`k7`
+  opmask instructions across 128, 256, and 512 bits (unmasked, merging `{k1}`, and zeroing
+  `{k1}{z}`, with per-lane masked memory fault suppression), including embedded `{1toN}` memory
+  broadcast (`EVEX.b`) with Intel SDM `disp8*N` scaling, EVEX memory-source shifts/rotates, core
+  ALU/bitwise (`vpternlogd/q`), FP/FMA, moves (`vmovups/upd/aps/apd`, `vmovdqa32`, `vmovdqu16`),
+  permutes, compress/expand (`vpcompressd/q`, `vpexpandd/q`), and opt-in sub-extension features
+  `+vnni`, `+vbmi` (`vpermb`/`vpermi2b`/`vpermt2b`), `+vpopcntdq` (`vpopcntd`/`vpopcntq`), and
+  `+bitalg` (`vpopcntb`/`vpopcntw`/`vpshufbitqmb`). It has `full` scope for verification,
+  projects, ELF64 images, and functional and side-channel proving (`avx512` retains its
+  `sampled_preprint` formal ISA reference grade). Static PIE ELF64 templates `elf64-pie-avx512`
+  and `elf64-pie-avx512-cet` carry the `x86-64-v4` `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a
+  pinned CPUID/OSXSAVE/XGETBV(`0xe6`) startup gate.
 - `zerolang-simd-v2`, `zerolang-sse4-v2`, `zerolang-avx2-v2`, `zerolang-avx512-v2`, and
   `zerolang-kernel-avx512-v2`: opt-in large-code profiles (`maxLeafBytes: 65536`,
   `maxFrameBytes: 4096`, `maxStackBytes: 4096`) that dominate both `zerolang-func-v3` (`bswap`,
@@ -151,6 +157,13 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
   and admit callees under their AVX-512 superset only when the callee and its transitive callees
   are independently verified free of denied forms. All profiles enforce cumulative call-chain stack
   accounting with alignment slack and 4,096-byte OS guard-page stack probing.
+- Opt-in x86-64 hardware crypto features (`+aes`, `+pclmul`, `+sha`): admit legacy SSE AES-NI
+  (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`, `aeskeygenassist`), `pclmulqdq`, and
+  SHA-NI (`sha1rnds4`, `sha1nexte`, `sha1msg1`, `sha1msg2`, `sha256rnds2` with implicit `xmm0`
+  read, `sha256msg1`, `sha256msg2`) from `zerolang-simd-v1` (enforcing 16-byte alignment on legacy
+  SSE memory operands), plus VEX-128 `vaes*` and `vpclmulqdq` from `zerolang-avx2-v1`, each gated
+  on its CPUID feature bit (`aes`, `pclmulqdq`, `sha`). All 21 forms stay in the `havoc` proving
+  tier (`proveExact: false`) and are marked constant-time eligible (`ctEligible: true`).
 
 `zero verify-elf` applies the project's profile to every authored and catalog span except a
 `syscall` instruction, whose site the syscall policy approves on its own. An x86-64 image whose

@@ -389,6 +389,19 @@ function alignOperands(
   return aligned;
 }
 
+function isEvexEncoding(bytes: readonly number[], offset: number): boolean {
+  let pos = offset;
+  while (pos < bytes.length) {
+    const byte = bytes[pos] as number;
+    if (byte === 0x64 || byte === 0x65 || byte === 0x67 || byte === 0x26 || byte === 0x2e || byte === 0x36 || byte === 0x3e) {
+      pos += 1;
+      continue;
+    }
+    return byte === 0x62;
+  }
+  return false;
+}
+
 /** The opcode byte after any legacy and REX prefixes. */
 function opcodeOffset(bytes: readonly number[], offset: number): number {
   let pos = offset;
@@ -513,7 +526,7 @@ export function compareAgainstOutside(
         : mine.opClass === "call_indirect"
           ? "call"
           : mine.opClass;
-    const isEvex = bytes[mine.offset] === 0x62;
+    const isEvex = isEvexEncoding(bytes, mine.offset);
     const hasXmm = theirs.operands.some((op) => op.kind === "register" && op.name.toLowerCase().startsWith("xmm"));
     const theirClass = classifyZydisMnemonic(theirs.mnemonic, isEvex, hasXmm);
     if (theirClass !== expectedClass) {

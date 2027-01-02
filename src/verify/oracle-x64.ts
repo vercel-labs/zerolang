@@ -333,7 +333,15 @@ function fail(cur: Cursor, offset: number, message: string): OracleDecodeFailure
  * Reads a ModRM byte and any SIB byte, displacement, or register it selects, and
  * renders the result as Intel-syntax text.
  */
-function effective(cur: Cursor, rex: Rex, size: number, xmmRm: boolean = false, vecLen: number = 1, evexHighRm: boolean = false): EffOrFailure {
+function effective(
+  cur: Cursor,
+  rex: Rex,
+  size: number,
+  xmmRm: boolean = false,
+  vecLen: number = 1,
+  evexHighRm: boolean = false,
+  dispScale: number = 1,
+): EffOrFailure {
   const at = cur.pos;
   if (!need(cur, 1)) {
     return fail(cur, at, "truncated ModRM byte");
@@ -392,7 +400,7 @@ function effective(cur: Cursor, rex: Rex, size: number, xmmRm: boolean = false, 
     if (value === null) {
       return fail(cur, cur.pos, "truncated disp8");
     }
-    disp = value;
+    disp = value * dispScale;
   } else if (mod === 2) {
     const value = little(cur, 4, true);
     if (value === null) {
@@ -874,6 +882,7 @@ type VecRead = {
   evex: boolean;
   aaa: number;
   zeroing: boolean;
+  broadcast: boolean;
 };
 
 /** A copy of the prefix in the shape `effective` reads registers and addresses from. */
@@ -900,6 +909,10 @@ type VecFormO = {
   layout: string;
   encoding: string;
   ll: number;
+  bcstElem?: 4 | 8;
+  tupleDisp?: number;
+  minLl?: 2;
+  noMask?: boolean;
 };
 
 const VECTOR_FORMS_O: readonly VecFormO[] = [
@@ -1029,6 +1042,14 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti128", layout: "vbcast128", encoding: "vex", ll: 2 },
   { map: 3, opcode: 0x39, pp: 1, w: 0, mnemonic: "vextracti128", layout: "vextract", encoding: "vex", ll: 2 },
   { map: 1, opcode: 0x77, pp: 0, w: 0, mnemonic: "vzeroupper", layout: "vzero", encoding: "vex", ll: 1 },
+  // VEX-128 hardware crypto: AVX+AES (`vaes*`) and AVX+PCLMULQDQ (`vpclmulqdq`).
+  { map: 2, opcode: 0xdb, pp: 1, w: -1, mnemonic: "vaesimc", layout: "vvec2", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xdc, pp: 1, w: -1, mnemonic: "vaesenc", layout: "vec3", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xdd, pp: 1, w: -1, mnemonic: "vaesenclast", layout: "vec3", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xde, pp: 1, w: -1, mnemonic: "vaesdec", layout: "vec3", encoding: "vex", ll: 1 },
+  { map: 2, opcode: 0xdf, pp: 1, w: -1, mnemonic: "vaesdeclast", layout: "vec3", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0xdf, pp: 1, w: -1, mnemonic: "vaeskeygenassist", layout: "vvec2imm", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x44, pp: 1, w: -1, mnemonic: "vpclmulqdq", layout: "vvec3imm", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf2, pp: 0, w: -1, mnemonic: "andn", layout: "vbmi_andn", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf5, pp: 0, w: -1, mnemonic: "bzhi", layout: "vbmi", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf7, pp: 0, w: -1, mnemonic: "bextr", layout: "vbmi", encoding: "vex", ll: 1 },
@@ -1249,56 +1270,256 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 3, opcode: 0x30, pp: 1, w: 1, mnemonic: "kshiftrw", layout: "vkshift", encoding: "vex", ll: 1 },
   { map: 3, opcode: 0x32, pp: 1, w: 0, mnemonic: "kshiftlb", layout: "vkshift", encoding: "vex", ll: 1 },
   { map: 3, opcode: 0x30, pp: 1, w: 0, mnemonic: "kshiftrb", layout: "vkshift", encoding: "vex", ll: 1 },
-  { map: 1, opcode: 0xdb, pp: 1, w: 0, mnemonic: "vpandd", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xdf, pp: 1, w: 0, mnemonic: "vpandnd", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xeb, pp: 1, w: 0, mnemonic: "vpord", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xef, pp: 1, w: 0, mnemonic: "vpxord", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xdb, pp: 1, w: 1, mnemonic: "vpandq", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xdf, pp: 1, w: 1, mnemonic: "vpandnq", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xeb, pp: 1, w: 1, mnemonic: "vporq", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xef, pp: 1, w: 1, mnemonic: "vpxorq", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xdb, pp: 1, w: 0, mnemonic: "vpandd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xdf, pp: 1, w: 0, mnemonic: "vpandnd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xeb, pp: 1, w: 0, mnemonic: "vpord", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xef, pp: 1, w: 0, mnemonic: "vpxord", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xdb, pp: 1, w: 1, mnemonic: "vpandq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xdf, pp: 1, w: 1, mnemonic: "vpandnq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xeb, pp: 1, w: 1, mnemonic: "vporq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xef, pp: 1, w: 1, mnemonic: "vpxorq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 3, opcode: 0x25, pp: 1, w: 0, mnemonic: "vpternlogd", layout: "vvec3imm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 3, opcode: 0x25, pp: 1, w: 1, mnemonic: "vpternlogq", layout: "vvec3imm", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 1, opcode: 0xfc, pp: 1, w: 0, mnemonic: "vpaddb", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xd4, pp: 1, w: 1, mnemonic: "vpaddq", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xfd, pp: 1, w: -1, mnemonic: "vpaddw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xfe, pp: 1, w: 0, mnemonic: "vpaddd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xd4, pp: 1, w: 1, mnemonic: "vpaddq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 1, opcode: 0xf8, pp: 1, w: 0, mnemonic: "vpsubb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xf9, pp: 1, w: -1, mnemonic: "vpsubw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xfa, pp: 1, w: 0, mnemonic: "vpsubd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xfb, pp: 1, w: 1, mnemonic: "vpsubq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xec, pp: 1, w: -1, mnemonic: "vpaddsb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xed, pp: 1, w: -1, mnemonic: "vpaddsw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xdc, pp: 1, w: -1, mnemonic: "vpaddusb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xdd, pp: 1, w: -1, mnemonic: "vpaddusw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xe8, pp: 1, w: -1, mnemonic: "vpsubsb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xe9, pp: 1, w: -1, mnemonic: "vpsubsw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xd8, pp: 1, w: -1, mnemonic: "vpsubusb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xd9, pp: 1, w: -1, mnemonic: "vpsubusw", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xda, pp: 1, w: 0, mnemonic: "vpminub", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3a, pp: 1, w: -1, mnemonic: "vpminuw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3b, pp: 1, w: 0, mnemonic: "vpminud", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x3b, pp: 1, w: 1, mnemonic: "vpminuq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x38, pp: 1, w: -1, mnemonic: "vpminsb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xea, pp: 1, w: -1, mnemonic: "vpminsw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x39, pp: 1, w: 0, mnemonic: "vpminsd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x39, pp: 1, w: 1, mnemonic: "vpminsq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 1, opcode: 0xde, pp: 1, w: 0, mnemonic: "vpmaxub", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x40, pp: 1, w: 0, mnemonic: "vpmulld", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x71, pp: 1, w: 0, mnemonic: "vpsrlw", layout: "vshiftimm", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x72, pp: 1, w: 0, mnemonic: "vpsrld", layout: "vshiftimm_d", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x73, pp: 1, w: -1, mnemonic: "vpsrldq", layout: "vshiftimm", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x47, pp: 1, w: 0, mnemonic: "vpsllvd", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3e, pp: 1, w: -1, mnemonic: "vpmaxuw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3f, pp: 1, w: 0, mnemonic: "vpmaxud", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x3f, pp: 1, w: 1, mnemonic: "vpmaxuq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x3c, pp: 1, w: -1, mnemonic: "vpmaxsb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xee, pp: 1, w: -1, mnemonic: "vpmaxsw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3d, pp: 1, w: 0, mnemonic: "vpmaxsd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x3d, pp: 1, w: 1, mnemonic: "vpmaxsq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x1c, pp: 1, w: -1, mnemonic: "vpabsb", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x1d, pp: 1, w: -1, mnemonic: "vpabsw", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x1e, pp: 1, w: 0, mnemonic: "vpabsd", layout: "vload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x1f, pp: 1, w: 1, mnemonic: "vpabsq", layout: "vload", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xd5, pp: 1, w: -1, mnemonic: "vpmullw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x40, pp: 1, w: 0, mnemonic: "vpmulld", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x40, pp: 1, w: 1, mnemonic: "vpmullq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xf4, pp: 1, w: 1, mnemonic: "vpmuludq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x28, pp: 1, w: 1, mnemonic: "vpmuldq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xf5, pp: 1, w: -1, mnemonic: "vpmaddwd", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x04, pp: 1, w: -1, mnemonic: "vpmaddubsw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xf6, pp: 1, w: -1, mnemonic: "vpsadbw", layout: "vec3", encoding: "evex", ll: 0, noMask: true },
+  { map: 1, opcode: 0xe0, pp: 1, w: -1, mnemonic: "vpavgb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xe3, pp: 1, w: -1, mnemonic: "vpavgw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x71, pp: 1, w: -1, mnemonic: "vpsrlw", layout: "vshiftimm_evex", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x72, pp: 1, w: -1, mnemonic: "vpsrld", layout: "vshiftimm_evex", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x73, pp: 1, w: -1, mnemonic: "vpsrldq", layout: "vshiftimm_evex", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x10, pp: 1, w: 1, mnemonic: "vpsrlvw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x11, pp: 1, w: 1, mnemonic: "vpsravw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x12, pp: 1, w: 1, mnemonic: "vpsllvw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x45, pp: 1, w: 0, mnemonic: "vpsrlvd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x45, pp: 1, w: 1, mnemonic: "vpsrlvq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x46, pp: 1, w: 0, mnemonic: "vpsravd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x46, pp: 1, w: 1, mnemonic: "vpsravq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x47, pp: 1, w: 0, mnemonic: "vpsllvd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x47, pp: 1, w: 1, mnemonic: "vpsllvq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x14, pp: 1, w: 0, mnemonic: "vprorvd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x14, pp: 1, w: 1, mnemonic: "vprorvq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x15, pp: 1, w: 0, mnemonic: "vprolvd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x15, pp: 1, w: 1, mnemonic: "vprolvq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 2, opcode: 0x00, pp: 1, w: 0, mnemonic: "vpshufb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x70, pp: 1, w: 0, mnemonic: "vpshufd", layout: "vvec2imm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x70, pp: 3, w: -1, mnemonic: "vpshuflw", layout: "vvec2imm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x70, pp: 2, w: -1, mnemonic: "vpshufhw", layout: "vvec2imm", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x0f, pp: 1, w: -1, mnemonic: "vpalignr", layout: "vvec3imm", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x03, pp: 1, w: 0, mnemonic: "valignd", layout: "vvec3imm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 3, opcode: 0x03, pp: 1, w: 1, mnemonic: "valignq", layout: "vvec3imm", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x66, pp: 1, w: 0, mnemonic: "vpblendmb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x66, pp: 1, w: 1, mnemonic: "vpblendmw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x64, pp: 1, w: 0, mnemonic: "vpblendmd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x64, pp: 1, w: 1, mnemonic: "vpblendmq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x65, pp: 1, w: 0, mnemonic: "vblendmps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x65, pp: 1, w: 1, mnemonic: "vblendmpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xc6, pp: 0, w: 0, mnemonic: "vshufps", layout: "vvec3imm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xc6, pp: 1, w: 1, mnemonic: "vshufpd", layout: "vvec3imm", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x60, pp: 1, w: -1, mnemonic: "vpunpcklbw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x68, pp: 1, w: -1, mnemonic: "vpunpckhbw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x61, pp: 1, w: -1, mnemonic: "vpunpcklwd", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x69, pp: 1, w: -1, mnemonic: "vpunpckhwd", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x62, pp: 1, w: 0, mnemonic: "vpunpckldq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x6a, pp: 1, w: 0, mnemonic: "vpunpckhdq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x6c, pp: 1, w: 1, mnemonic: "vpunpcklqdq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x6d, pp: 1, w: 1, mnemonic: "vpunpckhqdq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x14, pp: 0, w: 0, mnemonic: "vunpcklps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x15, pp: 0, w: 0, mnemonic: "vunpckhps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x14, pp: 1, w: 1, mnemonic: "vunpcklpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x15, pp: 1, w: 1, mnemonic: "vunpckhpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x36, pp: 1, w: 0, mnemonic: "vpermd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4, minLl: 2 },
+  { map: 2, opcode: 0x16, pp: 1, w: 0, mnemonic: "vpermps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4, minLl: 2 },
+  { map: 2, opcode: 0x36, pp: 1, w: 1, mnemonic: "vpermq", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8, minLl: 2 },
+  { map: 2, opcode: 0x16, pp: 1, w: 1, mnemonic: "vpermpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8, minLl: 2 },
+  { map: 3, opcode: 0x00, pp: 1, w: 1, mnemonic: "vpermq", layout: "vvec2imm", encoding: "evex", ll: 0, bcstElem: 8, minLl: 2 },
+  { map: 3, opcode: 0x01, pp: 1, w: 1, mnemonic: "vpermpd", layout: "vvec2imm", encoding: "evex", ll: 0, bcstElem: 8, minLl: 2 },
+  { map: 2, opcode: 0x8d, pp: 1, w: 1, mnemonic: "vpermw", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x75, pp: 1, w: 1, mnemonic: "vpermi2w", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x76, pp: 1, w: 0, mnemonic: "vpermi2d", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x76, pp: 1, w: 1, mnemonic: "vpermi2q", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x77, pp: 1, w: 0, mnemonic: "vpermi2ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x77, pp: 1, w: 1, mnemonic: "vpermi2pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x7d, pp: 1, w: 1, mnemonic: "vpermt2w", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x7e, pp: 1, w: 0, mnemonic: "vpermt2d", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x7e, pp: 1, w: 1, mnemonic: "vpermt2q", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x7f, pp: 1, w: 0, mnemonic: "vpermt2ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x7f, pp: 1, w: 1, mnemonic: "vpermt2pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x8d, pp: 1, w: 0, mnemonic: "vpermb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x75, pp: 1, w: 0, mnemonic: "vpermi2b", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x7d, pp: 1, w: 0, mnemonic: "vpermt2b", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x55, pp: 1, w: 0, mnemonic: "vpopcntd", layout: "vload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x55, pp: 1, w: 1, mnemonic: "vpopcntq", layout: "vload", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x54, pp: 1, w: 0, mnemonic: "vpopcntb", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x54, pp: 1, w: 1, mnemonic: "vpopcntw", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x8f, pp: 1, w: 0, mnemonic: "vpshufbitqmb", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x33, pp: 1, w: 0, mnemonic: "vpmovzxwd", layout: "vpmovzxwd", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x78, pp: 1, w: 0, mnemonic: "vpbroadcastb", layout: "vbcast8", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x7a, pp: 1, w: 0, mnemonic: "vpbroadcastb", layout: "vbcast_gpr8", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x79, pp: 1, w: 0, mnemonic: "vpbroadcastw", layout: "vbcast16", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x7b, pp: 1, w: 0, mnemonic: "vpbroadcastw", layout: "vbcast_gpr16", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x7c, pp: 1, w: 0, mnemonic: "vpbroadcastd", layout: "vbcast_gpr32", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x7c, pp: 1, w: 1, mnemonic: "vpbroadcastq", layout: "vbcast_gpr64", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x58, pp: 1, w: 0, mnemonic: "vpbroadcastd", layout: "vbcast32", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x59, pp: 1, w: 1, mnemonic: "vpbroadcastq", layout: "vbcast64", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti32x4", layout: "vbcast128", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x18, pp: 1, w: 0, mnemonic: "vbroadcastss", layout: "vbcast32", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x19, pp: 1, w: 1, mnemonic: "vbroadcastsd", layout: "vbcast64", encoding: "evex", ll: 0, minLl: 2 },
+  { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti32x4", layout: "vbcast128", encoding: "evex", ll: 0, minLl: 2 },
+  { map: 2, opcode: 0x1a, pp: 1, w: 0, mnemonic: "vbroadcastf32x4", layout: "vbcast128", encoding: "evex", ll: 0, minLl: 2 },
   { map: 1, opcode: 0x6f, pp: 3, w: 0, mnemonic: "vmovdqu8", layout: "vload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 3, w: 0, mnemonic: "vmovdqu8", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x6f, pp: 3, w: 1, mnemonic: "vmovdqu16", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x7f, pp: 3, w: 1, mnemonic: "vmovdqu16", layout: "vstore", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 2, w: 0, mnemonic: "vmovdqu32", layout: "vload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 2, w: 0, mnemonic: "vmovdqu32", layout: "vstore", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 2, w: 1, mnemonic: "vmovdqu64", layout: "vload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 2, w: 1, mnemonic: "vmovdqu64", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x6f, pp: 1, w: 0, mnemonic: "vmovdqa32", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x7f, pp: 1, w: 0, mnemonic: "vmovdqa32", layout: "vstore", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 1, w: 1, mnemonic: "vmovdqa64", layout: "vload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 1, w: 1, mnemonic: "vmovdqa64", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x10, pp: 0, w: 0, mnemonic: "vmovups", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x11, pp: 0, w: 0, mnemonic: "vmovups", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x10, pp: 1, w: 1, mnemonic: "vmovupd", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x11, pp: 1, w: 1, mnemonic: "vmovupd", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x28, pp: 0, w: 0, mnemonic: "vmovaps", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x29, pp: 0, w: 0, mnemonic: "vmovaps", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x28, pp: 1, w: 1, mnemonic: "vmovapd", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x29, pp: 1, w: 1, mnemonic: "vmovapd", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x8b, pp: 1, w: 0, mnemonic: "vpcompressd", layout: "vstore", encoding: "evex", ll: 0, tupleDisp: 4 },
+  { map: 2, opcode: 0x8b, pp: 1, w: 1, mnemonic: "vpcompressq", layout: "vstore", encoding: "evex", ll: 0, tupleDisp: 8 },
+  { map: 2, opcode: 0x89, pp: 1, w: 0, mnemonic: "vpexpandd", layout: "vload", encoding: "evex", ll: 0, tupleDisp: 4 },
+  { map: 2, opcode: 0x89, pp: 1, w: 1, mnemonic: "vpexpandq", layout: "vload", encoding: "evex", ll: 0, tupleDisp: 8 },
+  { map: 2, opcode: 0x8a, pp: 1, w: 0, mnemonic: "vcompressps", layout: "vstore", encoding: "evex", ll: 0, tupleDisp: 4 },
+  { map: 2, opcode: 0x8a, pp: 1, w: 1, mnemonic: "vcompresspd", layout: "vstore", encoding: "evex", ll: 0, tupleDisp: 8 },
+  { map: 2, opcode: 0x88, pp: 1, w: 0, mnemonic: "vexpandps", layout: "vload", encoding: "evex", ll: 0, tupleDisp: 4 },
+  { map: 2, opcode: 0x88, pp: 1, w: 1, mnemonic: "vexpandpd", layout: "vload", encoding: "evex", ll: 0, tupleDisp: 8 },
   { map: 1, opcode: 0x74, pp: 1, w: 0, mnemonic: "vpcmpeqb", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x75, pp: 1, w: -1, mnemonic: "vpcmpeqw", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x76, pp: 1, w: 0, mnemonic: "vpcmpeqd", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x29, pp: 1, w: 1, mnemonic: "vpcmpeqq", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 1, opcode: 0x64, pp: 1, w: 0, mnemonic: "vpcmpgtb", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x65, pp: 1, w: -1, mnemonic: "vpcmpgtw", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x66, pp: 1, w: 0, mnemonic: "vpcmpgtd", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x37, pp: 1, w: 1, mnemonic: "vpcmpgtq", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 2, opcode: 0x26, pp: 1, w: 0, mnemonic: "vptestmb", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x26, pp: 1, w: 1, mnemonic: "vptestmw", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x26, pp: 2, w: 0, mnemonic: "vptestnmb", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x27, pp: 1, w: 0, mnemonic: "vptestmd", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x27, pp: 1, w: 1, mnemonic: "vptestmq", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x26, pp: 2, w: 1, mnemonic: "vptestnmw", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x27, pp: 1, w: 0, mnemonic: "vptestmd", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x27, pp: 1, w: 1, mnemonic: "vptestmq", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x27, pp: 2, w: 0, mnemonic: "vptestnmd", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x27, pp: 2, w: 1, mnemonic: "vptestnmq", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 3, opcode: 0x3f, pp: 1, w: 0, mnemonic: "vpcmpb", layout: "vcmp_to_mask", encoding: "evex", ll: 0 },
   { map: 3, opcode: 0x3e, pp: 1, w: 0, mnemonic: "vpcmpub", layout: "vcmp_to_mask", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x3f, pp: 1, w: 1, mnemonic: "vpcmpw", layout: "vcmp_to_mask", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x3e, pp: 1, w: 1, mnemonic: "vpcmpuw", layout: "vcmp_to_mask", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x1f, pp: 1, w: 0, mnemonic: "vpcmpd", layout: "vcmp_to_mask", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 3, opcode: 0x1e, pp: 1, w: 0, mnemonic: "vpcmpud", layout: "vcmp_to_mask", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 3, opcode: 0x1f, pp: 1, w: 1, mnemonic: "vpcmpq", layout: "vcmp_to_mask", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 3, opcode: 0x1e, pp: 1, w: 1, mnemonic: "vpcmpuq", layout: "vcmp_to_mask", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xc2, pp: 0, w: 0, mnemonic: "vcmpps", layout: "vcmp_to_mask", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xc2, pp: 1, w: 1, mnemonic: "vcmppd", layout: "vcmp_to_mask", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 2, opcode: 0x29, pp: 2, w: 0, mnemonic: "vpmovb2m", layout: "vmov_to_mask", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x29, pp: 2, w: 1, mnemonic: "vpmovw2m", layout: "vmov_to_mask", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x39, pp: 2, w: 0, mnemonic: "vpmovd2m", layout: "vmov_to_mask", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x39, pp: 2, w: 1, mnemonic: "vpmovq2m", layout: "vmov_to_mask", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x90, pp: 1, w: 0, mnemonic: "vpgatherdd", layout: "vgather_dd", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x50, pp: 1, w: 0, mnemonic: "vpdpbusd", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x50, pp: 1, w: 0, mnemonic: "vpdpbusd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
   { map: 2, opcode: 0x13, pp: 1, w: 0, mnemonic: "vcvtph2ps", layout: "vpmovzxwd", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x5b, pp: 0, w: 0, mnemonic: "vcvtdq2ps", layout: "vload", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x59, pp: 0, w: 0, mnemonic: "vmulps", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0xb8, pp: 1, w: 0, mnemonic: "vfmadd231ps", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x5b, pp: 0, w: 0, mnemonic: "vcvtdq2ps", layout: "vload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5b, pp: 1, w: 0, mnemonic: "vcvtps2dq", layout: "vload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5b, pp: 2, w: 0, mnemonic: "vcvttps2dq", layout: "vload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x7a, pp: 3, w: 0, mnemonic: "vcvtudq2ps", layout: "vload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x79, pp: 0, w: 0, mnemonic: "vcvtps2udq", layout: "vload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x78, pp: 0, w: 0, mnemonic: "vcvttps2udq", layout: "vload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x54, pp: 0, w: 0, mnemonic: "vandps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x54, pp: 1, w: 1, mnemonic: "vandpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x55, pp: 0, w: 0, mnemonic: "vandnps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x55, pp: 1, w: 1, mnemonic: "vandnpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x56, pp: 0, w: 0, mnemonic: "vorps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x56, pp: 1, w: 1, mnemonic: "vorpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x57, pp: 0, w: 0, mnemonic: "vxorps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x57, pp: 1, w: 1, mnemonic: "vxorpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x58, pp: 0, w: 0, mnemonic: "vaddps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x58, pp: 1, w: 1, mnemonic: "vaddpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x5c, pp: 0, w: 0, mnemonic: "vsubps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5c, pp: 1, w: 1, mnemonic: "vsubpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x59, pp: 0, w: 0, mnemonic: "vmulps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x59, pp: 1, w: 1, mnemonic: "vmulpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x5e, pp: 0, w: 0, mnemonic: "vdivps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5e, pp: 1, w: 1, mnemonic: "vdivpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x5d, pp: 0, w: 0, mnemonic: "vminps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5d, pp: 1, w: 1, mnemonic: "vminpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x5f, pp: 0, w: 0, mnemonic: "vmaxps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5f, pp: 1, w: 1, mnemonic: "vmaxpd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x51, pp: 0, w: 0, mnemonic: "vsqrtps", layout: "vload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x51, pp: 1, w: 1, mnemonic: "vsqrtpd", layout: "vload", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x98, pp: 1, w: 0, mnemonic: "vfmadd132ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x98, pp: 1, w: 1, mnemonic: "vfmadd132pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xa8, pp: 1, w: 0, mnemonic: "vfmadd213ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xa8, pp: 1, w: 1, mnemonic: "vfmadd213pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xb8, pp: 1, w: 0, mnemonic: "vfmadd231ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xb8, pp: 1, w: 1, mnemonic: "vfmadd231pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x9a, pp: 1, w: 0, mnemonic: "vfmsub132ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x9a, pp: 1, w: 1, mnemonic: "vfmsub132pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xaa, pp: 1, w: 0, mnemonic: "vfmsub213ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xaa, pp: 1, w: 1, mnemonic: "vfmsub213pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xba, pp: 1, w: 0, mnemonic: "vfmsub231ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xba, pp: 1, w: 1, mnemonic: "vfmsub231pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x9c, pp: 1, w: 0, mnemonic: "vfnmadd132ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x9c, pp: 1, w: 1, mnemonic: "vfnmadd132pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xac, pp: 1, w: 0, mnemonic: "vfnmadd213ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xac, pp: 1, w: 1, mnemonic: "vfnmadd213pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xbc, pp: 1, w: 0, mnemonic: "vfnmadd231ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xbc, pp: 1, w: 1, mnemonic: "vfnmadd231pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x9e, pp: 1, w: 0, mnemonic: "vfnmsub132ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x9e, pp: 1, w: 1, mnemonic: "vfnmsub132pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xae, pp: 1, w: 0, mnemonic: "vfnmsub213ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xae, pp: 1, w: 1, mnemonic: "vfnmsub213pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xbe, pp: 1, w: 0, mnemonic: "vfnmsub231ps", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xbe, pp: 1, w: 1, mnemonic: "vfnmsub231pd", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
 ];
 
 /** The 0F 38 three-byte map: SSSE3, SSE4.1, and SSE4.2 (`crc32` under `F2`, packed ops under `66`). */
@@ -1365,6 +1586,23 @@ function decodeThreeByteOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFai
     else if (op3 === 0x3f) entry = sseEntry("pmaxud", "xmm,xm", 16);
     else if (op3 === 0x40) entry = sseEntry("pmulld", "xmm,xm", 16);
     else if (op3 === 0x41) entry = sseEntry("phminposuw", "xmm,xm", 16);
+    else if (op3 === 0xdb) entry = sseEntry("aesimc", "xmm,xm", 16);
+    else if (op3 === 0xdc) entry = sseEntry("aesenc", "xmm,xm", 16);
+    else if (op3 === 0xdd) entry = sseEntry("aesenclast", "xmm,xm", 16);
+    else if (op3 === 0xde) entry = sseEntry("aesdec", "xmm,xm", 16);
+    else if (op3 === 0xdf) entry = sseEntry("aesdeclast", "xmm,xm", 16);
+    if (entry !== null) {
+      return decodeSseOracle(cur, offset, rex, at3, op3, entry);
+    }
+  }
+  if (!rex.op16 && !rex.f2 && !rex.f3 && !rex.w) {
+    let entry: SseEntry | null = null;
+    if (op3 === 0xc8) entry = sseEntry("sha1nexte", "xmm,xm", 16);
+    else if (op3 === 0xc9) entry = sseEntry("sha1msg1", "xmm,xm", 16);
+    else if (op3 === 0xca) entry = sseEntry("sha1msg2", "xmm,xm", 16);
+    else if (op3 === 0xcb) entry = sseEntry("sha256rnds2", "xmm,xm", 16);
+    else if (op3 === 0xcc) entry = sseEntry("sha256msg1", "xmm,xm", 16);
+    else if (op3 === 0xcd) entry = sseEntry("sha256msg2", "xmm,xm", 16);
     if (entry !== null) {
       return decodeSseOracle(cur, offset, rex, at3, op3, entry);
     }
@@ -1372,7 +1610,7 @@ function decodeThreeByteOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFai
   return fail(cur, offset, "three-byte opcode 0f 38 " + op3.toString(16) + " is not a form this decoder knows");
 }
 
-/** The 0F 3A three-byte map: SSSE3 `palignr` and SSE4.1 `round*`, `pblendw`, `pextr*`, `pinsr*`. */
+/** The 0F 3A three-byte map: SSSE3 `palignr`, SSE4.1 `round*`/`pblendw`/`pextr*`/`pinsr*`, PCLMULQDQ, AES-NI `aeskeygenassist`, and SHA-NI `sha1rnds4`. */
 function decodeThreeByte3AOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFailure {
   if (!need(cur, 1)) {
     return fail(cur, offset, "truncated three-byte opcode");
@@ -1397,7 +1635,12 @@ function decodeThreeByte3AOracle(cur: Cursor, offset: number, rex: Rex): InsnOrF
       if (op3 === 0x14) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("pextrb", "gp8,xmm,i", 1));
       if (op3 === 0x15) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("pextrw", "m16,xmm,i", 2));
       if (op3 === 0x20) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("pinsrb", "xmm,gp8,i", 1));
+      if (op3 === 0x44) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("pclmulqdq", "xmm,xm,i", 16));
+      if (op3 === 0xdf) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("aeskeygenassist", "xmm,xm,i", 16));
     }
+  }
+  if (!rex.op16 && !rex.f2 && !rex.f3 && !rex.w) {
+    if (op3 === 0xcc) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("sha1rnds4", "xmm,xm,i", 16));
   }
   return fail(cur, offset, "three-byte opcode 0f 3a " + op3.toString(16) + " is not a form this decoder knows");
 }
@@ -1421,6 +1664,7 @@ function decodeVectorOracle(
     evex: false,
     aaa: 0,
     zeroing: false,
+    broadcast: false,
   };
   if (lead === 0xc5) {
     if (!need(cur, 1)) return fail(cur, offset, "truncated VEX2 prefix");
@@ -1460,7 +1704,7 @@ function decodeVectorOracle(
     if (st.map === 0) return fail(cur, offset, "EVEX opcode map 0 is not a map this decoder knows");
     const llField = (p2 >> 5) & 3;
     if (llField === 3) return fail(cur, offset, "the EVEX rounding vector length is not a form this decoder knows");
-    if (((p2 >> 4) & 1) !== 0) return fail(cur, offset, "an EVEX broadcast or rounding operand is not a form this decoder knows");
+    const broadcast = ((p2 >> 4) & 1) !== 0;
     const aaa = p2 & 7;
     const zeroing = ((p2 >> 7) & 1) !== 0;
     if (zeroing && aaa === 0) return fail(cur, offset, "EVEX zeroing masking with k0 is architecturally undefined");
@@ -1477,6 +1721,7 @@ function decodeVectorOracle(
     st.r2 = r2;
     st.aaa = aaa;
     st.zeroing = zeroing;
+    st.broadcast = broadcast;
   }
 
   if (!need(cur, 1)) return fail(cur, offset, "truncated vector opcode");
@@ -1490,6 +1735,7 @@ function decodeVectorOracle(
     if (candidate.encoding === "vex" && st.evex) continue;
     if (candidate.encoding === "evex" && !st.evex) continue;
     if (candidate.ll !== 0 && candidate.ll !== st.ll) continue;
+    if (candidate.minLl !== undefined && st.ll < candidate.minLl) continue;
     form = candidate;
     break;
   }
@@ -1507,14 +1753,43 @@ function decodeVectorOracle(
   const layout = form.layout;
   const modrmAt = cur.pos;
 
-  if (st.evex && form.mnemonic === "vpsrldq" && (st.aaa !== 0 || st.zeroing)) {
+  if (st.evex && form.noMask === true && (st.aaa !== 0 || st.zeroing)) {
     return fail(cur, offset, "a masked " + form.mnemonic + " is architecturally undefined");
+  }
+  const layoutMayBroadcastO =
+    layout === "vec3" ||
+    layout === "vvec2imm" ||
+    layout === "vvec3imm" ||
+    layout === "vshiftimm_evex" ||
+    layout === "vload" ||
+    layout === "vcmp_to_mask" ||
+    layout === "vcmp_to_mask_noimm";
+  if (st.evex && st.broadcast && !layoutMayBroadcastO) {
+    return fail(cur, offset, form.mnemonic + " does not support EVEX broadcast");
   }
 
   const evexHighRm = st.evex && st.x;
   const evexRegIdx = (reg: number): number => reg | (st.evex && st.r2 ? 16 : 0);
   const maskSuf = (): string =>
     st.evex && st.aaa !== 0 ? "{" + (RK[st.aaa] as string) + "}" + (st.zeroing ? "{z}" : "") : "";
+  const resolveMemO = (
+    opLabel: string,
+    bcstElem: 4 | 8 | undefined,
+    defaultTuple: number,
+  ): { ok: true; size: number; dispScale: number; bcstSuf: string } | OracleDecodeFailure => {
+    if (st.evex && st.broadcast) {
+      if (bcstElem === undefined) {
+        return fail(cur, offset, opLabel + " does not support EVEX broadcast");
+      }
+      if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
+      if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
+        return fail(cur, offset, "EVEX broadcast on " + opLabel + " requires a memory operand");
+      }
+      const lanes = (st.ll * 16) / bcstElem;
+      return { ok: true, size: bcstElem, dispScale: bcstElem, bcstSuf: "{1to" + String(lanes) + "}" };
+    }
+    return { ok: true, size: memSize, dispScale: st.evex ? defaultTuple : 1, bcstSuf: "" };
+  };
 
   if (layout === "vzero") {
     if (st.vvvv !== 0 || st.pp !== 0) return fail(cur, offset, form.mnemonic + " carries no sources");
@@ -1522,13 +1797,15 @@ function decodeVectorOracle(
   }
 
   if (layout === "vec3") {
-    const eff = effective(cur, p, memSize, true, st.ll, evexHighRm);
+    const ms = resolveMemO(form.mnemonic, form.bcstElem, form.tupleDisp !== undefined ? form.tupleDisp : memSize);
+    if (ms.ok === false) return ms;
+    const eff = effective(cur, p, ms.size, true, st.ll, evexHighRm, ms.dispScale);
     if (eff.ok === false) return eff;
     const modrm = cur.bytes[modrmAt] as number;
     const dst = vecName(evexRegIdx(((modrm >> 3) & 7) | (p.r ? 8 : 0)), st.ll);
     const dstText = dst + maskSuf();
     const src1 = vecName(st.vvvv, st.ll);
-    return finish(cur, offset, form.mnemonic, dstText + "," + src1 + "," + eff.value.text);
+    return finish(cur, offset, form.mnemonic, dstText + "," + src1 + "," + eff.value.text + ms.bcstSuf);
   }
 
   if (layout === "vvec3_cnt128") {
@@ -1542,24 +1819,28 @@ function decodeVectorOracle(
 
   if (layout === "vvec2imm") {
     if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
-    const eff = effective(cur, p, memSize, true, st.ll);
+    const ms = resolveMemO(form.mnemonic, form.bcstElem, form.tupleDisp !== undefined ? form.tupleDisp : memSize);
+    if (ms.ok === false) return ms;
+    const eff = effective(cur, p, ms.size, true, st.ll, evexHighRm, ms.dispScale);
     if (eff.ok === false) return eff;
     const modrm = cur.bytes[modrmAt] as number;
-    const dst = vecName(((modrm >> 3) & 7) | (p.r ? 8 : 0), st.ll);
+    const dst = vecName(evexRegIdx(((modrm >> 3) & 7) | (p.r ? 8 : 0)), st.ll) + maskSuf();
     const imm = readImm(cur, 1, false);
     if (imm === null) return fail(cur, cur.pos, "truncated imm8");
-    return finish(cur, offset, form.mnemonic, dst + "," + eff.value.text + "," + hexNum(imm));
+    return finish(cur, offset, form.mnemonic, dst + "," + eff.value.text + ms.bcstSuf + "," + hexNum(imm));
   }
 
   if (layout === "vvec3imm") {
-    const eff = effective(cur, p, memSize, true, st.ll);
+    const ms = resolveMemO(form.mnemonic, form.bcstElem, form.tupleDisp !== undefined ? form.tupleDisp : memSize);
+    if (ms.ok === false) return ms;
+    const eff = effective(cur, p, ms.size, true, st.ll, evexHighRm, ms.dispScale);
     if (eff.ok === false) return eff;
     const modrm = cur.bytes[modrmAt] as number;
-    const dst = vecName(((modrm >> 3) & 7) | (p.r ? 8 : 0), st.ll);
+    const dst = vecName(evexRegIdx(((modrm >> 3) & 7) | (p.r ? 8 : 0)), st.ll) + maskSuf();
     const src1 = vecName(st.vvvv, st.ll);
     const imm = readImm(cur, 1, false);
     if (imm === null) return fail(cur, cur.pos, "truncated imm8");
-    return finish(cur, offset, form.mnemonic, dst + "," + src1 + "," + eff.value.text + "," + hexNum(imm));
+    return finish(cur, offset, form.mnemonic, dst + "," + src1 + "," + eff.value.text + ms.bcstSuf + "," + hexNum(imm));
   }
 
   if (layout === "vinsert128") {
@@ -1582,12 +1863,56 @@ function decodeVectorOracle(
     return finish(cur, offset, form.mnemonic, src1 + "," + eff.value.text);
   }
 
-  if (layout === "vshiftimm" || layout === "vshiftimm_d" || layout === "vshiftimm_vex") {
+  if (layout === "vshiftimm" || layout === "vshiftimm_d" || layout === "vshiftimm_vex" || layout === "vshiftimm_evex") {
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
     const modrm = cur.bytes[cur.pos] as number;
     const group = (modrm >> 3) & 7;
     let shiftName = form.mnemonic;
-    if (layout === "vshiftimm_vex") {
+    let shiftBcstElem: 4 | 8 | undefined = undefined;
+    let shiftAllowsMask = true;
+    if (layout === "vshiftimm_evex") {
+      if (form.opcode === 0x71) {
+        if (group === 2) shiftName = "vpsrlw";
+        else if (group === 4) shiftName = "vpsraw";
+        else if (group === 6) shiftName = "vpsllw";
+        else return fail(cur, offset, "group-12 /" + String(group) + " is not a form this decoder knows");
+      } else if (form.opcode === 0x72) {
+        if (!st.w) {
+          shiftBcstElem = 4;
+          if (group === 0) shiftName = "vprord";
+          else if (group === 1) shiftName = "vprold";
+          else if (group === 2) shiftName = "vpsrld";
+          else if (group === 4) shiftName = "vpsrad";
+          else if (group === 6) shiftName = "vpslld";
+          else return fail(cur, offset, "group-13 /" + String(group) + " is not a form this decoder knows");
+        } else {
+          shiftBcstElem = 8;
+          if (group === 0) shiftName = "vprorq";
+          else if (group === 1) shiftName = "vprolq";
+          else if (group === 4) shiftName = "vpsraq";
+          else return fail(cur, offset, "group-13 /" + String(group) + " with EVEX.W=1 is not a form this decoder knows");
+        }
+      } else {
+        if (group === 3) {
+          shiftName = "vpsrldq";
+          shiftAllowsMask = false;
+        } else if (group === 7) {
+          shiftName = "vpslldq";
+          shiftAllowsMask = false;
+        } else if (group === 2 && st.w) {
+          shiftName = "vpsrlq";
+          shiftBcstElem = 8;
+        } else if (group === 6 && st.w) {
+          shiftName = "vpsllq";
+          shiftBcstElem = 8;
+        } else {
+          return fail(cur, offset, "group-14 /" + String(group) + " is not a form this decoder knows");
+        }
+      }
+      if (!shiftAllowsMask && (st.aaa !== 0 || st.zeroing)) {
+        return fail(cur, offset, "a masked " + shiftName + " is architecturally undefined");
+      }
+    } else if (layout === "vshiftimm_vex") {
       if (form.opcode === 0x71) {
         if (group === 2) shiftName = "vpsrlw";
         else if (group === 4) shiftName = "vpsraw";
@@ -1613,13 +1938,17 @@ function decodeVectorOracle(
       const digit = form.mnemonic === "vpsrlw" ? 2 : 3;
       if (group !== digit) return fail(cur, offset, "group-12 /" + String(group) + " is not a form this decoder knows");
     }
-    if ((modrm >> 6) !== 3) return fail(cur, offset, shiftName + " by an immediate requires a register source");
-    cur.pos += 1;
+    if (!st.evex && (modrm >> 6) !== 3) {
+      return fail(cur, offset, shiftName + " by an immediate requires a register source");
+    }
+    const ms = resolveMemO(shiftName, shiftBcstElem, memSize);
+    if (ms.ok === false) return ms;
+    const eff = effective(cur, p, ms.size, true, st.ll, evexHighRm, ms.dispScale);
+    if (eff.ok === false) return eff;
     const dst = vecName(st.vvvv, st.ll) + maskSuf();
-    const src = vecName((modrm & 7) | (p.b ? 8 : 0) | (evexHighRm ? 16 : 0), st.ll);
     const imm = readImm(cur, 1, false);
     if (imm === null) return fail(cur, cur.pos, "truncated imm8");
-    return finish(cur, offset, shiftName, dst + "," + src + "," + hexNum(imm));
+    return finish(cur, offset, shiftName, dst + "," + eff.value.text + ms.bcstSuf + "," + hexNum(imm));
   }
 
   if (
@@ -1783,7 +2112,7 @@ function decodeVectorOracle(
     if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
     const srcLen = st.ll === 4 ? 2 : 1;
     const srcBytes = st.ll === 4 ? 32 : st.ll === 2 ? 16 : 8;
-    const eff = effective(cur, p, srcBytes, true, srcLen, evexHighRm);
+    const eff = effective(cur, p, srcBytes, true, srcLen, evexHighRm, st.evex ? srcBytes : 1);
     if (eff.ok === false) return eff;
     const modrm = cur.bytes[modrmAt] as number;
     const dst = vecName(evexRegIdx(((modrm >> 3) & 7) | (p.r ? 8 : 0)), st.ll) + maskSuf();
@@ -1791,7 +2120,14 @@ function decodeVectorOracle(
   }
 
   if (layout === "vload" || layout === "vstore") {
-    const eff = effective(cur, p, memSize, true, st.ll, evexHighRm);
+    if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
+    const defaultTuple = form.tupleDisp !== undefined ? form.tupleDisp : memSize;
+    const ms =
+      layout === "vstore"
+        ? { ok: true as const, size: memSize, dispScale: st.evex ? defaultTuple : 1, bcstSuf: "" }
+        : resolveMemO(form.mnemonic, form.bcstElem, defaultTuple);
+    if (ms.ok === false) return ms;
+    const eff = effective(cur, p, ms.size, true, st.ll, evexHighRm, ms.dispScale);
     if (eff.ok === false) return eff;
     const modrm = cur.bytes[modrmAt] as number;
     if (layout === "vstore" && (modrm >> 6) !== 3 && st.evex && st.zeroing) {
@@ -1799,7 +2135,7 @@ function decodeVectorOracle(
     }
     const reg = vecName(evexRegIdx(((modrm >> 3) & 7) | (p.r ? 8 : 0)), st.ll);
     if (layout === "vload") {
-      return finish(cur, offset, form.mnemonic, reg + maskSuf() + "," + eff.value.text);
+      return finish(cur, offset, form.mnemonic, reg + maskSuf() + "," + eff.value.text + ms.bcstSuf);
     }
     return finish(cur, offset, form.mnemonic, eff.value.text + maskSuf() + "," + reg);
   }
@@ -1828,14 +2164,14 @@ function decodeVectorOracle(
 
   if (layout === "vbcast8" || layout === "vbcast16" || layout === "vbcast32" || layout === "vbcast64") {
     const elemBytes = layout === "vbcast8" ? 1 : layout === "vbcast16" ? 2 : layout === "vbcast32" ? 4 : 8;
-    const eff = effective(cur, p, elemBytes, true, 1, evexHighRm);
+    const eff = effective(cur, p, elemBytes, true, 1, evexHighRm, st.evex ? elemBytes : 1);
     if (eff.ok === false) return eff;
     if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
     const reg = vecName(evexRegIdx((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0)), st.ll) + maskSuf();
     return finish(cur, offset, form.mnemonic, reg + "," + eff.value.text);
   }
 
-  if (layout === "vbcast_gpr8" || layout === "vbcast_gpr32" || layout === "vbcast_gpr64") {
+  if (layout === "vbcast_gpr8" || layout === "vbcast_gpr16" || layout === "vbcast_gpr32" || layout === "vbcast_gpr64") {
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
     if (((cur.bytes[cur.pos] as number) >> 6) !== 3) return fail(cur, offset, form.mnemonic + " requires a register source");
     if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
@@ -1850,7 +2186,7 @@ function decodeVectorOracle(
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
     if (((cur.bytes[cur.pos] as number) >> 6) === 3) return fail(cur, offset, form.mnemonic + " requires a memory source");
     if (st.vvvv !== 0 || (st.evex && st.ll === 1)) return fail(cur, offset, form.mnemonic + " carries no third operand");
-    const eff = effective(cur, p, 16, false);
+    const eff = effective(cur, p, 16, false, 1, false, st.evex ? 16 : 1);
     if (eff.ok === false) return eff;
     const reg = vecName(evexRegIdx((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0)), st.ll) + maskSuf();
     return finish(cur, offset, form.mnemonic, reg + "," + eff.value.text);
@@ -2047,7 +2383,9 @@ function decodeVectorOracle(
 
   if (layout === "vcmp_to_mask" || layout === "vcmp_to_mask_noimm") {
     if (st.zeroing) return fail(cur, offset, "a zero-masked " + form.mnemonic + " is architecturally undefined");
-    const eff = effective(cur, p, memSize, true, st.ll, evexHighRm);
+    const ms = resolveMemO(form.mnemonic, form.bcstElem, form.tupleDisp !== undefined ? form.tupleDisp : memSize);
+    if (ms.ok === false) return ms;
+    const eff = effective(cur, p, ms.size, true, st.ll, evexHighRm, ms.dispScale);
     if (eff.ok === false) return eff;
     const regIndex = (((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0);
     if (regIndex > 7 || st.r2) return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
@@ -2056,12 +2394,13 @@ function decodeVectorOracle(
     if (layout === "vcmp_to_mask") {
       const imm = readImm(cur, 1, false);
       if (imm === null) return fail(cur, cur.pos, "truncated imm8");
-      return finish(cur, offset, form.mnemonic, dstText + "," + src1 + "," + eff.value.text + "," + hexNum(imm));
+      return finish(cur, offset, form.mnemonic, dstText + "," + src1 + "," + eff.value.text + ms.bcstSuf + "," + hexNum(imm));
     }
-    return finish(cur, offset, form.mnemonic, dstText + "," + src1 + "," + eff.value.text);
+    return finish(cur, offset, form.mnemonic, dstText + "," + src1 + "," + eff.value.text + ms.bcstSuf);
   }
 
   if (layout === "vmov_to_mask") {
+    if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
     if (st.aaa !== 0 || st.zeroing) return fail(cur, offset, "a masked " + form.mnemonic + " is not a form this decoder knows");
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
     if (((cur.bytes[cur.pos] as number) >> 6) !== 3) return fail(cur, offset, form.mnemonic + " requires a register source");

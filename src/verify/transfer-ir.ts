@@ -18,7 +18,7 @@ import type { DecodedInsn, MemAccess, SubRegKind } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { applyCallContract, type CallSiteVerifyEnv, type CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
-import { andMaskRounding, pow2AlignOfConst } from "./align.ts";
+import { andMaskRounding, isValidTestAlignMask, pow2AlignOfConst } from "./align.ts";
 import {
   restoreX64StringPreservedWalks,
   stepDirectionFlagZero,
@@ -29,6 +29,8 @@ import {
   MAX_TRACKED,
   SINT32_MIN,
   SINT64_MIN,
+  activeFrameOffset,
+  activeFrameSlots,
   addSignedVals,
   assertNever,
   clobberAllSpillSlots,
@@ -80,18 +82,27 @@ import {
   addPtrAndInt,
   andPtrNegPow2Mask,
   applyArm64Modifier,
+  applyDynamicStackAlign,
+  applyFpRestore,
+  applySimdSaveRestore,
+  applyStackDelta,
   applySyscallMemoryEffect,
+  checkSimdReturnDiscipline,
   establishWalks,
   evalAffineLea,
   evalBitwiseOr,
   evalBitwiseXor,
+  framePointerReg,
+  isFpRestoreMov,
   mulIntVals,
   negateCondition,
+  parseDynamicStackAlign,
   refineOnBranch,
   regMask,
   shiftLeftInt,
   syncRegRelations,
   syncWalks,
+  updateFpAnchorForInsn,
   writeReg,
   type StepInsnFn,
   type Transition,
@@ -225,20 +236,20 @@ function readX64SubVal(state: FlowState, reg: string, sub: SubRegKind | null, ar
 }
 
 function clobberAllSpills(frame: FlowState["frame"]): void {
-  clobberAllSpillSlots(frame.slots);
+  clobberAllSpillSlots(activeFrameSlots(frame));
 }
 
 function clobberOverlappingSpills(frame: FlowState["frame"], lo: number, hi: number): void {
-  invalidateOverlappingSpillSlots(frame.slots, lo, hi);
+  invalidateOverlappingSpillSlots(activeFrameSlots(frame), lo, hi);
 }
 
 function readFrameSlotX64(state: FlowState, addr: IrAddr, width: number, profile: LeafProfile): RegVal | null {
   if (addr.ripRelative || addr.base !== profile.stackReg || addr.index !== null) return null;
   if (width !== 8 && width !== 4 && width !== 2 && width !== 1) return null;
   const range = frameAccessRange(state.frame, addr.disp, width);
-  if (!isTrackableStackInterval(range.lo, range.hi, state.frame.rspOffset, profile.redZoneBytes)) return null;
+  if (!isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)) return null;
   if (width === 8) {
-    const rawSlot = state.frame.slots.get(range.hi);
+    const rawSlot = activeFrameSlots(state.frame).get(range.hi);
     if (rawSlot !== undefined && rawSlot.kind === "savedReg") {
       return { tag: "saved", origReg: rawSlot.origReg };
     }
@@ -519,7 +530,7 @@ function flagFactFromX64Spec(
     }
     if (lhs !== null && rhs !== null && lhs.kind === "reg" && rhs.kind === "imm" && lhs.sub !== "high8") {
       const m = rhs.val;
-      if (m === 1 || m === 3 || m === 7 || m === 15 || m === 31 || m === 63) {
+      if (isValidTestAlignMask(m, spec.width)) {
         return { kind: "testMask", width: spec.width, reg: lhs.reg, mask: m };
       }
     }
@@ -561,6 +572,8 @@ function checkReturnDiscipline(
   profile: LeafProfile,
   arch: ArchDescriptor,
 ): Violation | null {
+  const simdViolation = checkSimdReturnDiscipline(next.frame, insn, arch);
+  if (simdViolation !== null) return simdViolation;
   for (const name of profile.calleeSaved) {
     const idx = archGprIndex(arch, name);
     const value = next.regs[idx] as RegVal;
@@ -572,6 +585,14 @@ function checkReturnDiscipline(
         name + " is not restored to its entry value at this return",
       );
     }
+  }
+  if (next.frame.dynamicAlign !== undefined) {
+    return bad(
+      "stack-imbalance",
+      insn,
+      "stack balance at return",
+      `${profile.stackReg} is still dynamically aligned at this return; restore ${profile.stackReg} from ${framePointerReg(arch)} before returning`,
+    );
   }
   const locals = next.frame.rspOffset - next.frame.pushes * 8;
   if (next.frame.rspOffset !== 0 || next.frame.pushes !== 0) {
@@ -586,6 +607,36 @@ function checkReturnDiscipline(
     );
   }
   return null;
+}
+
+function stackRefusalViolation(
+  refusal: string,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): Violation {
+  if (refusal === "frame-underflow") {
+    return bad(
+      "stack-imbalance",
+      insn,
+      "stack frame",
+      arch.id === "linux-aarch64"
+        ? "this release moves sp above the entry stack frame"
+        : "this release moves rsp above the registers this routine has pushed",
+    );
+  }
+  if (refusal === "frame-overflow") {
+    return bad("stack-imbalance", insn, "stack frame", "the stack frame grows past the profile's stack budget");
+  }
+  if (refusal === "local-frame-overflow") {
+    return bad("stack-imbalance", insn, "local frame", "the local stack frame grows past the profile's local-frame budget");
+  }
+  return bad(
+    "stack-imbalance",
+    insn,
+    "stack pointer",
+    `${profile.stackReg} moves by a value the frame cannot bound in profile ${profile.id}`,
+  );
 }
 
 /** Creates an x86-64 IR-backed `StepInsnFn` for `solveFlow` / `verifyStructure`. */
@@ -701,8 +752,23 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
         case "writeReg": {
           const reg = stmt.place.reg;
           writtenRegs.push(reg);
-          // Stack pointer arithmetic (`sub rsp, k` / `add rsp, k`)
+          // Stack pointer arithmetic (`sub rsp, k` / `add rsp, k`), `and rsp, -A`, and `mov rsp, rbp`
           if (reg === profile.stackReg) {
+            if (isFpRestoreMov(insn, profile, arch)) {
+              const err = applyFpRestore(next.frame);
+              if (err !== null) {
+                return { ok: false, violation: stackRefusalViolation(err, insn, profile, arch) };
+              }
+              break;
+            }
+            const dynAlign = parseDynamicStackAlign(insn, profile, arch);
+            if (dynAlign !== null) {
+              const err = applyDynamicStackAlign(next.frame, dynAlign, profile, arch);
+              if (err !== null) {
+                return { ok: false, violation: stackRefusalViolation(err, insn, profile, arch) };
+              }
+              break;
+            }
             const rawVal = stmt.value.kind === "tmp" ? tmpSrc.get(stmt.value.id) : stmt.value;
             let step: number | null = null;
             let isSub = false;
@@ -730,39 +796,13 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
                   "stack-imbalance",
                   insn,
                   "stack pointer",
-                  `rsp may only change through push, pop, and a constant multiple of eight through sub or add in profile ${profile.id}`,
+                  `rsp may only change through push, pop, constant multiples of eight through sub/add, or rbp-anchored alignment/restore in profile ${profile.id}`,
                 ),
               };
             }
-            const nextOffset = isSub ? next.frame.rspOffset + step : next.frame.rspOffset - step;
-            const minDepth =
-              next.frame.pushedDepths.length > 0
-                ? (next.frame.pushedDepths[next.frame.pushedDepths.length - 1] as number)
-                : 0;
-            if (nextOffset < next.frame.pushes * 8 || nextOffset < minDepth) {
-              return {
-                ok: false,
-                violation: bad("stack-imbalance", insn, "stack frame", "this release moves rsp above the registers this routine has pushed"),
-              };
-            }
-            if (nextOffset > profile.maxFrameBytes) {
-              return {
-                ok: false,
-                violation: bad("stack-imbalance", insn, "stack frame", "the stack frame grows past the profile's stack budget"),
-              };
-            }
-            if (nextOffset - next.frame.pushes * 8 > profile.maxLocalBytes) {
-              return {
-                ok: false,
-                violation: bad("stack-imbalance", insn, "local frame", "the local stack frame grows past the profile's local-frame budget"),
-              };
-            }
-            next.frame.rspOffset = nextOffset;
-            next.frame.frameAlloc = joinFrameAllocHighWater(next.frame.frameAlloc, nextOffset);
-            if (!isSub) {
-              clobberBelowRsp(next.frame);
-            } else {
-              clobberStraddlingSpillSlots(next.frame.slots, nextOffset);
+            const stepErr = applyStackDelta(next.frame, isSub ? step : -step, profile);
+            if (stepErr !== null) {
+              return { ok: false, violation: stackRefusalViolation(stepErr, insn, profile, arch) };
             }
             break;
           }
@@ -824,7 +864,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
               clobberOverlappingSpills(next.frame, range.lo, range.hi);
               if (
                 insn.opName === "mov" &&
-                isTrackableStackInterval(range.lo, range.hi, next.frame.rspOffset, profile.redZoneBytes)
+                isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(next.frame), profile.redZoneBytes)
               ) {
                 const raw = evalX64IrExpr(next, tmps, tmpSrc, stmt.value, profile, arch);
                 const sv = sanitizeSpillValue(raw, stmt.width);
@@ -837,6 +877,9 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           break;
         }
         case "push": {
+          if (next.frame.dynamicAlign !== undefined) {
+            return { ok: false, violation: bad("stack-imbalance", insn, "stack pointer", "push is not allowed while stack is dynamically aligned") };
+          }
           const nextOffset = next.frame.rspOffset + 8;
           const pushes = next.frame.pushes + 1;
           if (nextOffset > profile.maxFrameBytes) {
@@ -858,6 +901,9 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           break;
         }
         case "pop": {
+          if (next.frame.dynamicAlign !== undefined) {
+            return { ok: false, violation: bad("stack-imbalance", insn, "stack pointer", "pop is not allowed while stack is dynamically aligned") };
+          }
           const topPushed =
             next.frame.pushedDepths.length > 0
               ? (next.frame.pushedDepths[next.frame.pushedDepths.length - 1] as number)
@@ -872,6 +918,9 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           next.frame.rspOffset = depth - 8;
           next.frame.pushes -= 1;
           clobberBelowRsp(next.frame);
+          if (next.frame.fpAnchorDepth !== undefined && next.frame.rspOffset < next.frame.fpAnchorDepth) {
+            next.frame.fpAnchorDepth = undefined;
+          }
           const reg = stmt.dst.reg;
           writtenRegs.push(reg);
           const idx = archGprIndex(arch, reg);
@@ -1054,6 +1103,20 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
       if (sysViolation !== null) return { ok: false, violation: sysViolation };
     }
 
+    const fpRefusalX64 = updateFpAnchorForInsn(next.frame, insn, profile, arch);
+    if (fpRefusalX64 === "fp-modified-while-aligned") {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "frame pointer",
+          `${framePointerReg(arch)} cannot be modified while the stack is dynamically aligned`,
+        ),
+      };
+    }
+    applySimdSaveRestore(next, insn, profile, arch, 0);
+
     // Update flags: preserve existing FlagFact unless overwritten or clobbered by written regs.
     if (
       insn.opName === "add" &&
@@ -1139,9 +1202,9 @@ function evalArm64IrExpr(
       ) {
         const disp = insn.writeback === "pre" ? expr.addr.disp - insn.stackDelta : expr.addr.disp;
         const range = frameAccessRange(state.frame, disp, expr.width);
-        if (isTrackableStackInterval(range.lo, range.hi, state.frame.rspOffset, profile.redZoneBytes)) {
+        if (isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(state.frame), profile.redZoneBytes)) {
           if (expr.width === 8) {
-            const rawSlot = state.frame.slots.get(range.hi);
+            const rawSlot = activeFrameSlots(state.frame).get(range.hi);
             if (rawSlot !== undefined && rawSlot.kind === "savedReg") {
               return { tag: "saved", origReg: rawSlot.origReg };
             }
@@ -1390,6 +1453,12 @@ function flagFactFromArm64Spec(
       if (lhs !== null && rhs !== null && lhs.kind === "reg" && rhs.kind === "reg" && lhs.reg === rhs.reg) {
         return { kind: "testSelf", reg: lhs.reg, width: spec.width, sub: lhs.sub };
       }
+      if (lhs !== null && rhs !== null && lhs.kind === "reg" && rhs.kind === "imm") {
+        const m = rhs.val;
+        if (isValidTestAlignMask(m, spec.width)) {
+          return { kind: "testMask", width: spec.width, reg: lhs.reg, mask: m };
+        }
+      }
     }
   }
   return null;
@@ -1447,19 +1516,11 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
     let newFlags: FlagFact | null = null;
     const writtenRegs: string[] = [];
 
-    // Enforce 64-bit 16-byte-aligned SP discipline on ARM64 writes to `sp`.
+    // Enforce 64-bit 16-byte-aligned SP discipline (or x29-anchored alignment/restore) on ARM64 writes to `sp`.
+    const isAnchoredSpOp =
+      isFpRestoreMov(insn, profile, arch) ||
+      (profile.maxLocalBytes > 0 && parseDynamicStackAlign(insn, profile, arch) !== null);
     for (const w of insn.writesRegs) {
-      if (ARM64_CALLEE_SAVED_SIMD.indexOf(w) >= 0) {
-        return {
-          ok: false,
-          violation: bad(
-            "stack-imbalance",
-            insn,
-            "callee-saved SIMD registers",
-            `${w} is callee-saved on linux-aarch64 and cannot be clobbered in profile ${profile.id}`,
-          ),
-        };
-      }
       if (archNormalizeReg(arch, w) === profile.stackReg) {
         const narrowSpelling =
           (insn.dstReg !== null && insn.dstReg !== profile.stackReg && archNormalizeReg(arch, insn.dstReg) === profile.stackReg) ||
@@ -1468,27 +1529,16 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
         if (narrowSpelling) {
           return { ok: false, violation: bad("stack-imbalance", insn, "stack pointer", "sp may only be written at 64 bits; a narrow stack register truncates the stack address") };
         }
-        if (insn.stackDelta === 0 || insn.stackDelta % 16 !== 0) {
-          return { ok: false, violation: bad("stack-imbalance", insn, "stack pointer", `sp may only change by a 16-byte-aligned immediate in profile ${profile.id}`) };
+        if (!isAnchoredSpOp && (insn.stackDelta === 0 || insn.stackDelta % 16 !== 0)) {
+          return { ok: false, violation: bad("stack-imbalance", insn, "stack pointer", `sp may only change by a 16-byte-aligned immediate or x29-anchored alignment/restore in profile ${profile.id}`) };
         }
       }
     }
 
     // Apply pre-index SP writeback before memory accesses; post-index after.
     const applySpDelta = (delta: number): Violation | null => {
-      const nextOffset = next.frame.rspOffset - delta;
-      if (nextOffset < 0) return bad("stack-imbalance", insn, "stack frame", "stack release moves sp above entry");
-      if (nextOffset > profile.maxFrameBytes || nextOffset > profile.maxLocalBytes) {
-        return bad("stack-imbalance", insn, "stack frame", "stack frame exceeds budget");
-      }
-      next.frame.rspOffset = nextOffset;
-      next.frame.frameAlloc = joinFrameAllocHighWater(next.frame.frameAlloc, nextOffset);
-      if (delta > 0) {
-        clobberBelowRsp(next.frame);
-      } else if (delta < 0) {
-        clobberStraddlingSpillSlots(next.frame.slots, nextOffset);
-      }
-      return null;
+      const err = applyStackDelta(next.frame, -delta, profile);
+      return err === null ? null : stackRefusalViolation(err, insn, profile, arch);
     };
 
     if (insn.writeback === "pre" && insn.stackDelta !== 0) {
@@ -1531,6 +1581,17 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
           if (reg === "xzr") break;
           writtenRegs.push(reg);
           if (reg === profile.stackReg) {
+            if (isFpRestoreMov(insn, profile, arch)) {
+              const err = applyFpRestore(next.frame);
+              if (err !== null) return { ok: false, violation: stackRefusalViolation(err, insn, profile, arch) };
+              break;
+            }
+            const dynAlignArm = parseDynamicStackAlign(insn, profile, arch);
+            if (dynAlignArm !== null) {
+              const err = applyDynamicStackAlign(next.frame, dynAlignArm, profile, arch);
+              if (err !== null) return { ok: false, violation: stackRefusalViolation(err, insn, profile, arch) };
+              break;
+            }
             if (insn.writeback === "none" && insn.stackDelta !== 0) {
               const v = applySpDelta(insn.stackDelta);
               if (v !== null) return { ok: false, violation: v };
@@ -1549,7 +1610,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
               const disp = insn.writeback === "pre" ? stmt.addr.disp - insn.stackDelta : stmt.addr.disp;
               const range = frameAccessRange(next.frame, disp, stmt.width);
               clobberOverlappingSpills(next.frame, range.lo, range.hi);
-              if (isTrackableStackInterval(range.lo, range.hi, next.frame.rspOffset, profile.redZoneBytes)) {
+              if (isTrackableStackInterval(range.lo, range.hi, activeFrameOffset(next.frame), profile.redZoneBytes)) {
                 const raw = evalArm64IrExpr(next, tmps, tmpSrc, stmt.value, insn, profile, arch);
                 const sv = sanitizeSpillValue(raw, stmt.width);
                 if (sv !== null) {
@@ -1672,9 +1733,33 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
       }
     }
 
+    const dispDeltaArm =
+      insn.writeback === "pre" &&
+      insn.memAccess.length > 0 &&
+      !insn.memAccess[0]!.ripRelative &&
+      insn.memAccess[0]!.base !== null &&
+      insn.memAccess[0]!.index === null &&
+      archNormalizeReg(arch, insn.memAccess[0]!.base) === profile.stackReg
+        ? -insn.stackDelta
+        : 0;
+    applySimdSaveRestore(next, insn, profile, arch, dispDeltaArm);
+
     if (insn.writeback === "post" && insn.stackDelta !== 0) {
       const v = applySpDelta(insn.stackDelta);
       if (v !== null) return { ok: false, violation: v };
+    }
+
+    const fpRefusalArm = updateFpAnchorForInsn(next.frame, insn, profile, arch);
+    if (fpRefusalArm === "fp-modified-while-aligned") {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "frame pointer",
+          `${framePointerReg(arch)} cannot be modified while the stack is dynamically aligned`,
+        ),
+      };
     }
 
     if (flagsUpdated) {

@@ -5024,7 +5024,7 @@ static int scan_x64_required_isa(
         break;
       }
       pos += (uint64_t)extra;
-      if (map == 3 || (map == 1 && (op == 0x70 || op == 0x71 || op == 0x72 || op == 0x73 || op == 0xc2))) pos += 1;
+      if (map == 3 || (map == 1 && (op == 0x70 || op == 0x71 || op == 0x72 || op == 0x73 || op == 0xc2 || op == 0xc6))) pos += 1;
       if (pos > len) {
         if (strict) { snprintf(err, err_cap, "truncated EVEX imm at 0x%llx", (unsigned long long)start); return -1; }
         break;
