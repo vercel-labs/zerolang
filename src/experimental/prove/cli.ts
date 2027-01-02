@@ -246,7 +246,7 @@ import {
 import { sha256TextHex, type ElfSymbolProvenance } from "../../foreign/subject.ts";
 import type { ForeignAbiVerifyContext } from "../../verify/domain.ts";
 import { proveEquivOrig } from "./equiv-orig.ts";
-import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecSort } from "./types.ts";
+import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecResult, type SpecSort } from "./types.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
@@ -2352,6 +2352,249 @@ type MachOSymbolProvenance = {
   readonly signature: string | null;
 };
 
+function specSortBitWidth(sort: SpecSort): 8 | 16 | 32 | 64 {
+  if (sort === "u8" || sort === "bool") return 8;
+  if (sort === "u32") return 32;
+  return 64;
+}
+
+function specSpanExprToContractJson(
+  expr: NonNullable<Extract<SpecParam, { kind: "ptr" }>["spanExpr"]>,
+  intParamRegByName: ReadonlyMap<string, string>,
+): string | null {
+  if (expr.op === "const") {
+    return '{"op":"const","value":' + String(expr.value) + "}";
+  }
+  if (expr.op === "param") {
+    const reg = intParamRegByName.get(expr.name);
+    if (reg === undefined) return null;
+    return '{"op":"param","reg":' + JSON.stringify(reg) + "}";
+  }
+  const a = specSpanExprToContractJson(expr.a, intParamRegByName);
+  const b = specSpanExprToContractJson(expr.b, intParamRegByName);
+  if (a === null || b === null) return null;
+  return '{"op":' + JSON.stringify(expr.op) + ',"a":' + a + ',"b":' + b + "}";
+}
+
+/**
+ * Derives a standalone native `RoutineContract` and ABI-bound `RoutineSpec` view
+ * strictly from `spec.json` only (zero input from untrusted `proof.json` hints).
+ *
+ * Uses the fixed platform positional register ABI (System V AMD64 on `linux-x86_64`,
+ * AAPCS64 on `linux-aarch64`) and requires every pointer parameter to declare an explicit
+ * span. Every proof using this synthetic view MUST emit `caller_disjointness_assumed`
+ * and downgrade its verdict to `CONDITIONAL_PROVED`.
+ */
+function buildStandaloneNativeCtView(
+  spec: RoutineSpec,
+  target: "linux-x86_64" | "linux-aarch64",
+  profile: LeafProfile,
+  routineBytes: readonly number[],
+): { ok: true; contract: RoutineContract; spec: RoutineSpec } | { ok: false; message: string } {
+  const isArm64 = target === "linux-aarch64";
+  const argRegs = isArm64
+    ? ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]
+    : ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+  const retRegs = isArm64 ? ["x0", "x1"] : ["rax", "rdx"];
+  if (spec.params.length > argRegs.length) {
+    return {
+      ok: false,
+      message: `${target} standalone side-channel proof supports at most ${String(argRegs.length)} positional parameters without --contract (got ${String(spec.params.length)})`,
+    };
+  }
+  if (spec.returns.length > retRegs.length) {
+    return {
+      ok: false,
+      message: `${target} standalone side-channel proof supports at most ${String(retRegs.length)} positional returns without --contract (got ${String(spec.returns.length)})`,
+    };
+  }
+
+  const intParamRegByName = new Map<string, string>();
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    if (p.kind === "int") {
+      intParamRegByName.set(p.name, argRegs[i] as string);
+    }
+  }
+
+  const contractParamJsons: string[] = [];
+  const boundParams: SpecParam[] = [];
+  let hasWritablePtr = false;
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    const reg = argRegs[i] as string;
+    if (p.kind === "int") {
+      const width = specSortBitWidth(p.sort);
+      contractParamJsons.push(
+        '{"reg":' +
+          JSON.stringify(reg) +
+          ',"name":' +
+          JSON.stringify(p.name) +
+          ',"kind":"int","width":' +
+          String(width) +
+          ',"signed":false,"min":0,"max":"profile.max_input_bytes"}',
+      );
+      boundParams.push({ ...p, abiReg: reg });
+    } else if (p.kind === "ptr") {
+      if (p.access !== "read") hasWritablePtr = true;
+      let spanJson: string | null = null;
+      if (p.spanParam !== null && p.fixedSpan !== null) {
+        return { ok: false, message: `pointer parameter '${p.name}' has conflicting dual span_param and fixed_span` };
+      }
+      if (p.spanExpr !== null) {
+        spanJson = specSpanExprToContractJson(p.spanExpr, intParamRegByName);
+      } else if (p.spanParam !== null) {
+        const sReg = intParamRegByName.get(p.spanParam);
+        if (sReg !== undefined) spanJson = '{"op":"param","reg":' + JSON.stringify(sReg) + "}";
+      } else if (p.fixedSpan !== null) {
+        spanJson = '{"op":"const","value":' + String(p.fixedSpan) + "}";
+      }
+      if (spanJson === null) {
+        return {
+          ok: false,
+          message: `standalone ${target} side-channel proof requires pointer parameter '${p.name}' to declare a valid fixed_span, span_param, or span_expr in spec.json (or pass --contract)`,
+        };
+      }
+      const regionsJson =
+        p.access === "read"
+          ? '["buf","rodata","scratch","arena","framebuf","stack"]'
+          : '["scratch","arena","framebuf","stack"]';
+      contractParamJsons.push(
+        '{"reg":' +
+          JSON.stringify(reg) +
+          ',"name":' +
+          JSON.stringify(p.name) +
+          ',"kind":"ptr","access":' +
+          JSON.stringify(p.access) +
+          ',"regions":' +
+          regionsJson +
+          ',"span_bytes":' +
+          spanJson +
+          ',"align":1,"nullable":' +
+          (p.nullable ? "true" : "false") +
+          "}",
+      );
+      boundParams.push({ ...p, abiReg: reg });
+    } else {
+      return {
+        ok: false,
+        message: `standalone ${target} side-channel proof without --contract does not support parameter '${p.name}' of kind '${p.kind}'`,
+      };
+    }
+  }
+
+  const contractReturnJsons: string[] = [];
+  const boundReturns: SpecResult[] = [];
+  for (let i = 0; i < spec.returns.length; i++) {
+    const r = spec.returns[i] as SpecResult;
+    const reg = retRegs[i] as string;
+    if (r.sort === "f32" || r.sort === "f64") {
+      return {
+        ok: false,
+        message: `standalone ${target} side-channel proof without --contract does not support float return '${r.name}'`,
+      };
+    }
+    const width = specSortBitWidth(r.sort);
+    contractReturnJsons.push(
+      '{"reg":' +
+        JSON.stringify(reg) +
+        ',"name":' +
+        JSON.stringify(r.name) +
+        ',"kind":"int","width":' +
+        String(width) +
+        ',"signed":false,"min":0,"max":"profile.max_u64"}',
+    );
+    boundReturns.push({ ...r, abiReg: reg });
+  }
+
+  const isVectorProfile =
+    profile.id === "zerolang-neon-arm64-v1" ||
+    profile.id === "zerolang-simd-v1" ||
+    profile.id === "zerolang-avx2-v1" ||
+    profile.id === "zerolang-avx512-v1";
+  const clobbers: string[] = isArm64
+    ? ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "flags"]
+    : ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"];
+  const preserves: string[] = isArm64
+    ? ["x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp"]
+    : ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"];
+  if (isVectorProfile && isArm64) {
+    for (let v = 0; v < 32; v++) {
+      if (v >= 8 && v <= 15) preserves.push("v" + String(v));
+      else clobbers.push("v" + String(v));
+    }
+  } else if (isVectorProfile && !isArm64) {
+    for (let v = 0; v < 16; v++) clobbers.push("xmm" + String(v));
+  }
+
+  const rawStack = spec.stackBytes > 0 ? spec.stackBytes : Math.min(4096, profile.maxFrameBytes);
+  const stackBytes = Math.min(4096, Math.max(0, Math.ceil(rawStack / 8) * 8));
+  const codeHashBuf = Buffer.alloc(routineBytes.length);
+  for (let i = 0; i < routineBytes.length; i++) codeHashBuf[i] = routineBytes[i] as number;
+  const codeSha = "sha256:" + createHash("sha256").update(codeHashBuf).digest("hex");
+
+  const disjointJsons: string[] = [];
+  for (let i = 0; i < spec.disjointPairs.length; i++) {
+    const dp = spec.disjointPairs[i] as [string, string];
+    disjointJsons.push("[" + JSON.stringify(dp[0]) + "," + JSON.stringify(dp[1]) + "]");
+  }
+
+  const contractJsonText =
+    '{"schema":' +
+    JSON.stringify(isVectorProfile ? "zerolang-contract-v2" : "zerolang-contract-v1") +
+    ',"id":"standalone/spec_derived_ct","version":"0.0.0","target":' +
+    JSON.stringify(target) +
+    ',"isa_profile":' +
+    JSON.stringify(profile.id) +
+    ',"verification_mode":"self_verified","code_sha256":' +
+    JSON.stringify(codeSha) +
+    ',"code_bytes":' +
+    String(routineBytes.length) +
+    ',"rodata":null,"allowed_entry_offsets":[0],"abi":{"params":[' +
+    contractParamJsons.join(",") +
+    '],"returns":[' +
+    contractReturnJsons.join(",") +
+    '],"clobbers":' +
+    JSON.stringify(clobbers) +
+    ',"preserves":' +
+    JSON.stringify(preserves) +
+    ',"stack_bytes":' +
+    String(stackBytes) +
+    ',"stack_align":' +
+    String(isArm64 ? 16 : 8) +
+    '},"memory":{"side_effect_class":' +
+    JSON.stringify(hasWritablePtr ? "mem_write" : "pure") +
+    ',"disjoint_pairs":[' +
+    disjointJsons.join(",") +
+    '],"writes_only_declared_params":true},"termination":{"kind":"straight_line"}}';
+
+  const parsedJson = parseJson(contractJsonText);
+  if (!parsedJson.ok) {
+    return { ok: false, message: `failed to construct standalone contract: ${parsedJson.message}` };
+  }
+  const validated = validateContract(parsedJson.value);
+  if (!validated.ok) {
+    const errParts: string[] = [];
+    for (let i = 0; i < validated.errors.length; i++) {
+      const e = validated.errors[i]!;
+      errParts.push(`${e.path}: ${e.message}`);
+    }
+    return {
+      ok: false,
+      message: `standalone spec-only contract validation failed: ${errParts.join("; ")}`,
+    };
+  }
+  return {
+    ok: true,
+    contract: validated.value,
+    spec: {
+      ...spec,
+      params: boundParams,
+      returns: boundReturns,
+    },
+  };
+}
+
 type PreparedProve =
   | { kind: "done"; result: ExperimentalResult }
   | {
@@ -2367,6 +2610,7 @@ type PreparedProve =
       smtOnlyGate: boolean;
       hasSecrets: boolean;
       hasPendingTier2: boolean;
+      callerDisjointnessAssumed: boolean;
       profileId: string;
       codeBytes: number;
       insnCount: number;
@@ -3311,6 +3555,9 @@ function prepareProve(
       ),
     );
   }
+  let standaloneCtContract: RoutineContract | null = null;
+  let standaloneCtSpec: RoutineSpec | null = null;
+  let callerDisjointnessAssumed = false;
   if (hasSecrets && proofMode !== "functional") {
     if (!isProofTarget(targetRaw)) {
       return donePrep(
@@ -3326,17 +3573,26 @@ function prepareProve(
       );
     }
     if ((targetRaw === "linux-x86_64" || targetRaw === "linux-aarch64") && parsedContract === null) {
-      return donePrep(
-        jsonOut(
-          EXIT_REFUSED,
-          JSON.stringify({
-            ok: false,
-            verdict: "ERROR",
-            code: "prove-contract-required",
-            message: `${targetRaw} side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs`,
-          }),
-        ),
-      );
+      // Spec-only standalone native CT: derive ABI and pointer region views strictly from `spec.json`
+      // only (zero input from untrusted `proof.json` hints) and mandate `caller_disjointness_assumed`
+      // as a `CONDITIONAL_PROVED` premise.
+      const derived = buildStandaloneNativeCtView(parsedSpec.spec, targetRaw, profile, routineBytes);
+      if (!derived.ok) {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-contract-required",
+              message: derived.message,
+            }),
+          ),
+        );
+      }
+      standaloneCtContract = derived.contract;
+      standaloneCtSpec = derived.spec;
+      callerDisjointnessAssumed = true;
     }
   }
 
@@ -3469,11 +3725,12 @@ function prepareProve(
     }
   } else {
     if (!smtOnlyGate) {
+      const effectiveLeafContract = parsedContract ?? standaloneCtContract;
       const leafCheck = verifyLeafWithStates(
         routineBytes,
         profile,
         null,
-        parsedContract,
+        effectiveLeafContract,
         null,
         undefined,
         null,
@@ -3499,23 +3756,26 @@ function prepareProve(
         );
       }
       if (hasSecrets && proofMode !== "functional") {
+        // Standalone native CT ignores untrusted `proof.json` hints completely (`null`).
+        const ctSpec = standaloneCtSpec ?? parsedSpec.spec;
+        const ctHints = callerDisjointnessAssumed ? null : hints;
         const scRes =
           targetRaw === "linux-aarch64"
             ? verifySideChannelArm64(
                 leafCheck.insns,
                 leafCheck.states,
-                parsedSpec.spec,
-                parsedContract as RoutineContract,
-                hints,
+                ctSpec,
+                effectiveLeafContract as RoutineContract,
+                ctHints,
                 profile,
                 ctModel as Arm64CtModelId,
               )
             : verifySideChannelX64(
                 leafCheck.insns,
                 leafCheck.states,
-                parsedSpec.spec,
-                parsedContract as RoutineContract,
-                hints,
+                ctSpec,
+                effectiveLeafContract as RoutineContract,
+                ctHints,
                 profile,
                 ctModel,
               );
@@ -3845,17 +4105,19 @@ function prepareProve(
     });
     const scPathCoverage = routineOnlyPathCoverage();
     const scLowering = "static-taint-v1";
+    const scVerdict = callerDisjointnessAssumed ? "CONDITIONAL_PROVED" : "SIDE_CHANNEL_PROVED";
     const scAssumptionLedger = buildProofAssumptionLedger({
       target,
       sideChannelChecked: true,
       fpModel: null,
+      callerDisjointnessAssumed,
     });
     const scSeal = trySealProofReceipt({
       schema: PROOF_RECEIPT_SCHEMA,
       lowering: scLowering,
       ir_schema: null,
       ok: true,
-      verdict: "SIDE_CHANNEL_PROVED",
+      verdict: scVerdict,
       target,
       proof_mode: proofMode,
       profile: profile.id,
@@ -3885,7 +4147,7 @@ function prepareProve(
             lowering: scLowering,
             ir_schema: null,
             ok: true,
-            verdict: "SIDE_CHANNEL_PROVED",
+            verdict: scVerdict,
             target,
             code: "ok",
             proof_mode: proofMode,
@@ -3930,7 +4192,7 @@ function prepareProve(
             lowering: scLowering,
             ir_schema: null,
             ok: true,
-            verdict: "SIDE_CHANNEL_PROVED",
+            verdict: scVerdict,
             target,
             code: "ok",
             proof_mode: proofMode,
@@ -4431,6 +4693,7 @@ function prepareProve(
             target,
             sideChannelChecked: proofMode !== "functional" && hasSecrets,
             fpModel,
+            callerDisjointnessAssumed,
           }),
           seal: null,
           ...(threadsReceipt !== null ? threadsReceipt : {}),
@@ -4704,6 +4967,7 @@ function prepareProve(
               target,
               sideChannelChecked: proofMode !== "functional" && hasSecrets,
               fpModel,
+              callerDisjointnessAssumed,
             }),
             // Cache hits never mint a fresh evaluator seal; gate-grade proof credit requires
             // a live uncached replay (--no-cache --rlimit) or an already-sealed receipt.
@@ -4740,6 +5004,7 @@ function prepareProve(
       target,
       sideChannelChecked: proofMode !== "functional" && hasSecrets,
       fpModel,
+      callerDisjointnessAssumed,
     }),
     havocReplayBytes: threadsReceipt !== null && threadsReceipt.concurrency_model === "interference-havoc" ? routineBytes : null,
     havocReplayFuncIndex:
@@ -4750,6 +5015,7 @@ function prepareProve(
     smtOnlyGate,
     hasSecrets,
     hasPendingTier2,
+    callerDisjointnessAssumed,
     profileId: effectiveProfileId,
     codeBytes: routineBytes.length,
     insnCount: emitted.insnCount,
@@ -4799,6 +5065,9 @@ function computeFinalVerdict(
     return "CONDITIONAL_PROVED";
   }
   if (prep.assumedCallees !== null && prep.assumedCallees.length > 0) {
+    return "CONDITIONAL_PROVED";
+  }
+  if (prep.callerDisjointnessAssumed) {
     return "CONDITIONAL_PROVED";
   }
   return prep.proofMode === "side-channel"

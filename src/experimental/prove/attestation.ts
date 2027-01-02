@@ -132,6 +132,7 @@ export function buildProofAssumptionLedger(input: {
   target: string;
   sideChannelChecked: boolean;
   fpModel: string | null;
+  callerDisjointnessAssumed?: boolean;
 }): ProofAssumptionEntry[] {
   const entries: ProofAssumptionEntry[] = [
     {
@@ -189,6 +190,15 @@ export function buildProofAssumptionLedger(input: {
       category: "fp_env",
       attested: false,
       summary: "IEEE-754 proof assumes default caller MXCSR/FPCR environment without unmodeled FTZ/DAZ or trap overrides.",
+    });
+  }
+
+  if (input.callerDisjointnessAssumed === true) {
+    entries.push({
+      id: "caller_disjointness_assumed",
+      category: "platform",
+      attested: false,
+      summary: "Standalone native side-channel proof derived ABI and pointer regions strictly from spec.json without a pinned contract.json; caller ABI conformance and pointer disjointness are assumed.",
     });
   }
 

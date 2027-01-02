@@ -398,12 +398,16 @@ malformed:
   `wasm32-threads`, and `wasm64-threads` (unshared linear memory only on threads targets) check
   constant-time execution and secret erasure when `spec.json` declares `secrets` and `--mode` is not
   `functional`.
-  - `linux-x86_64` and `linux-aarch64` require `--contract <path>`. On WebAssembly targets no
-    contract is required, and the spec and hints carry the bindings.
-  - The latency model comes from `--ct-model`: `x86_64-doitm-v1` (the default) or
-    `x86_64-no-mul-v1`, `aarch64-dit-v1`, `wasm32-ct-v1` or `wasm32-ct-strict-v1`,
-    `wasm64-ct-v1` or `wasm64-ct-strict-v1`, `wasm32-threads-ct-v1`, and `wasm64-threads-ct-v1`.
-    A model from another target is a usage error.
+  - `linux-x86_64` and `linux-aarch64` normally take `--contract <path>` for unconditional
+    `SIDE_CHANNEL_PROVED` / `PROVED` receipts. Standalone native CT checks without `--contract`
+    derive positional System V AMD64 / AAPCS64 ABI and pointer-region views strictly from
+    `spec.json` (zero input from untrusted `proof.json` hints), emit `caller_disjointness_assumed`
+    in `assumption_ledger`, and downgrade the verdict to `CONDITIONAL_PROVED`. On WebAssembly
+    targets no contract is required, and the spec and hints carry the bindings.
+  - The latency model comes from `--ct-model`: `x86_64-doitm-v1` (the default), `x86_64-doitm-v2`,
+    or `x86_64-no-mul-v1`, `aarch64-dit-v1` or `aarch64-dit-v2`, `wasm32-ct-v1` or
+    `wasm32-ct-strict-v1`, `wasm64-ct-v1` or `wasm64-ct-strict-v1`, `wasm32-threads-ct-v1`, and
+    `wasm64-threads-ct-v1`. A model from another target is a usage error.
   - On `linux-x86_64`, constant-time and secret-erasure proofs cover SSE2, AVX2, and AVX-512 SIMD
     routines (including high-bank `zmm16`–`zmm31` and `k0`–`k7`). `vzeroupper` clears taint in the
     upper 128..511 bits of `zmm0`–`zmm15` while preserving the low 128 bits and `zmm16`–`zmm31`.
@@ -412,14 +416,20 @@ malformed:
     secret opmasks on masked loads or stores are refused, and secret `vpsllvd` shift counts are
     refused under `x86_64-no-mul-v1` and permitted under `x86_64-doitm-v1`. Under `x86_64-doitm-v1`,
     receipts and `latency_table_sha256` bind `doitm_list_revision` (`"2024-03"`).
-  - Each proof covers one routine slice, and a `zero prove` run supplies no call-target context or
-    callee summaries. A call in a secret-annotated routine is refused as `ct-call-unsupported`, and
-    on `linux-x86_64` an indirect jump without verified jump-table targets is refused as
-    `ct-indirect-branch-unsupported`. In library interprocedural calls, callee summaries are keyed
-    by `(rangeId, entryOffset)` so an entry-0 summary is never reused for a call entering an
-    interior offset. On `linux-x86_64` and `linux-aarch64` the static leaf verifier runs first, and
-    it refuses a direct `call` because a standalone leaf has no call-target table, so such a routine
-    stops at `VERIFY_FAILED`.
+  - Memory-region erasure uses symbolic disjoint byte-interval maps across `linux-x86_64`,
+    `linux-aarch64`, and WebAssembly (supporting > 4 KiB fixed spans, concrete dynamic-span
+    intervals, `memory.fill` full-span wipes, and verified callee `secrets.erase.memory` span
+    clearing alongside Tier-2 SMT zeroing obligations).
+  - WebAssembly CT analysis admits function bodies up to 128 KiB (`MAX_WASM_CT_BODY_BYTES`) and
+    checks all multi-value return slots (`ret0..retN`).
+  - Library interprocedural CT summaries (`CalleeSideChannelSummary` on `linux-x86_64` and
+    `linux-aarch64` keyed by `(rangeId, entryOffset)` and pinned by `code_sha256` + timing-model
+    digests; `WasmCalleeSideChannelSummary` on WebAssembly keyed by `funcIndex` and pinned by
+    `bodySha256` + timing-model digests with call-graph acyclicity checks) compose direct calls
+    and tail calls while keeping indirect calls (`blr`, `call_indirect`, `return_call_indirect`)
+    and uncertified indirect jumps (`br` / `jmp_indirect`) refused fail-closed. A standalone
+    `zero prove` run supplies no call-target context or callee summaries, so calls are refused as
+    `ct-call-unsupported` / `ct-tail-call-unsupported`.
   - Constant-time checks assume the selected timing model. Receipts record
     `"cpu_timing_mode_attested": false` because `zero` does not attest host hardware MSR state.
     `wasm32` and `wasm64` receipts also record `"host_jit_erasure_unverified": true`, because a host

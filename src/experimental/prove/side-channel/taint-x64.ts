@@ -46,6 +46,21 @@ import {
   transferTablesSha256,
 } from "./tables-x64.ts";
 import {
+  BYTES_PER_TAINT_INTERVAL,
+  EMPTY_REGION_TAINT,
+  UNIFORM_REGION_TAINT,
+  firstUncoveredTaintedByte,
+  normalizeByteIntervals,
+  regionTaintAddRange,
+  regionTaintEquals,
+  regionTaintIsDirty,
+  regionTaintJoin,
+  regionTaintOverlapsRange,
+  regionTaintSubtractRange,
+  type ByteInterval as TaintByteInterval,
+  type RegionTaintMap,
+} from "./interval-map.ts";
+import {
   FLAG_COUNT,
   FLAG_NAMES,
   LANE_FULL64,
@@ -66,7 +81,6 @@ import {
 } from "./types.ts";
 
 const MAX_RPO_PASSES = 64;
-const MAX_FIXED_REGION_BYTES = 4096;
 /** Aggregate byte cap across all allocated taint buffers in one verification run (16 MiB). */
 export const MAX_TAINT_MEMORY_BYTES = 16 * 1024 * 1024;
 const GPR_COUNT = 16;
@@ -181,7 +195,82 @@ type RegionMeta = {
   writable: boolean;
   fixedSpan: number | null;
   spanParam: string | null;
+  spanParamRegIdx: number;
 };
+
+function resolveCanonicalRegionSpan(p: SpecParam & { kind: "ptr" }): { fixedSpan: number | null; spanParam: string | null } {
+  // Refuse conflicting dual span declarations fail-closed and follow canonical `spanExpr` order.
+  if (p.spanParam !== null && p.fixedSpan !== null) {
+    return { fixedSpan: null, spanParam: null };
+  }
+  if (p.spanExpr !== null) {
+    if (p.spanExpr.op === "const") return { fixedSpan: p.spanExpr.value, spanParam: null };
+    if (p.spanExpr.op === "param") return { fixedSpan: null, spanParam: p.spanExpr.name };
+    return { fixedSpan: null, spanParam: null };
+  }
+  return { fixedSpan: p.fixedSpan, spanParam: p.spanParam };
+}
+
+function hasOtherSecretAlias(
+  regions: Uint8Array,
+  rIdx: number,
+  aliasMatrix: readonly (readonly boolean[])[],
+): boolean {
+  const row = aliasMatrix[rIdx] as readonly boolean[];
+  for (let j = 0; j < regions.length; j++) {
+    if (j !== rIdx && row[j] === true && (regions[j] as number) !== 0) return true;
+  }
+  return false;
+}
+
+function flowStateProvesLenCoversSpanParam(
+  flowState: FlowState,
+  lenRegIdx: number,
+  meta: RegionMeta,
+): boolean {
+  if (lenRegIdx < 0 || meta.spanParam === null) return false;
+  const lv = flowState.regs[lenRegIdx];
+  if (meta.regionId === flowState.lengthRegion && lv !== undefined && isInt(lv)) {
+    if (lv.minMinusLen !== null && lv.minMinusLen >= 0) return true;
+  }
+  if (meta.spanParamRegIdx >= 0 && flowState.written[meta.spanParamRegIdx] === false) {
+    if (lenRegIdx === meta.spanParamRegIdx) return true;
+    const diffs = flowState.regDiffs;
+    if (diffs !== undefined) {
+      for (let i = 0; i < diffs.length; i++) {
+        const d = diffs[i]!;
+        if (d.a === lenRegIdx && d.b === meta.spanParamRegIdx && d.delta >= 0) return true;
+        if (d.b === lenRegIdx && d.a === meta.spanParamRegIdx && d.delta <= 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function calleeOutputsOverlapErase(
+  calleeSecOuts: readonly SpecSecretOutput[],
+  ptrName: string,
+  eraseOff: SpecSecretEraseMemory["offBytes"],
+  eraseLen: SpecSecretEraseMemory["lenBytes"],
+): boolean {
+  for (let i = 0; i < calleeSecOuts.length; i++) {
+    const o = calleeSecOuts[i] as SpecSecretOutput;
+    if (o.ptr !== ptrName) continue;
+    if (
+      o.offBytes.kind === "const" &&
+      o.lenBytes.kind === "const" &&
+      eraseOff.kind === "const" &&
+      eraseLen.kind === "const"
+    ) {
+      const oEnd = o.offBytes.value + o.lenBytes.value;
+      const eEnd = eraseOff.value + eraseLen.value;
+      if (o.offBytes.value < eEnd && eraseOff.value < oEnd) return true;
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
 
 type TaintState = {
   gpr: Uint8Array;
@@ -191,12 +280,22 @@ type TaintState = {
   /** Lazily allocated COW stack taint map (`null` means every stack byte is public/0). */
   stack: Uint8Array | null;
   regions: Uint8Array;
-  /** Lazily allocated COW per-byte taint maps (`null` means every byte equals `regions[i]`). */
-  regionBytes: (Uint8Array | null)[];
-  regionHasBytes: boolean[];
+  /** Symbolic disjoint byte-interval taint maps per region (supports any fixed span and dynamic concrete spans). */
+  regionMaps: RegionTaintMap[];
 };
 
 const FIXED_HEADER_BYTES = GPR_COUNT + VEC_COUNT + KMASK_COUNT + FLAG_COUNT;
+
+function chargeIntervalsBudget(budget: TaintMemBudget, map: RegionTaintMap): boolean {
+  if (map.uniform || map.intervals.length === 0) return true;
+  const bytes = map.intervals.length * BYTES_PER_TAINT_INTERVAL;
+  if (budget.used + bytes > budget.limit) {
+    budget.exceeded = true;
+    return false;
+  }
+  budget.used += bytes;
+  return true;
+}
 
 function allocTaintState(regionsMeta: readonly RegionMeta[], budget: TaintMemBudget): TaintState | null {
   const hdrBytes = FIXED_HEADER_BYTES + regionsMeta.length;
@@ -205,12 +304,9 @@ function allocTaintState(regionsMeta: readonly RegionMeta[], budget: TaintMemBud
     return null;
   }
   budget.used += hdrBytes;
-  const regionBytes: (Uint8Array | null)[] = [];
-  const regionHasBytes: boolean[] = [];
+  const regionMaps: RegionTaintMap[] = [];
   for (let i = 0; i < regionsMeta.length; i++) {
-    const m = regionsMeta[i] as RegionMeta;
-    regionBytes.push(null);
-    regionHasBytes.push(m.fixedSpan !== null && m.fixedSpan <= MAX_FIXED_REGION_BYTES);
+    regionMaps.push(EMPTY_REGION_TAINT);
   }
   return {
     gpr: new Uint8Array(GPR_COUNT),
@@ -219,8 +315,7 @@ function allocTaintState(regionsMeta: readonly RegionMeta[], budget: TaintMemBud
     flags: new Uint8Array(FLAG_COUNT),
     stack: null,
     regions: new Uint8Array(regionsMeta.length),
-    regionBytes,
-    regionHasBytes,
+    regionMaps,
   };
 }
 
@@ -236,12 +331,10 @@ function cloneTaintState(src: TaintState, budget: TaintMemBudget): TaintState | 
   const kmask = new Uint8Array(src.kmask.length); kmask.set(src.kmask);
   const flags = new Uint8Array(src.flags.length); flags.set(src.flags);
   const regions = new Uint8Array(src.regions.length); regions.set(src.regions);
-  // Copy-on-write sharing for stack and per-byte region arrays: zero copies until mutated!
-  const rb: (Uint8Array | null)[] = [];
-  const rhb: boolean[] = [];
-  for (let i = 0; i < src.regionBytes.length; i++) {
-    rb.push(src.regionBytes[i] ?? null);
-    rhb.push(src.regionHasBytes[i] === true);
+  // Share immutable `RegionTaintMap` entries and COW stack array until mutated.
+  const rm: RegionTaintMap[] = [];
+  for (let i = 0; i < src.regionMaps.length; i++) {
+    rm.push(src.regionMaps[i] as RegionTaintMap);
   }
   return {
     gpr,
@@ -250,8 +343,7 @@ function cloneTaintState(src: TaintState, budget: TaintMemBudget): TaintState | 
     flags,
     stack: src.stack,
     regions,
-    regionBytes: rb,
-    regionHasBytes: rhb,
+    regionMaps: rm,
   };
 }
 
@@ -266,26 +358,6 @@ function ensureWritableStack(st: TaintState, maxStack: number, budget: TaintMemB
   const copy = cloneTrackedU8(budget, st.stack);
   if (copy === null) return null;
   st.stack = copy;
-  return copy;
-}
-
-function ensureWritableRegionBytes(
-  st: TaintState,
-  rIdx: number,
-  fixedSpan: number,
-  budget: TaintMemBudget,
-): Uint8Array | null {
-  const existing = st.regionBytes[rIdx] ?? null;
-  if (existing === null) {
-    const arr = allocTrackedU8(budget, fixedSpan);
-    if (arr === null) return null;
-    if ((st.regions[rIdx] as number) !== 0) arr.fill(1);
-    st.regionBytes[rIdx] = arr;
-    return arr;
-  }
-  const copy = cloneTrackedU8(budget, existing);
-  if (copy === null) return null;
-  st.regionBytes[rIdx] = copy;
   return copy;
 }
 
@@ -314,7 +386,6 @@ function joinTaintInto(
   }
   if (src.stack !== null && dst.stack !== src.stack) {
     if (dst.stack === null) {
-      // Check if src.stack has any non-zero byte; if so, share COW reference directly!
       let anyDirty = false;
       for (let i = 0; i < src.stack.length; i++) {
         if ((src.stack[i] as number) !== 0) { anyDirty = true; break; }
@@ -342,63 +413,15 @@ function joinTaintInto(
       }
     }
   }
-  // Remember the destination's own summary for each region before the join overwrites it: the
-  // byte-level merge below must not mistake a bit this join just added for one the destination
-  // already carried, or a public region joined with a partly tainted one would be treated as
-  // uniformly tainted and every untouched byte would come out secret-tainted.
-  const dstUniformBefore: number[] = new Array<number>(dst.regions.length);
-  for (let i = 0; i < dst.regions.length; i++) {
-    const before = dst.regions[i] as number;
-    dstUniformBefore[i] = before;
-    const n = before | (src.regions[i] as number);
-    if (n !== dst.regions[i]) { dst.regions[i] = n; changed = true; }
-  }
-  for (let i = 0; i < dst.regionBytes.length; i++) {
-    if (dst.regionHasBytes[i] !== true || src.regionHasBytes[i] !== true) continue;
-    const da = dst.regionBytes[i] ?? null;
-    const sa = src.regionBytes[i] ?? null;
-    const span = (regionsMeta[i] as RegionMeta).fixedSpan ?? 0;
-    const dUniform = dstUniformBefore[i] as number;
-    const sUniform = src.regions[i] as number;
-    if (da === sa) {
-      // Both null (uniform) or same shared COW buffer: if both null, dst.regions[i] already joined above!
-      continue;
-    }
-    if (da === null && sa !== null) {
-      if (dUniform === 1) {
-        // dst is already uniformly all-1 (top) -> subsumes sa!
-        continue;
-      }
-      // dst was uniformly 0, sa has specific bytes -> adopt COW reference directly!
-      dst.regionBytes[i] = sa;
-      changed = true;
-      continue;
-    }
-    if (da !== null && sa === null) {
-      if (sUniform === 0) continue;
-      // src is uniformly all-1 -> dst becomes uniformly all-1 (drop dense buffer!).
-      dst.regionBytes[i] = null;
-      dst.regions[i] = 1;
-      changed = true;
-      continue;
-    }
-    // Both da and sa are distinct non-null buffers: COW merge only if any bit flips.
-    const dBuf = da as Uint8Array;
-    const sBuf = sa as Uint8Array;
-    let needsWrite = false;
-    for (let j = 0; j < dBuf.length && j < span; j++) {
-      if (((dBuf[j] as number) | (sBuf[j] as number)) !== (dBuf[j] as number)) {
-        needsWrite = true;
-        break;
-      }
-    }
-    if (needsWrite) {
-      const merged = cloneTrackedU8(budget, dBuf);
-      if (merged === null) return false;
-      for (let j = 0; j < merged.length; j++) {
-        merged[j] = (merged[j] as number) | (sBuf[j] as number);
-      }
-      dst.regionBytes[i] = merged;
+  for (let i = 0; i < dst.regionMaps.length; i++) {
+    const dm = dst.regionMaps[i] as RegionTaintMap;
+    const sm = src.regionMaps[i] as RegionTaintMap;
+    if (dm === sm) continue;
+    const joined = regionTaintJoin(dm, sm, (regionsMeta[i] as RegionMeta).fixedSpan);
+    if (!regionTaintEquals(dm, joined)) {
+      if (!chargeIntervalsBudget(budget, joined)) return false;
+      dst.regionMaps[i] = joined;
+      dst.regions[i] = regionTaintIsDirty(joined) ? 1 : 0;
       changed = true;
     }
   }
@@ -684,29 +707,15 @@ function readMemTaint(
   if (val === undefined || !isPtr(val)) return 1;
   const bases = ptrBases(val);
 
-  // If unambiguous single fixed-span region with singleton offset and no tainted distinct alias, read exact bytes.
+  // If unambiguous single region with singleton offset and no tainted distinct alias, query exact intervals.
   if (bases.length === 1) {
     const rIdx = findRegionIndexById(regionsMeta, bases[0] as string);
-    if (rIdx >= 0 && st.regionHasBytes[rIdx] === true) {
-      const byteArr = st.regionBytes[rIdx] ?? null;
+    if (rIdx >= 0) {
       const meta = regionsMeta[rIdx] as RegionMeta;
-      const span = meta.fixedSpan ?? 0;
       const off = resolveAccessOffset(flowState, val, access);
-      if (off !== null && off + access.width <= span) {
-        let otherAliasSecret = false;
-        const row = aliasMatrix[rIdx] as readonly boolean[];
-        for (let j = 0; j < regionsMeta.length; j++) {
-          if (j !== rIdx && row[j] === true && (st.regions[j] as number) !== 0) {
-            otherAliasSecret = true;
-            break;
-          }
-        }
-        if (!otherAliasSecret) {
-          if (byteArr === null) return (st.regions[rIdx] as number) !== 0 ? 1 : 0;
-          for (let b = off; b < off + access.width; b++) {
-            if ((byteArr[b] as number) !== 0) return 1;
-          }
-          return 0;
+      if (off !== null && (meta.fixedSpan === null || off + access.width <= meta.fixedSpan)) {
+        if (!hasOtherSecretAlias(st.regions, rIdx, aliasMatrix)) {
+          return regionTaintOverlapsRange(st.regionMaps[rIdx] as RegionTaintMap, off, off + access.width) ? 1 : 0;
         }
       }
     }
@@ -771,26 +780,14 @@ function writeMemTaint(
       for (let j = 0; j < regionsMeta.length; j++) {
         if (row[j] !== true) continue;
         const jMeta = regionsMeta[j] as RegionMeta;
-        const jSpan = jMeta.fixedSpan ?? 0;
-        const prevRegionTaint = st.regions[j] as number;
-        const prevBuf = st.regionBytes[j] ?? null;
-        if (st.regionHasBytes[j] === true && jSpan > 0) {
-          const off = bases.length === 1 && j === rIdx ? resolveAccessOffset(flowState, val, access) : null;
-          if (off !== null && off + access.width <= jSpan) {
-            if (prevBuf === null && prevRegionTaint === 1) {
-              // Already uniformly tainted across full span.
-              continue;
-            }
-            const byteArr = ensureWritableRegionBytes(st, j, jSpan, budget);
-            if (byteArr === null) return;
-            for (let b = off; b < off + access.width; b++) byteArr[b] = 1;
-            st.regions[j] = 1;
-          } else {
-            // Whole region tainted -> uniform 1 (drop dense buffer!).
-            st.regionBytes[j] = null;
-            st.regions[j] = 1;
-          }
+        const off = bases.length === 1 && j === rIdx ? resolveAccessOffset(flowState, val, access) : null;
+        if (off !== null && (jMeta.fixedSpan === null || off + access.width <= jMeta.fixedSpan)) {
+          const updated = regionTaintAddRange(st.regionMaps[j] as RegionTaintMap, off, off + access.width, jMeta.fixedSpan);
+          if (!chargeIntervalsBudget(budget, updated)) return;
+          st.regionMaps[j] = updated;
+          st.regions[j] = 1;
         } else {
+          st.regionMaps[j] = UNIFORM_REGION_TAINT;
           st.regions[j] = 1;
         }
       }
@@ -798,32 +795,20 @@ function writeMemTaint(
     return;
   }
 
-  // Public store: exact strong update only for single unambiguous fixed-span region, singleton offset, no secret alias.
+  // Public store: exact strong interval subtraction for unambiguous region, singleton offset, no secret alias.
   if (bases.length === 1) {
     const rIdx = findRegionIndexById(regionsMeta, bases[0] as string);
-    if (rIdx >= 0 && st.regionHasBytes[rIdx] === true) {
-      const span = (regionsMeta[rIdx] as RegionMeta).fixedSpan ?? 0;
-      if ((st.regions[rIdx] as number) === 0 && (st.regionBytes[rIdx] ?? null) === null) return;
+    if (rIdx >= 0) {
+      const meta = regionsMeta[rIdx] as RegionMeta;
+      const curMap = st.regionMaps[rIdx] as RegionTaintMap;
+      if (!regionTaintIsDirty(curMap)) return;
       const off = resolveAccessOffset(flowState, val, access);
-      if (off !== null && off + access.width <= span) {
-        let otherAliasSecret = false;
-        const row = aliasMatrix[rIdx] as readonly boolean[];
-        for (let j = 0; j < regionsMeta.length; j++) {
-          if (j !== rIdx && row[j] === true && (st.regions[j] as number) !== 0) {
-            otherAliasSecret = true;
-            break;
-          }
-        }
-        if (!otherAliasSecret) {
-          const byteArr = ensureWritableRegionBytes(st, rIdx, span, budget);
-          if (byteArr === null) return;
-          for (let b = off; b < off + access.width; b++) byteArr[b] = 0;
-          let any = 0;
-          for (let b = 0; b < byteArr.length; b++) {
-            if ((byteArr[b] as number) !== 0) { any = 1; break; }
-          }
-          st.regions[rIdx] = any;
-          if (any === 0) st.regionBytes[rIdx] = null;
+      if (off !== null && (meta.fixedSpan === null || off + access.width <= meta.fixedSpan)) {
+        if (!hasOtherSecretAlias(st.regions, rIdx, aliasMatrix)) {
+          const updated = regionTaintSubtractRange(curMap, off, off + access.width, meta.fixedSpan);
+          if (!chargeIntervalsBudget(budget, updated)) return;
+          st.regionMaps[rIdx] = updated;
+          st.regions[rIdx] = regionTaintIsDirty(updated) ? 1 : 0;
         }
       }
     }
@@ -1135,9 +1120,28 @@ function applyCalleeSummaryToState(
             if (rIdx >= 0) {
               const row = aliasMatrix[rIdx] as readonly boolean[];
               for (let j = 0; j < regionsMeta.length; j++) {
-                if (row[j] === true) {
+                if (row[j] !== true) continue;
+                const jMeta = regionsMeta[j] as RegionMeta;
+                if (
+                  bases.length === 1 &&
+                  j === rIdx &&
+                  rv.offLo === rv.offHi &&
+                  co.offBytes.kind === "const" &&
+                  co.lenBytes.kind === "const" &&
+                  rv.offLo + co.offBytes.value >= 0 &&
+                  (jMeta.fixedSpan === null || rv.offLo + co.offBytes.value + co.lenBytes.value <= jMeta.fixedSpan)
+                ) {
+                  const start = rv.offLo + co.offBytes.value;
+                  const end = start + co.lenBytes.value;
+                  const updated = regionTaintAddRange(next.regionMaps[j] as RegionTaintMap, start, end, jMeta.fixedSpan);
+                  if (!chargeIntervalsBudget(budget, updated)) {
+                    return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+                  }
+                  next.regionMaps[j] = updated;
                   next.regions[j] = 1;
-                  next.regionBytes[j] = null;
+                } else {
+                  next.regions[j] = 1;
+                  next.regionMaps[j] = UNIFORM_REGION_TAINT;
                 }
               }
             }
@@ -1147,6 +1151,78 @@ function applyCalleeSummaryToState(
     }
     if (enforceCt && co.classification === "declassified" && co.reason !== null && transitiveDeclassified !== null) {
       transitiveDeclassified.push({ target: `callee:${target.rangeId}:output:${co.ptr}`, reason: co.reason });
+    }
+  }
+  // Strong-clear memory spans independently proved zeroed by the callee (`secretErasure === "proved"`).
+  // Precedent: Almeida et al. (ct-verif, USENIX Security 2016) & LLVM MemorySSA / GCC IPA-modref
+  // strong-update summary transfer for verified zeroizing callees.
+  const calleeErases = validSum.secrets !== null ? validSum.secrets.erase.memory : [];
+  if (validSum.constantTime && validSum.secretErasure === "proved" && calleeErases.length > 0) {
+    for (let i = 0; i < calleeErases.length; i++) {
+      const em = calleeErases[i] as SpecSecretEraseMemory;
+      if (calleeOutputsOverlapErase(calleeSecOuts, em.ptr, em.offBytes, em.lenBytes)) continue;
+      let cp: (typeof target.contract.abi.params)[number] | null = null;
+      for (let p = 0; p < target.contract.abi.params.length; p++) {
+        const cand = target.contract.abi.params[p] as (typeof target.contract.abi.params)[number];
+        if (cand.name === em.ptr) { cp = cand; break; }
+      }
+      if (cp === null || (cp.kind !== "ptr" && cp.kind !== "struct_ptr")) continue;
+      const gIdx = gprIndex(cp.reg);
+      const rv = gIdx >= 0 ? flowState.regs[gIdx] : undefined;
+      if (rv === undefined || !isPtr(rv)) continue;
+      const bases = ptrBases(rv);
+      if (bases.length !== 1) continue;
+      const rIdx = findRegionIndexById(regionsMeta, bases[0] as string);
+      if (rIdx < 0) continue;
+      const meta = regionsMeta[rIdx] as RegionMeta;
+      if (!meta.writable) continue;
+      if (hasOtherSecretAlias(next.regions, rIdx, aliasMatrix)) continue;
+
+      if (
+        rv.offLo === rv.offHi &&
+        em.offBytes.kind === "const" &&
+        em.lenBytes.kind === "const" &&
+        em.lenBytes.value > 0
+      ) {
+        const start = rv.offLo + em.offBytes.value;
+        const end = start + em.lenBytes.value;
+        const curMap = next.regionMaps[rIdx] as RegionTaintMap;
+        if (meta.fixedSpan !== null && start === 0 && end >= meta.fixedSpan) {
+          next.regions[rIdx] = 0;
+          next.regionMaps[rIdx] = EMPTY_REGION_TAINT;
+        } else if (
+          start >= 0 &&
+          (meta.fixedSpan === null || end <= meta.fixedSpan) &&
+          regionTaintIsDirty(curMap)
+        ) {
+          const updated = regionTaintSubtractRange(curMap, start, end, meta.fixedSpan);
+          if (!chargeIntervalsBudget(budget, updated)) {
+            return fail("ct-analysis-budget", insn, "taint-memory", "bytes:" + String(budget.used), `side-channel taint analysis exceeded memory budget (${String(budget.limit)} bytes)`);
+          }
+          next.regionMaps[rIdx] = updated;
+          next.regions[rIdx] = regionTaintIsDirty(updated) ? 1 : 0;
+        }
+      } else if (
+        rv.offLo === 0 &&
+        rv.offHi === 0 &&
+        em.offBytes.kind === "const" &&
+        em.offBytes.value === 0 &&
+        em.lenBytes.kind === "param" &&
+        meta.spanParam !== null
+      ) {
+        let lpRegIdx = -1;
+        for (let p = 0; p < target.contract.abi.params.length; p++) {
+          const cand = target.contract.abi.params[p] as (typeof target.contract.abi.params)[number];
+          if (cand.name === em.lenBytes.name && cand.kind === "int") {
+            lpRegIdx = gprIndex(cand.reg);
+            break;
+          }
+        }
+        if (flowStateProvesLenCoversSpanParam(flowState, lpRegIdx, meta)) {
+          next.regions[rIdx] = 0;
+          next.regionMaps[rIdx] = EMPTY_REGION_TAINT;
+        }
+      }
     }
   }
   if (enforceCt && transitiveDeclassified !== null) {
@@ -1832,27 +1908,6 @@ function byteSpanCoversFullParam(
   return false;
 }
 
-function byteCoveredBySpans(
-  paramName: string,
-  byteIdx: number,
-  outputs: readonly SpecSecretOutput[],
-  erases: readonly SpecSecretEraseMemory[],
-): boolean {
-  for (let i = 0; i < outputs.length; i++) {
-    const o = outputs[i] as SpecSecretOutput;
-    if (o.ptr === paramName && o.offBytes.kind === "const" && o.lenBytes.kind === "const") {
-      if (byteIdx >= o.offBytes.value && byteIdx < o.offBytes.value + o.lenBytes.value) return true;
-    }
-  }
-  for (let i = 0; i < erases.length; i++) {
-    const e = erases[i] as SpecSecretEraseMemory;
-    if (e.ptr === paramName && e.offBytes.kind === "const" && e.lenBytes.kind === "const") {
-      if (byteIdx >= e.offBytes.value && byteIdx < e.offBytes.value + e.lenBytes.value) return true;
-    }
-  }
-  return false;
-}
-
 function formatLaneRange(mask: number): string {
   const parts: string[] = [];
   if ((mask & 0x1) !== 0) parts.push("0..7");
@@ -1912,12 +1967,24 @@ export function verifySideChannelX64(
     if (rv === undefined || !isPtr(rv)) {
       return fail("ct-unmapped-secret-region", null, "entry-binding", p.name, `pointer parameter '${p.name}' (${p.abiReg}) has no entry pointer region in FlowState`);
     }
+    const spanInfo = resolveCanonicalRegionSpan(p);
+    let spanParamRegIdx = -1;
+    if (spanInfo.spanParam !== null) {
+      for (let j = 0; j < spec.params.length; j++) {
+        const sp = spec.params[j] as SpecParam;
+        if (sp.name === spanInfo.spanParam && sp.kind === "int" && sp.abiReg !== undefined) {
+          spanParamRegIdx = gprIndex(sp.abiReg);
+          break;
+        }
+      }
+    }
     regionsMeta.push({
       regionId: rv.base,
       paramName: p.name,
       writable: p.access !== "read",
-      fixedSpan: p.fixedSpan,
-      spanParam: p.spanParam,
+      fixedSpan: spanInfo.fixedSpan,
+      spanParam: spanInfo.spanParam,
+      spanParamRegIdx,
     });
   }
 
@@ -1964,12 +2031,11 @@ export function verifySideChannelX64(
         return fail("ct-unmapped-secret-region", null, "entry-binding", sp.name, `secret pointee parameter '${sp.name}' has no entry region in FlowState`);
       }
       // Propagate initial secret pointee taint to every region allowed to alias it at entry.
-      // Uniformly tainted across full span (`regionBytes[j] === null` represents uniform `regions[j]`).
       const row = aliasMatrix[rIdx] as readonly boolean[];
       for (let j = 0; j < regionsMeta.length; j++) {
         if (row[j] !== true) continue;
         entryTaint.regions[j] = 1;
-        entryTaint.regionBytes[j] = null;
+        entryTaint.regionMaps[j] = UNIFORM_REGION_TAINT;
       }
     }
   }
@@ -2292,27 +2358,13 @@ export function verifySideChannelX64(
         );
       }
 
-      // 6. Check writable parameter memory regions (per-byte for fixed spans, full-span coverage for coarse regions)
+      // 6. Check writable parameter memory regions via symbolic byte-interval coverage
       for (let r = 0; r < regionsMeta.length; r++) {
         const meta = regionsMeta[r] as RegionMeta;
         if (!meta.writable) continue;
-        if ((exitState.regions[r] as number) === 0) continue;
-        if (exitState.regionHasBytes[r] === true) {
-          const byteArr = exitState.regionBytes[r] ?? null;
-          const span = meta.fixedSpan ?? 0;
-          for (let b = 0; b < span; b++) {
-            const isTainted = byteArr === null ? true : (byteArr[b] as number) !== 0;
-            if (isTainted && !byteCoveredBySpans(meta.paramName, b, secrets.outputs, secrets.erase.memory)) {
-              return fail(
-                "ct-secret-mem-not-erased",
-                insn,
-                "secret-erasure",
-                meta.paramName + "[" + String(b) + "]",
-                `writable parameter '${meta.paramName}' retains secret taint at byte offset ${String(b)} outside secrets.outputs and secrets.erase.memory at ${exitKind} (0x${insn.offset.toString(16)})`,
-              );
-            }
-          }
-        } else {
+        const rmap = exitState.regionMaps[r] as RegionTaintMap;
+        if (!regionTaintIsDirty(rmap)) continue;
+        if (rmap.uniform) {
           if (!byteSpanCoversFullParam(meta, secrets.outputs, secrets.erase.memory)) {
             return fail(
               "ct-secret-mem-not-erased",
@@ -2322,6 +2374,32 @@ export function verifySideChannelX64(
               `writable parameter '${meta.paramName}' retains secret taint and is not fully covered by secrets.outputs and secrets.erase.memory at ${exitKind} (0x${insn.offset.toString(16)})`,
             );
           }
+          continue;
+        }
+        // Check exact tainted intervals against constant + full-span coverage in O(intervals + spans).
+        if (byteSpanCoversFullParam(meta, secrets.outputs, secrets.erase.memory)) continue;
+        const rawCovered: TaintByteInterval[] = [];
+        for (let oi = 0; oi < secrets.outputs.length; oi++) {
+          const o = secrets.outputs[oi] as SpecSecretOutput;
+          if (o.ptr === meta.paramName && o.offBytes.kind === "const" && o.lenBytes.kind === "const") {
+            rawCovered.push({ start: o.offBytes.value, end: o.offBytes.value + o.lenBytes.value });
+          }
+        }
+        for (let ei = 0; ei < secrets.erase.memory.length; ei++) {
+          const e = secrets.erase.memory[ei] as SpecSecretEraseMemory;
+          if (e.ptr === meta.paramName && e.offBytes.kind === "const" && e.lenBytes.kind === "const") {
+            rawCovered.push({ start: e.offBytes.value, end: e.offBytes.value + e.lenBytes.value });
+          }
+        }
+        const uncovered = firstUncoveredTaintedByte(rmap, normalizeByteIntervals(rawCovered));
+        if (uncovered >= 0) {
+          return fail(
+            "ct-secret-mem-not-erased",
+            insn,
+            "secret-erasure",
+            meta.paramName + "[" + String(uncovered) + "]",
+            `writable parameter '${meta.paramName}' retains secret taint at byte offset ${String(uncovered)} outside secrets.outputs and secrets.erase.memory at ${exitKind} (0x${insn.offset.toString(16)})`,
+          );
         }
       }
     }

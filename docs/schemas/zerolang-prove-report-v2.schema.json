@@ -707,7 +707,7 @@
         "lowering": { "const": "static-taint-v1" },
         "ir_schema": { "type": "null" },
         "ok": { "const": true },
-        "verdict": { "const": "SIDE_CHANNEL_PROVED" },
+        "verdict": { "enum": ["SIDE_CHANNEL_PROVED", "CONDITIONAL_PROVED"] },
         "target": {
           "type": "string",
           "enum": ["linux-x86_64", "linux-aarch64", "wasm32", "wasm64", "wasm32-threads", "wasm64-threads"]

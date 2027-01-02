@@ -462,7 +462,8 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const rawVerdict = asString(objGet(root, "verdict"));
   const isStaticTaintOnly =
     rawProofMode === "side-channel" &&
-    rawVerdict === "SIDE_CHANNEL_PROVED" &&
+    (rawVerdict === "SIDE_CHANNEL_PROVED" || rawVerdict === "CONDITIONAL_PROVED") &&
+    asString(objGet(root, "lowering")) === "static-taint-v1" &&
     solver === "not_applicable" &&
     solverMode === "not_applicable";
   if (
@@ -487,19 +488,38 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   }
   const assumedCallees = parsedAssumed.callees;
   const hasAssumedCallees = assumedCallees !== null && assumedCallees.length > 0;
+  let hasCallerDisjointnessAssumed = false;
+  const rawLedgerCond = asArr(objGet(root, "assumption_ledger"));
+  if (rawLedgerCond !== null) {
+    for (let i = 0; i < rawLedgerCond.length; i++) {
+      const le = asObj(rawLedgerCond[i] ?? null);
+      if (le !== null && asString(objGet(le, "id")) === "caller_disjointness_assumed" && asBool(objGet(le, "attested")) === false) {
+        hasCallerDisjointnessAssumed = true;
+        break;
+      }
+    }
+  }
   const isConcurrencyConditional = isConditionalConcurrencyModel(concurrencyModel);
-  const isConditional = verdict === "CONDITIONAL_PROVED" || isConcurrencyConditional || hasAssumedCallees;
+  const isConditional =
+    verdict === "CONDITIONAL_PROVED" ||
+    isConcurrencyConditional ||
+    hasAssumedCallees ||
+    hasCallerDisjointnessAssumed;
   if (isConditional) {
     if (opts.allowConditional !== true) {
       return fail(
         "verify-receipt-conditional-refused",
-        `receipt is conditional (${verdict ?? "(missing)"}, concurrency_model=${concurrencyModel ?? "(none)"}, assumed_callees=${String(assumedCallees !== null ? assumedCallees.length : 0)}); pass --allow-conditional to verify conditional proofs`,
+        `receipt is conditional (${verdict ?? "(missing)"}, concurrency_model=${concurrencyModel ?? "(none)"}, assumed_callees=${String(assumedCallees !== null ? assumedCallees.length : 0)}, caller_disjointness_assumed=${String(hasCallerDisjointnessAssumed)}); pass --allow-conditional to verify conditional proofs`,
       );
     }
-    if (okVal !== true || verdict !== "CONDITIONAL_PROVED" || (!isConcurrencyConditional && !hasAssumedCallees)) {
+    if (
+      okVal !== true ||
+      verdict !== "CONDITIONAL_PROVED" ||
+      (!isConcurrencyConditional && !hasAssumedCallees && !hasCallerDisjointnessAssumed)
+    ) {
       return fail(
         "verify-receipt-conditional-mismatch",
-        `conditional receipt must have ok=true, verdict=CONDITIONAL_PROVED, and either a conditional concurrency_model or non-empty assumed_callees`,
+        `conditional receipt must have ok=true, verdict=CONDITIONAL_PROVED, and a conditional concurrency_model, assumed_callees, or caller_disjointness_assumed`,
       );
     }
   } else if (okVal !== true || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED" && verdict !== "SIDE_CHANNEL_PROVED")) {
@@ -530,7 +550,9 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-missing-field", "receipt is missing required core attestation fields");
   }
 
-  const isSideChannelOnly = proofMode === "side-channel" && verdict === "SIDE_CHANNEL_PROVED";
+  const isSideChannelOnly =
+    proofMode === "side-channel" &&
+    (verdict === "SIDE_CHANNEL_PROVED" || (verdict === "CONDITIONAL_PROVED" && hasCallerDisjointnessAssumed));
   if (!isSideChannelOnly) {
     const vcCheck = checkCompleteVcs(root);
     if (!vcCheck.ok) {
