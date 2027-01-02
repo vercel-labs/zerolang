@@ -103,6 +103,40 @@ function setScalarD(cpu: Arm64Cpu, reg: number, lo: number, hi: number): void {
   cpu.v[base + 3] = 0;
 }
 
+function fpMaxNum(a: number, b: number): number {
+  if (Number.isNaN(a)) return Number.isNaN(b) ? Number.NaN : b;
+  if (Number.isNaN(b)) return a;
+  if (a === 0 && b === 0) return Object.is(a, 0) || Object.is(b, 0) ? 0 : -0;
+  return a > b ? a : b;
+}
+
+function fpMinNum(a: number, b: number): number {
+  if (Number.isNaN(a)) return Number.isNaN(b) ? Number.NaN : b;
+  if (Number.isNaN(b)) return a;
+  if (a === 0 && b === 0) return Object.is(a, -0) || Object.is(b, -0) ? -0 : 0;
+  return a < b ? a : b;
+}
+
+function fpMulX(a: number, b: number, aSign: number, bSign: number): number {
+  if (
+    (a === 0 && !Number.isFinite(b) && !Number.isNaN(b)) ||
+    (b === 0 && !Number.isFinite(a) && !Number.isNaN(a))
+  ) {
+    return ((aSign ^ bSign) !== 0) ? -2.0 : 2.0;
+  }
+  return a * b;
+}
+
+function i64NegSat(lo: number, hi: number, isAbs: boolean): void {
+  const neg = isAbs ? (hi & 0x80000000) !== 0 : true;
+  if (!neg) {
+    I64_OUT[0] = lo >>> 0;
+    I64_OUT[1] = hi >>> 0;
+    return;
+  }
+  i64Sub(0, 0, lo >>> 0, hi >>> 0);
+}
+
 /** Decodes AArch64 8-bit floating-point immediate into f32 or f64 bits. */
 function expandFpImm32(imm8: number): number {
   const sign: number = (imm8 >>> 7) & 1;
@@ -899,6 +933,23 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       setScalarS(cpu, rd, best);
       return STEP_OK;
     }
+    if (opcode === 0x0c || opcode === 0x0f) {
+      // Floating-point across lanes (.4S -> sN): Q=1, U=1, (size & 1)=0
+      if (q === 1 && u === 1 && (size & 1) === 0) {
+        const isMin: boolean = (size & 2) !== 0;
+        const isNum: boolean = opcode === 0x0c;
+        let acc: number = f32In(cpu, cpu.v[rn * 4] as number);
+        for (let i = 1; i < 4; i++) {
+          const cur: number = f32In(cpu, cpu.v[rn * 4 + i] as number);
+          if (isNum) acc = isMin ? fpMinNum(acc, cur) : fpMaxNum(acc, cur);
+          else if (Number.isNaN(acc) || Number.isNaN(cur)) acc = Number.NaN;
+          else if (acc === 0 && cur === 0) acc = isMin ? (Object.is(acc, -0) || Object.is(cur, -0) ? -0 : 0) : (Object.is(acc, 0) || Object.is(cur, 0) ? 0 : -0);
+          else acc = isMin ? (cur < acc ? cur : acc) : (cur > acc ? cur : acc);
+        }
+        setScalarS(cpu, rd, f32Out(cpu, acc));
+        return STEP_OK;
+      }
+    }
     return ill(cpu);
   }
 
@@ -1032,7 +1083,17 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       return STEP_OK;
     }
     // ABS (u=0, op=0xb) / NEG (u=1, op=0xb)
-    if (opcode === 0x0b && size <= 2) {
+    if (opcode === 0x0b && (size <= 2 || q === 1)) {
+      if (size === 3) {
+        for (let i = 0; i < 2; i++) {
+          const lo: number = cpu.v[rn * 4 + i * 2] as number;
+          const hi: number = cpu.v[rn * 4 + i * 2 + 1] as number;
+          i64NegSat(lo, hi, u === 0);
+          cpu.v[rd * 4 + i * 2] = I64_OUT[0] as number;
+          cpu.v[rd * 4 + i * 2 + 1] = I64_OUT[1] as number;
+        }
+        return STEP_OK;
+      }
       for (let i = 0; i < lanes; i++) {
         const s: number = signExtLane(readLane(VEC_BYTES_A, i, size), size);
         const r: number = u === 0 ? (s < 0 ? (-s) >>> 0 : s >>> 0) : (-s) >>> 0;
@@ -1042,7 +1103,25 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       return STEP_OK;
     }
     // Compare with zero: CMGT (u=0,op=8), CMGE (u=1,op=8), CMEQ (u=0,op=9), CMLE (u=1,op=9), CMLT (u=0,op=10)
-    if ((opcode === 8 || opcode === 9 || opcode === 10) && size <= 2) {
+    if ((opcode === 8 || opcode === 9 || opcode === 10) && (size <= 2 || q === 1)) {
+      if (size === 3) {
+        for (let i = 0; i < 2; i++) {
+          const lo: number = cpu.v[rn * 4 + i * 2] as number;
+          const hiS: number = (cpu.v[rn * 4 + i * 2 + 1] as number) | 0;
+          const isZero: boolean = hiS === 0 && lo === 0;
+          const isNeg: boolean = hiS < 0;
+          let cond: boolean = false;
+          if (opcode === 8 && u === 0) cond = !isNeg && !isZero;
+          else if (opcode === 8 && u === 1) cond = !isNeg;
+          else if (opcode === 9 && u === 0) cond = isZero;
+          else if (opcode === 9 && u === 1) cond = isNeg || isZero;
+          else if (opcode === 10 && u === 0) cond = isNeg;
+          const mask: number = cond ? 0xffffffff : 0;
+          cpu.v[rd * 4 + i * 2] = mask;
+          cpu.v[rd * 4 + i * 2 + 1] = mask;
+        }
+        return STEP_OK;
+      }
       for (let i = 0; i < lanes; i++) {
         const s: number = signExtLane(readLane(VEC_BYTES_A, i, size), size);
         let cond: boolean = false;
@@ -1056,7 +1135,41 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
       return STEP_OK;
     }
-    // Vector FABS (u=0,sz=2,op=0xf), FNEG (u=1,sz=2,op=0xf), FSQRT (u=1,sz=2,op=0x1f), SCVTF/UCVTF (sz=0/1,op=0x1d), FCVTZS/FCVTZU (sz=2/3,op=0x1b)
+    // Vector FP compare with zero: FCMGT(u=0,op=0x0c), FCMGE(u=1,op=0x0c), FCMEQ(u=0,op=0x0d), FCMLE(u=1,op=0x0d), FCMLT(u=0,op=0x0e)
+    if ((opcode === 0x0c || opcode === 0x0d || opcode === 0x0e) && (size === 2 || (size === 3 && q === 1))) {
+      const isF64: boolean = size === 3;
+      if (!isF64) {
+        const wCount: number = totalBytes >>> 2;
+        for (let i = 0; i < wCount; i++) {
+          const a: number = f32In(cpu, cpu.v[rn * 4 + i] as number);
+          let cond: boolean = false;
+          if (opcode === 0x0c && u === 0) cond = a > 0;
+          else if (opcode === 0x0c && u === 1) cond = a >= 0;
+          else if (opcode === 0x0d && u === 0) cond = a === 0;
+          else if (opcode === 0x0d && u === 1) cond = a <= 0;
+          else if (opcode === 0x0e && u === 0) cond = a < 0;
+          else return ill(cpu);
+          cpu.v[rd * 4 + i] = cond ? 0xffffffff : 0;
+        }
+        if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+        return STEP_OK;
+      }
+      for (let i = 0; i < 2; i++) {
+        const a: number = f64In(cpu, cpu.v[rn * 4 + i * 2] as number, cpu.v[rn * 4 + i * 2 + 1] as number);
+        let cond: boolean = false;
+        if (opcode === 0x0c && u === 0) cond = a > 0;
+        else if (opcode === 0x0c && u === 1) cond = a >= 0;
+        else if (opcode === 0x0d && u === 0) cond = a === 0;
+        else if (opcode === 0x0d && u === 1) cond = a <= 0;
+        else if (opcode === 0x0e && u === 0) cond = a < 0;
+        else return ill(cpu);
+        const mask: number = cond ? 0xffffffff : 0;
+        cpu.v[rd * 4 + i * 2] = mask;
+        cpu.v[rd * 4 + i * 2 + 1] = mask;
+      }
+      return STEP_OK;
+    }
+    // Vector FABS (u=0,sz=2/3,op=0xf), FNEG (u=1,sz=2/3,op=0xf), FSQRT (u=1,sz=2/3,op=0x1f)
     if ((size === 2 || size === 3) && (opcode === 0x0f || opcode === 0x1f)) {
       const isF64: boolean = size === 3;
       const wCount: number = totalBytes >>> 2;
@@ -1066,12 +1179,47 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
           let r: number;
           if (opcode === 0x0f && u === 0) r = (bits & 0x7fffffff) >>> 0;
           else if (opcode === 0x0f && u === 1) r = (bits ^ 0x80000000) >>> 0;
-          else r = f32Out(cpu, Math.sqrt(f32In(cpu, bits)));
+          else if (opcode === 0x1f && u === 1) r = f32Out(cpu, Math.sqrt(f32In(cpu, bits)));
+          else return ill(cpu);
           cpu.v[rd * 4 + i] = r;
         }
         if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
         return STEP_OK;
       }
+      if (q === 1) {
+        for (let i = 0; i < 2; i++) {
+          const lo: number = cpu.v[rn * 4 + i * 2] as number;
+          const hi: number = cpu.v[rn * 4 + i * 2 + 1] as number;
+          if (opcode === 0x0f && u === 0) {
+            cpu.v[rd * 4 + i * 2] = lo >>> 0;
+            cpu.v[rd * 4 + i * 2 + 1] = (hi & 0x7fffffff) >>> 0;
+          } else if (opcode === 0x0f && u === 1) {
+            cpu.v[rd * 4 + i * 2] = lo >>> 0;
+            cpu.v[rd * 4 + i * 2 + 1] = (hi ^ 0x80000000) >>> 0;
+          } else if (opcode === 0x1f && u === 1) {
+            f64Out(cpu, Math.sqrt(f64In(cpu, lo, hi)));
+            cpu.v[rd * 4 + i * 2] = F64_OUT[0] as number;
+            cpu.v[rd * 4 + i * 2 + 1] = F64_OUT[1] as number;
+          } else {
+            return ill(cpu);
+          }
+        }
+        return STEP_OK;
+      }
+    }
+    if (opcode === 0x1d && size === 1 && q === 1) {
+      // SCVTF / UCVTF Vd.2D, Vn.2D
+      for (let i = 0; i < 2; i++) {
+        const lo: number = (cpu.v[rn * 4 + i * 2] as number) >>> 0;
+        const hi: number = cpu.v[rn * 4 + i * 2 + 1] as number;
+        const val: number = u === 0
+          ? (hi | 0) * 4294967296 + lo
+          : (hi >>> 0) * 4294967296 + lo;
+        f64Out(cpu, val);
+        cpu.v[rd * 4 + i * 2] = F64_OUT[0] as number;
+        cpu.v[rd * 4 + i * 2 + 1] = F64_OUT[1] as number;
+      }
+      return STEP_OK;
     }
     if (opcode === 0x1d && size === 0) {
       // SCVTF / UCVTF Vd.2S/4S, Vn.2S/4S
@@ -1530,7 +1678,40 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
     }
 
     // Saturating add/sub: SQADD (u=0,op=1), UQADD (u=1,op=1), SQSUB (u=0,op=5), UQSUB (u=1,op=5)
-    if ((opcode === 0x01 || opcode === 0x05) && size <= 2) {
+    if ((opcode === 0x01 || opcode === 0x05) && (size <= 2 || q === 1)) {
+      if (size === 3) {
+        const isSub: boolean = opcode === 0x05;
+        for (let i = 0; i < 2; i++) {
+          const aLo: number = (cpu.v[rn * 4 + i * 2] as number) >>> 0;
+          const aHi: number = (cpu.v[rn * 4 + i * 2 + 1] as number) >>> 0;
+          const bLo: number = (cpu.v[rm * 4 + i * 2] as number) >>> 0;
+          const bHi: number = (cpu.v[rm * 4 + i * 2 + 1] as number) >>> 0;
+          if (isSub) i64Sub(aLo, aHi, bLo, bHi);
+          else i64Add(aLo, aHi, bLo, bHi);
+          let rLo: number = I64_OUT[0] as number;
+          let rHi: number = I64_OUT[1] as number;
+          if (u === 1) {
+            if (!isSub && (rHi < aHi || (rHi === aHi && rLo < aLo))) {
+              rLo = 0xffffffff;
+              rHi = 0xffffffff;
+            } else if (isSub && (aHi < bHi || (aHi === bHi && aLo < bLo))) {
+              rLo = 0;
+              rHi = 0;
+            }
+          } else {
+            const ovf: boolean = isSub
+              ? (((aHi ^ bHi) & (aHi ^ rHi) & 0x80000000) !== 0)
+              : (((aHi ^ rHi) & (bHi ^ rHi) & 0x80000000) !== 0);
+            if (ovf) {
+              if ((aHi & 0x80000000) !== 0) { rLo = 0; rHi = 0x80000000; }
+              else { rLo = 0xffffffff; rHi = 0x7fffffff; }
+            }
+          }
+          cpu.v[rd * 4 + i * 2] = rLo;
+          cpu.v[rd * 4 + i * 2 + 1] = rHi;
+        }
+        return STEP_OK;
+      }
       readVecBytes(cpu.v, rn, VEC_BYTES_A);
       readVecBytes(cpu.v, rm, VEC_BYTES_B);
       const lanes: number = totalBytes >>> size;
@@ -1688,27 +1869,42 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
     }
 
     // Vector FP (size bit 1 = 0 -> f32 when size&1=0, f64 when size&1=1)
-    // FADD (u=0,sz=0/1,op=0x1a), FSUB (u=0,sz=2/3,op=0x1a), FMUL (u=1,sz=0/1,op=0x1b), FDIV (u=1,sz=0/1,op=0x1f),
-    // FMAX (u=0,sz=0/1,op=0x1e), FMIN (u=0,sz=2/3,op=0x1e), FMLA (u=0,sz=0/1,op=0x19), FMLS (u=0,sz=2/3,op=0x19),
-    // FCMEQ (u=0,sz=0/1,op=0x1c), FCMGE (u=1,sz=0/1,op=0x1c), FCMGT (u=1,sz=2/3,op=0x1c)
-    if (opcode === 0x19 || opcode === 0x1a || opcode === 0x1b || opcode === 0x1c || opcode === 0x1e || opcode === 0x1f) {
+    // FMAXNM(u=0,sz=0/1,op=0x18), FMINNM(u=0,sz=2/3,op=0x18),
+    // FADD(u=0,sz=0/1,op=0x1a), FSUB(u=0,sz=2/3,op=0x1a), FABD(u=1,sz=2/3,op=0x1a),
+    // FMULX(u=0,sz=0/1,op=0x1b), FMUL(u=1,sz=0/1,op=0x1b), FDIV(u=1,sz=0/1,op=0x1f),
+    // FMAX(u=0,sz=0/1,op=0x1e), FMIN(u=0,sz=2/3,op=0x1e), FMLA(u=0,sz=0/1,op=0x19), FMLS(u=0,sz=2/3,op=0x19),
+    // FCMEQ(u=0,sz=0/1,op=0x1c), FCMGE(u=1,sz=0/1,op=0x1c), FCMGT(u=1,sz=2/3,op=0x1c),
+    // FACGE(u=1,sz=0/1,op=0x1d), FACGT(u=1,sz=2/3,op=0x1d)
+    if (
+      opcode === 0x18 || opcode === 0x19 || opcode === 0x1a || opcode === 0x1b ||
+      opcode === 0x1c || opcode === 0x1d || opcode === 0x1e || opcode === 0x1f
+    ) {
       const isF64: boolean = (size & 1) !== 0;
       const hiBit: number = (size >>> 1) & 1;
       if (!isF64) {
         for (let i = 0; i < wCount; i++) {
-          const a: number = f32In(cpu, cpu.v[rn * 4 + i] as number);
-          const b: number = f32In(cpu, cpu.v[rm * 4 + i] as number);
-          if (opcode === 0x1c) {
+          const aBits: number = cpu.v[rn * 4 + i] as number;
+          const bBits: number = cpu.v[rm * 4 + i] as number;
+          const a: number = f32In(cpu, aBits);
+          const b: number = f32In(cpu, bBits);
+          if (opcode === 0x1c || opcode === 0x1d) {
             let cond: boolean = false;
-            if (u === 0 && hiBit === 0) cond = a === b;
-            else if (u === 1 && hiBit === 0) cond = a >= b;
-            else if (u === 1 && hiBit === 1) cond = a > b;
+            if (opcode === 0x1c && u === 0 && hiBit === 0) cond = a === b;
+            else if (opcode === 0x1c && u === 1 && hiBit === 0) cond = a >= b;
+            else if (opcode === 0x1c && u === 1 && hiBit === 1) cond = a > b;
+            else if (opcode === 0x1d && u === 1 && hiBit === 0) cond = Math.abs(a) >= Math.abs(b);
+            else if (opcode === 0x1d && u === 1 && hiBit === 1) cond = Math.abs(a) > Math.abs(b);
+            else return ill(cpu);
             cpu.v[rd * 4 + i] = cond ? 0xffffffff : 0;
             continue;
           }
           let r: number;
-          if (opcode === 0x1a && u === 0 && hiBit === 0) r = a + b;
+          if (opcode === 0x18 && u === 0 && hiBit === 0) r = fpMaxNum(a, b);
+          else if (opcode === 0x18 && u === 0 && hiBit === 1) r = fpMinNum(a, b);
+          else if (opcode === 0x1a && u === 0 && hiBit === 0) r = a + b;
           else if (opcode === 0x1a && u === 0 && hiBit === 1) r = a - b;
+          else if (opcode === 0x1a && u === 1 && hiBit === 1) r = Math.abs(a - b);
+          else if (opcode === 0x1b && u === 0 && hiBit === 0) r = fpMulX(a, b, aBits >>> 31, bBits >>> 31);
           else if (opcode === 0x1b && u === 1 && hiBit === 0) r = a * b;
           else if (opcode === 0x1f && u === 1 && hiBit === 0) r = a / b;
           else if (opcode === 0x1e && u === 0 && hiBit === 0) r = Math.max(a, b);
@@ -1723,20 +1919,29 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       }
       if (isF64 && q === 1) {
         for (let i = 0; i < 2; i++) {
-          const a: number = f64In(cpu, cpu.v[rn * 4 + i * 2] as number, cpu.v[rn * 4 + i * 2 + 1] as number);
-          const b: number = f64In(cpu, cpu.v[rm * 4 + i * 2] as number, cpu.v[rm * 4 + i * 2 + 1] as number);
-          if (opcode === 0x1c) {
+          const aHi: number = cpu.v[rn * 4 + i * 2 + 1] as number;
+          const bHi: number = cpu.v[rm * 4 + i * 2 + 1] as number;
+          const a: number = f64In(cpu, cpu.v[rn * 4 + i * 2] as number, aHi);
+          const b: number = f64In(cpu, cpu.v[rm * 4 + i * 2] as number, bHi);
+          if (opcode === 0x1c || opcode === 0x1d) {
             let cond: boolean = false;
-            if (u === 0 && hiBit === 0) cond = a === b;
-            else if (u === 1 && hiBit === 0) cond = a >= b;
-            else if (u === 1 && hiBit === 1) cond = a > b;
+            if (opcode === 0x1c && u === 0 && hiBit === 0) cond = a === b;
+            else if (opcode === 0x1c && u === 1 && hiBit === 0) cond = a >= b;
+            else if (opcode === 0x1c && u === 1 && hiBit === 1) cond = a > b;
+            else if (opcode === 0x1d && u === 1 && hiBit === 0) cond = Math.abs(a) >= Math.abs(b);
+            else if (opcode === 0x1d && u === 1 && hiBit === 1) cond = Math.abs(a) > Math.abs(b);
+            else return ill(cpu);
             cpu.v[rd * 4 + i * 2] = cond ? 0xffffffff : 0;
             cpu.v[rd * 4 + i * 2 + 1] = cond ? 0xffffffff : 0;
             continue;
           }
           let r: number;
-          if (opcode === 0x1a && u === 0 && hiBit === 0) r = a + b;
+          if (opcode === 0x18 && u === 0 && hiBit === 0) r = fpMaxNum(a, b);
+          else if (opcode === 0x18 && u === 0 && hiBit === 1) r = fpMinNum(a, b);
+          else if (opcode === 0x1a && u === 0 && hiBit === 0) r = a + b;
           else if (opcode === 0x1a && u === 0 && hiBit === 1) r = a - b;
+          else if (opcode === 0x1a && u === 1 && hiBit === 1) r = Math.abs(a - b);
+          else if (opcode === 0x1b && u === 0 && hiBit === 0) r = fpMulX(a, b, aHi >>> 31, bHi >>> 31);
           else if (opcode === 0x1b && u === 1 && hiBit === 0) r = a * b;
           else if (opcode === 0x1f && u === 1 && hiBit === 0) r = a / b;
           else if (opcode === 0x1e && u === 0 && hiBit === 0) r = Math.max(a, b);
