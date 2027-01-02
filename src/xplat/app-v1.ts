@@ -51,6 +51,7 @@ export const XPLAT_GUI_V1_LAYOUT = {
   contextHeaderBytes: 128, // HostContext [0..63] + HostAppInfo [64..127]; argv/env at 128+
   scratchBytes: 0x10000, // 64 KiB RW
   maxFramebufferBytes: 64 * 1024 * 1024, // 64 MiB
+  maxIoBytes: 16 * 1024 * 1024, // 16 MiB per-call host_read/host_write/host_audio_write cap (> returns -EINVAL)
   maxTitleBytes: 256,
   maxInputPollBatch: 256,
 } as const;

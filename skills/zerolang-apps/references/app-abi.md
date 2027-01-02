@@ -33,6 +33,10 @@ All slots are invoked via direct relative `call` (`x86_64`, SysV args `rdi, rsi,
 | `45` | `-0x2e0` | `host_dialog_open` | `(win_h, desc_ptr[32]) -> file_h \| -ECANCELED \| -errno` (regular non-symlink file only) |
 | `46` | `-0x2f0` | `host_dialog_save` | `(win_h, desc_ptr[32]) -> file_h \| -ECANCELED \| -errno` (atomic temp-file + rename on `host_close`) |
 
+### Per-call I/O Cap (`16 MiB`)
+
+Across Linux, macOS, Windows (`ZL_IO_MAX_BYTES`), and Headless Replay v2 (`XPLAT_GUI_V1_LAYOUT.maxIoBytes`), `host_read` (slot `1`), `host_write` (slot `2`), and `host_audio_write` (slot `41`) share a single per-call cap of **`16 MiB` (`16,777,216` bytes)**. Requests with `len <= 16 MiB` are not clamped; requests with `len > 16 MiB` fail closed with **`-EINVAL` (`-22`)** (after `-EBADF` handle validation and before `-EFAULT` buffer validation on `host_read`/`host_write`).
+
 ## `host-abi-gpu-v1` Slots (`47..50`, requires `--gpu` + `app-v1`)
 
 | Slot | Offset | Name | Signature (`<= 4` args) |

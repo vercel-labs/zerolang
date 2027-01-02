@@ -1644,6 +1644,12 @@ refused as `cov-empty-target`.
     `native/app-template-win32.c` (`win32-x86_64`, PE32+), and `native/app-template-macos.m`
     (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` and additive `ZLGPU2`
     validator and deterministic built-in renderer in `native/zl-gpu-v1.h`.
+  - Per-call I/O cap: all three native app templates (`ZL_IO_MAX_BYTES`) and Headless Replay v2
+    (`XPLAT_GUI_V1_LAYOUT.maxIoBytes`, `src/xplat/headless-app.ts`) enforce the same `16 MiB`
+    (`16,777,216` bytes) per-call cap on `host_read` (slot `1`), `host_write` (slot `2`), and
+    `host_audio_write` (slot `41`). Lengths `<= 16 MiB` are accepted without clamping; any length
+    `> 16 MiB` fails closed with `-EINVAL` (`-22`) before guest-buffer validation (`-EFAULT`) after
+    handle validation (`-EBADF`) on `host_read`/`host_write`.
   - Opt-in additive `ZLGPU2` command streams (`"ZLGPU2\0\0"` header, `src/xplat/gpu-v1.ts` and
     `native/zl-gpu-v1.h`) keep `ZLGPU1` (`"ZLGPU1\0\0"`, opcodes `1..11`, fixed `16,777,216`
     pixel-work budget, and `computeGpuV1ExtensionDigest()`) unchanged while adding opcodes

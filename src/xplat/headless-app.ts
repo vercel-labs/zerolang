@@ -258,6 +258,19 @@ function bytesToHex(bytes: Uint8Array): string {
   return s;
 }
 
+function concatByteChunks(chunks: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (let i = 0; i < chunks.length; i++) total += chunks[i]!.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i]!;
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
 function hexToBytesStrict(hex: string): Uint8Array | null {
   if ((hex.length & 1) !== 0) return null;
   const out = new Uint8Array(hex.length >>> 1);
@@ -878,8 +891,8 @@ function runHeadlessAppInternal(
   let gpuFramesRendered = 0;
   let gpuShaderBytes = 0;
   const liveAllocs = new Map<number, number>(); // baseAddr -> mappedBytes
-  const stdoutChunks: number[] = [];
-  const stderrChunks: number[] = [];
+  const stdoutChunks: Uint8Array[] = [];
+  const stderrChunks: Uint8Array[] = [];
   let transcriptBytes = 0;
   let processedPayloadBytes = 0;
   // One copy of the dialog fixture for every open, made once and charged once: each open used to
@@ -1005,8 +1018,8 @@ function runHeadlessAppInternal(
       gpuFramesRendered,
       gpuShaderBytes,
       savedDocuments,
-      stdout: Uint8Array.from(stdoutChunks),
-      stderr: Uint8Array.from(stderrChunks),
+      stdout: concatByteChunks(stdoutChunks),
+      stderr: concatByteChunks(stderrChunks),
       transcript,
       detail,
     };
@@ -1040,14 +1053,15 @@ function runHeadlessAppInternal(
         // host_write(h, buf, len): hash pointed-to guest bytes so replay strictly compares write contents.
         const bufPtr = rawArgs[1]!;
         const rawLen = rawArgs[2]!;
-        if (Number.isSafeInteger(rawLen) && rawLen >= 0) {
-          const wLen = Math.min(rawLen, 1048576);
-          if (processedPayloadBytes + wLen > maxPayloadBytes) {
+        if (Number.isSafeInteger(rawLen) && rawLen >= 0 && rawLen <= XPLAT_GUI_V1_LAYOUT.maxIoBytes) {
+          if (processedPayloadBytes + rawLen > maxPayloadBytes) {
             outcome = "transcript-cap-exceeded";
-            detail = `payload processing exceeded budget (${String(processedPayloadBytes + wLen)}/${String(maxPayloadBytes)} bytes)`;
+            detail = `payload processing exceeded budget (${String(processedPayloadBytes + rawLen)}/${String(maxPayloadBytes)} bytes)`;
             return finalize();
           }
-          const wBytes = Number.isSafeInteger(bufPtr) ? mem.readGuestBytes(bufPtr, wLen, 1048576) : null;
+          const wBytes = Number.isSafeInteger(bufPtr)
+            ? mem.readGuestBytes(bufPtr, rawLen, XPLAT_GUI_V1_LAYOUT.maxIoBytes)
+            : null;
           if (wBytes !== null) {
             processedPayloadBytes += wBytes.length;
             payloadIn = { sha256: sha256Prefixed(wBytes), bytes: wBytes.length };
@@ -1073,13 +1087,13 @@ function runHeadlessAppInternal(
         // host_audio_write(audio_h, samples, byte_len)
         const smpPtr = rawArgs[1]!;
         const smpLen = rawArgs[2]!;
-        if (Number.isSafeInteger(smpLen) && smpLen >= 0 && smpLen <= 16 * 1024 * 1024) {
+        if (Number.isSafeInteger(smpLen) && smpLen >= 0 && smpLen <= XPLAT_GUI_V1_LAYOUT.maxIoBytes) {
           if (processedPayloadBytes + smpLen > maxPayloadBytes) {
             outcome = "transcript-cap-exceeded";
             detail = `payload processing exceeded budget (${String(processedPayloadBytes + smpLen)}/${String(maxPayloadBytes)} bytes)`;
             return finalize();
           }
-          const smp = mem.readGuestBytes(smpPtr, smpLen, 16 * 1024 * 1024);
+          const smp = mem.readGuestBytes(smpPtr, smpLen, XPLAT_GUI_V1_LAYOUT.maxIoBytes);
           if (smp !== null) {
             processedPayloadBytes += smp.length;
             payloadIn = { sha256: sha256Prefixed(smp), bytes: smp.length };
@@ -1161,7 +1175,7 @@ function runHeadlessAppInternal(
                 ? Math.min(rawLenArg, XPLAT_GUI_V1_LAYOUT.maxInputPollBatch)
                 : slotIdx === 49
                   ? Math.min(rawLenArg, GPU_LIMITS.MAX_STREAM_BYTES)
-                  : Math.min(rawLenArg, 1048576);
+                  : Math.min(rawLenArg, XPLAT_GUI_V1_LAYOUT.maxIoBytes);
             maxOutBytes = outArgSpec.fixedBytes > 0 ? elemCap * outArgSpec.fixedBytes : elemCap;
           }
           const outAddr = rawArgs[outArgIdx]!;
@@ -1295,7 +1309,10 @@ function runHeadlessAppInternal(
         const s = resolveHandle(rawArgs[0]!);
         const bufAddr = rawArgs[1]!;
         const rawLen = rawArgs[2]!;
-        const len = Number.isSafeInteger(rawLen) && rawLen >= 0 ? Math.min(rawLen, 1048576) : -1;
+        const len =
+          Number.isSafeInteger(rawLen) && rawLen >= 0 && rawLen <= XPLAT_GUI_V1_LAYOUT.maxIoBytes
+            ? rawLen
+            : -1;
         if (s === null || !s.fileReadable || (s.kind !== "file" && s.kind !== "stdio")) {
           result = HOST_ERRNO.EBADF;
         } else if (len < 0) {
@@ -1316,20 +1333,25 @@ function runHeadlessAppInternal(
         const s = resolveHandle(h);
         const bufAddr = rawArgs[1]!;
         const rawLen = rawArgs[2]!;
-        const len = Number.isSafeInteger(rawLen) && rawLen >= 0 ? Math.min(rawLen, 1048576) : -1;
+        const len =
+          Number.isSafeInteger(rawLen) && rawLen >= 0 && rawLen <= XPLAT_GUI_V1_LAYOUT.maxIoBytes
+            ? rawLen
+            : -1;
         if (s === null || !s.fileWritable || (s.kind !== "stdio" && s.kind !== "file")) {
           result = HOST_ERRNO.EBADF;
         } else if (len < 0) {
           result = HOST_ERRNO.EINVAL;
         } else {
-          const data = Number.isSafeInteger(bufAddr) ? mem.readGuestBytes(bufAddr, len, 1048576) : null;
+          const data = Number.isSafeInteger(bufAddr)
+            ? mem.readGuestBytes(bufAddr, len, XPLAT_GUI_V1_LAYOUT.maxIoBytes)
+            : null;
           if (data === null) {
             result = HOST_ERRNO.EFAULT;
           } else if (totalCapturedOutputBytes + data.length > maxOutputBytes) {
             result = HOST_ERRNO.ENOSPC;
           } else if (s.kind === "stdio") {
             const dst = (h >>> 0) === 1 ? stdoutChunks : stderrChunks;
-            for (let i = 0; i < data.length; i++) dst.push(data[i]!);
+            if (data.length > 0) dst.push(data);
             totalCapturedOutputBytes += data.length;
             result = data.length;
           } else {
@@ -1630,6 +1652,8 @@ function runHeadlessAppInternal(
         const byteLen = rawArgs[2]!;
         if (s === null || s.kind !== "audio") {
           result = HOST_ERRNO.EBADF;
+        } else if (!Number.isSafeInteger(byteLen) || byteLen < 0 || byteLen > XPLAT_GUI_V1_LAYOUT.maxIoBytes) {
+          result = HOST_ERRNO.EINVAL;
         } else if (payloadIn === null) {
           result = HOST_ERRNO.EFAULT;
         } else {

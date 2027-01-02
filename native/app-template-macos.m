@@ -984,25 +984,25 @@ int64_t zl_host_dispatch(uint32_t slot, uint64_t a0, uint64_t a1, uint64_t a2, u
             pthread_exit(NULL);
         }
         case 1: { /* host_read(h, buf, len) */
-            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
-            if (!zl_guest_range_writable(a1, a2)) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             int fd = (s && (s->kind == HK_FILE || (s->kind == HK_STDIO && s->fd == 0))) ? s->fd : -1;
             pthread_mutex_unlock(&g_lock);
             if (fd < 0) return ZL_ERR_EBADF;
+            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+            if (!zl_guest_range_writable(a1, a2)) return ZL_ERR_EFAULT;
             if (a2 == 0) return 0;
             ssize_t n = read(fd, (void *)(uintptr_t)a1, (size_t)a2);
             return n < 0 ? (int64_t)(-errno) : (int64_t)n;
         }
         case 2: { /* host_write(h, buf, len) */
-            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
-            if (!zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
             pthread_mutex_lock(&g_lock);
             ZLHandleSlot *s = zl_resolve_handle((uint32_t)a0);
             int fd = (s && (s->kind == HK_FILE || (s->kind == HK_STDIO && (s->fd == 1 || s->fd == 2)))) ? s->fd : -1;
             pthread_mutex_unlock(&g_lock);
             if (fd < 0) return ZL_ERR_EBADF;
+            if (a2 > ZL_IO_MAX_BYTES) return ZL_ERR_EINVAL;
+            if (!zl_guest_range_readable(a1, a2)) return ZL_ERR_EFAULT;
             if (a2 == 0) return 0;
             ssize_t n = write(fd, (const void *)(uintptr_t)a1, (size_t)a2);
             return n < 0 ? (int64_t)(-errno) : (int64_t)n;

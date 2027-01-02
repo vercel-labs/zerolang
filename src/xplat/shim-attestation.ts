@@ -157,19 +157,19 @@ export function verifyHostShimManifest(repoRoot: string, expected: HostShimManif
  */
 export const PINNED_HOST_SHIM_MANIFEST: HostShimManifest = {
   schema: "zerolang-xplat-shim-manifest-v1",
-  root_sha256: "e1203281c88d8170384cf91dd68625369773a776a83449028ff42ca541416500",
+  root_sha256: "47c0e3ffa63900a7ddd644c8e6fefcdbc05cea704ee186e071c643df43d7c2ff",
   shims: [
     {
       os: "linux",
       rel_path: "native/app-template-linux.c",
-      bytes: 89621,
-      sha256: "76ed7e57ebf518e128441372e354b02596108000f10421c15d0026c7cfd09b59",
+      bytes: 89629,
+      sha256: "536b900c4cf8fb4df9e27510a146e22d17544f2214c75a5f10efdda083fbfb3f",
     },
     {
       os: "macos",
       rel_path: "native/app-template-macos.m",
       bytes: 85499,
-      sha256: "231742a6b455acf49fdd0ccf15c20116432c3043e90301939d5f9a78ae612aa5",
+      sha256: "ccd65fd8ec40f0e39fd72c962663d44e4714e8c5abd3e19dfafdc68b3b19e868",
     },
     {
       os: "win32",
