@@ -961,3 +961,102 @@ test("arm64-emu security regression: dense acyclic epoll DAG repeated 1024x in p
     env.closeAll();
   }
 });
+
+test("arm64-emu EPOLLET regressions: unread timerfd honors timeout without extra periodic edges, and outer EPOLLET sees inner epoll_ctl", () => {
+  const parsed = parseDeclaredArm64Syscalls(
+    "timerfd_create,timerfd_settime,pipe2,read,write,epoll_create1,epoll_ctl,epoll_pwait,close,exit_group",
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const env = new Arm64SyscallEnv(parsed.numbers, new Uint8Array(0), 4096, 4096, null, null);
+  const cpu = new Arm64Cpu();
+  const mem = new EmuMemory(4 * 1024 * 1024);
+  const base = 0x10000;
+  assert.equal(mem.mapPages(base, 0x2000, PERM_R | PERM_W, true), true);
+
+  const EPOLLET = 0x80000000;
+
+  try {
+    // 1. Periodic timerfd watched with EPOLLET without read()
+    const tfd = Number(invoke(env, cpu, mem, 85, [1n, 0n]).ret);
+    const epT = Number(invoke(env, cpu, mem, 20, [0n]).ret);
+    assert.ok(tfd >= 3 && epT >= 3);
+
+    const ev = new Uint8Array(16);
+    const evV = new DataView(ev.buffer);
+    evV.setUint32(0, (EPOLLIN | EPOLLET) >>> 0, true);
+    evV.setBigUint64(8, 0x3001n, true);
+    assert.equal(mem.writeGuestBytes(base, ev, 16), true);
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(epT), EPOLL_CTL_ADD, BigInt(tfd), BigInt(base)]).ret, 0n);
+
+    // Arm periodic 10ms timer (interval=10ms, initial=10ms)
+    const it = new Uint8Array(32);
+    const itV = new DataView(it.buffer);
+    itV.setBigInt64(8, 10_000_000n, true);
+    itV.setBigInt64(24, 10_000_000n, true);
+    assert.equal(mem.writeGuestBytes(base + 0x20, it, 32), true);
+    assert.equal(invoke(env, cpu, mem, 86, [BigInt(tfd), 0n, BigInt(base + 0x20), 0n]).ret, 0n);
+
+    // First wait wakes on initial 10ms expiration
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epT), BigInt(base + 0x60), 4n, 50n, 0n, 0n]).ret, 1n);
+
+    // Without read(tfd): subsequent wait with timeout=35 must honor the full 35ms timeout and return 0
+    // (no immediate return and no extra periodic edges at 20ms/30ms/40ms while unread)
+    const blockedBefore = env.blockedMs;
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epT), BigInt(base + 0x60), 4n, 35n, 0n, 0n]).ret, 0n);
+    assert.equal(env.blockedMs - blockedBefore, 35);
+
+    // Infinite wait on unread EPOLLET timerfd times out rather than spinning
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epT), BigInt(base + 0x60), 4n, -1n, 0n, 0n]).status, SYS_RESULT_TIMEOUT);
+
+    // Now read(tfd) drains accumulated periodic ticks (>= 4) and re-enables next 0 -> >0 edge
+    assert.equal(invoke(env, cpu, mem, 63, [BigInt(tfd), BigInt(base + 0x100), 8n]).ret, 8n);
+    const ticks = new DataView(mem.readGuestBytes(base + 0x100, 8, 8)!.buffer).getBigUint64(0, true);
+    assert.ok(ticks >= 4n, `expected >= 4 accumulated ticks, got ${String(ticks)}`);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epT), BigInt(base + 0x60), 4n, 20n, 0n, 0n]).ret, 1n);
+
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(epT)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(tfd)]).ret, 0n);
+
+    // 2. Outer EPOLLET watch notices newly ready descriptor added to inner epoll via epoll_ctl
+    const epOuter = Number(invoke(env, cpu, mem, 20, [0n]).ret);
+    const epInner = Number(invoke(env, cpu, mem, 20, [0n]).ret);
+    assert.equal(invoke(env, cpu, mem, 59, [BigInt(base + 0x120), 0n]).ret, 0n);
+    const pRaw = mem.readGuestBytes(base + 0x120, 8, 8)!;
+    const prfd = new DataView(pRaw.buffer, pRaw.byteOffset, 8).getInt32(0, true);
+    const pwfd = new DataView(pRaw.buffer, pRaw.byteOffset, 8).getInt32(4, true);
+
+    assert.equal(mem.writeGuestBytes(base + 0x140, new Uint8Array([0x7f]), 1), true);
+    assert.equal(invoke(env, cpu, mem, 64, [BigInt(pwfd), BigInt(base + 0x140), 1n]).ret, 1n);
+
+    evV.setUint32(0, EPOLLIN, true);
+    evV.setBigUint64(8, 0x4001n, true);
+    assert.equal(mem.writeGuestBytes(base, ev, 16), true);
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(epInner), EPOLL_CTL_ADD, BigInt(prfd), BigInt(base)]).ret, 0n);
+
+    evV.setUint32(0, (EPOLLIN | EPOLLET) >>> 0, true);
+    evV.setBigUint64(8, 0x4002n, true);
+    assert.equal(mem.writeGuestBytes(base, ev, 16), true);
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(epOuter), EPOLL_CTL_ADD, BigInt(epInner), BigInt(base)]).ret, 0n);
+
+    // First wait delivers epInner once; second wait returns 0
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epOuter), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 1n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epOuter), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 0n);
+
+    // Adding already-ready stdout (fd 1, EPOLLOUT) to epInner bumps ctlVersion -> wakes outer EPOLLET watch
+    evV.setUint32(0, EPOLLOUT, true);
+    evV.setBigUint64(8, 0x4003n, true);
+    assert.equal(mem.writeGuestBytes(base, ev, 16), true);
+    assert.equal(invoke(env, cpu, mem, 21, [BigInt(epInner), EPOLL_CTL_ADD, 1n, BigInt(base)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epOuter), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 1n);
+    assert.equal(invoke(env, cpu, mem, 22, [BigInt(epOuter), BigInt(base + 0x60), 4n, 0n, 0n, 0n]).ret, 0n);
+
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(epOuter)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(epInner)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(prfd)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(pwfd)]).ret, 0n);
+  } finally {
+    env.closeAll();
+  }
+});

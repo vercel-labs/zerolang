@@ -402,6 +402,7 @@ type EpollWatchEntry = {
 
 type SharedEpollState = {
   entries: Map<number, EpollWatchEntry>;
+  ctlVersion: number;
 };
 
 type PollWalkBudget = {
@@ -501,8 +502,8 @@ export class Arm64SyscallEnv {
     if (entry === undefined) return false;
     this.fds.delete(fd);
     for (const other of this.fds.values()) {
-      if (other.kind === "epoll") {
-        other.epoll.entries.delete(fd);
+      if (other.kind === "epoll" && other.epoll.entries.delete(fd)) {
+        other.epoll.ctlVersion = (other.epoll.ctlVersion + 1) >>> 0;
       }
     }
     if (entry.kind === "file") {
@@ -958,15 +959,17 @@ export class Arm64SyscallEnv {
     const nowMs: number = this.clockNowMs(tf.clockId);
     if (!tf.armed) return nowMs;
     if (nowMs >= tf.nextExpireMs) {
+      const wasZero: boolean = tf.expirations === 0;
       if (tf.intervalMs > 0) {
         const elapsed: number = nowMs - tf.nextExpireMs;
         const ticks: number = Math.floor(elapsed / tf.intervalMs) + 1;
         tf.expirations += ticks;
         tf.nextExpireMs += ticks * tf.intervalMs;
-        tf.readEdgeVersion += 1;
       } else {
         tf.expirations += 1;
         tf.armed = false;
+      }
+      if (wasZero) {
         tf.readEdgeVersion += 1;
       }
     }
@@ -1074,11 +1077,11 @@ export class Arm64SyscallEnv {
       const cached = edgeVerMemo.get(entry.epoll);
       if (cached !== undefined) return cached;
       edgeVerMemo.set(entry.epoll, 0);
-      let acc: number = 0;
+      let acc: number = Math.imul(entry.epoll.ctlVersion, 2654435761) >>> 0;
       for (const watch of entry.epoll.entries.values()) {
         if (budget.timedOut || budget.steps > MAX_POLL_WALK_STEPS) break;
         if (watch.disabled) continue;
-        acc = (acc + this.fdEdgeVersion(watch.fd, depth + 1, edgeVerMemo, budget)) >>> 0;
+        acc = (Math.imul(acc, 16777619) ^ this.fdEdgeVersion(watch.fd, depth + 1, edgeVerMemo, budget)) >>> 0;
       }
       edgeVerMemo.set(entry.epoll, acc);
       return acc;
@@ -1200,6 +1203,16 @@ export class Arm64SyscallEnv {
         if (budget.timedOut || budget.steps > MAX_POLL_WALK_STEPS) break;
         if (watch.disabled) continue;
         if ((watch.events & (POLLIN | POLLRDNORM)) === 0) continue;
+        const target = this.fds.get(watch.fd);
+        if (
+          target !== undefined &&
+          target.kind === "timerfd" &&
+          (watch.events & EPOLLET) !== 0 &&
+          watch.etDelivered
+        ) {
+          this.refreshTimerFd(target.timerfd);
+          if (target.timerfd.expirations > 0) continue;
+        }
         const dt: number = this.earliestTimerWaitMs(watch.fd, depth + 1, timerMemo, budget);
         if (dt >= 0 && (best < 0 || dt < best)) {
           best = dt;
@@ -2799,7 +2812,7 @@ export class Arm64SyscallEnv {
       if (fd < 0) { this.setRet(cpu, fd); return SYS_RESULT_CONTINUE; }
       this.fds.set(fd, {
         kind: "epoll",
-        epoll: { entries: new Map<number, EpollWatchEntry>() },
+        epoll: { entries: new Map<number, EpollWatchEntry>(), ctlVersion: 0 },
         cloexec: (flags & O_CLOEXEC_LINUX) !== 0,
       });
       this.setRet(cpu, fd);
@@ -2829,6 +2842,7 @@ export class Arm64SyscallEnv {
           return SYS_RESULT_CONTINUE;
         }
         epEntry.epoll.entries.delete(targetFd);
+        epEntry.epoll.ctlVersion = (epEntry.epoll.ctlVersion + 1) >>> 0;
         this.setRet(cpu, 0);
         return SYS_RESULT_CONTINUE;
       }
@@ -2872,6 +2886,7 @@ export class Arm64SyscallEnv {
           lastDeliveredVersion: -1,
           lastDeliveredMask: 0,
         });
+        epEntry.epoll.ctlVersion = (epEntry.epoll.ctlVersion + 1) >>> 0;
         this.setRet(cpu, 0);
         return SYS_RESULT_CONTINUE;
       }
@@ -2890,6 +2905,7 @@ export class Arm64SyscallEnv {
         lastDeliveredVersion: -1,
         lastDeliveredMask: 0,
       });
+      epEntry.epoll.ctlVersion = (epEntry.epoll.ctlVersion + 1) >>> 0;
       this.setRet(cpu, 0);
       return SYS_RESULT_CONTINUE;
     }
