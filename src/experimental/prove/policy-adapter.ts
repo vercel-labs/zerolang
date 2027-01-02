@@ -687,6 +687,7 @@ export function receiptToAssuranceInput(
       contract_sha256: asString(objGet(root, "contract_sha256")),
       spec_sha256: asString(objGet(root, "spec_sha256")) ?? "",
       hints_sha256: asString(objGet(root, "hints_sha256")),
+      bindings_sha256: asString(objGet(root, "bindings_sha256")),
       wasm_func_index: subject.wasm_func_index,
       fragment_exits: subject.fragment_exits,
       image_sha256: subject.image_sha256,

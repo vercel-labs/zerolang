@@ -569,6 +569,7 @@
         "contract_sha256": { "$ref": "#/$defs/nullable_sha256" },
         "spec_sha256": { "$ref": "#/$defs/sha256_digest" },
         "hints_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "bindings_sha256": { "$ref": "#/$defs/nullable_sha256" },
         "vc_set_sha256": { "$ref": "#/$defs/sha256_digest" },
         "solved_query_set_sha256": { "$ref": "#/$defs/nullable_sha256" },
         "solver": {
@@ -787,6 +788,7 @@
         "contract_sha256": { "$ref": "#/$defs/nullable_sha256" },
         "spec_sha256": { "$ref": "#/$defs/sha256_digest" },
         "hints_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "bindings_sha256": { "$ref": "#/$defs/nullable_sha256" },
         "vc_set_sha256": { "$ref": "#/$defs/sha256_digest" },
         "solved_query_set_sha256": { "type": "null" },
         "solver": { "const": "not_applicable" },

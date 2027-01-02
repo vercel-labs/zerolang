@@ -40,6 +40,7 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | `contract_sha256` | `sha256:<64 hex>` \| `null` | SHA-256 of `--contract` file when provided |
 | `spec_sha256` | `sha256:<64 hex>` | SHA-256 of `--spec` file |
 | `hints_sha256` | `sha256:<64 hex>` \| `null` | SHA-256 of `--hints` file when provided |
+| `bindings_sha256` | `sha256:<64 hex>` \| `null` (optional) | Canonical SHA-256 over theorem-relevant hint bindings (`reg_bindings`, `ret_bindings`, `ret_exprs`) when `--hints` is provided |
 | `vc_set_sha256` | `sha256:<64 hex>` | Deterministic SHA-256 over every emitted VC |
 | `solved_query_set_sha256` | `sha256:<64 hex>` \| `null` | Deterministic SHA-256 over every solved query record (`null` when `--solver none`) |
 | `solver` | `"none" \| "z3" \| "bitwuzla" \| "portfolio"` | Active solver label |
