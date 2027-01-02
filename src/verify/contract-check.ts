@@ -940,9 +940,18 @@ export function checkReturnValue(
     // unsigned 64-bit value: it satisfies a full-width unsigned integer return exactly as the
     // unknown 64-bit value above did, with a stronger fact behind it. A narrower return still
     // refuses it, because the address range is not inside the declared bound.
-    const addressRegion = isPtr(value) ? findRegionState(state, value.base) : null;
+    let allDeclaredRegions = isPtr(value);
+    if (allDeclaredRegions) {
+      const candidateBases = ptrBases(value as PtrVal);
+      for (let bi = 0; bi < candidateBases.length; bi++) {
+        if (findRegionState(state, candidateBases[bi] as string) === null) {
+          allDeclaredRegions = false;
+          break;
+        }
+      }
+    }
     if (
-      addressRegion !== null &&
+      allDeclaredRegions &&
       ret.width === 64 &&
       !ret.signed &&
       ret.min === 0 &&

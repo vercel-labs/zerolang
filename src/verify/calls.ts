@@ -2071,7 +2071,7 @@ function applyContractCall(
         }
       }
       let syntheticCapExceeded = false;
-      if (isStaticRoReturn && span !== null && span.lo >= 0 && !ret.nullable) {
+      if (isStaticRoReturn && span !== null && span.lo >= 0) {
         // Dedupe synthetic static read-only regions by proven byte length rather than per call
         // site so repeated `rodata`-returning calls do not grow `state.regions` quadratically
         // across flow states. Unreferenced / excess regions are pruned and capped at 16.
@@ -2127,7 +2127,6 @@ function applyContractCall(
         !syntheticCapExceeded &&
         retBase !== null &&
         validBounds &&
-        !ret.nullable &&
         span !== null &&
         span.lo >= 0 &&
         span.lo <= lenHi
