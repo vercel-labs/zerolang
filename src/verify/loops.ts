@@ -32,7 +32,7 @@ type Step = {
   shiftDrainEff?: number;
   minAbsDelta?: number;
   lslShift?: number;
-  constTransition?: boolean;
+  constTarget?: number;
 };
 
 type Refusal = { code: string; offset: number; bytesHex: string; message: string };
@@ -129,10 +129,10 @@ function arm64DirectStep(
     imm <= maxBound
   ) {
     if (value.hi < imm) {
-      return { sign: 1, delta: null, checkedBounds: true, constTransition: true };
+      return { sign: 1, delta: null, checkedBounds: true, constTarget: imm };
     }
     if (value.lo > imm) {
-      return { sign: -1, delta: null, checkedBounds: true, constTransition: true };
+      return { sign: -1, delta: null, checkedBounds: true, constTarget: imm };
     }
     return null;
   }
@@ -433,6 +433,7 @@ function certifyHeaderWith(
   let allLsl = true;
   let minLslShift = Number.POSITIVE_INFINITY;
   let allConstTransition = true;
+  const constTargets = new Set<number>();
   let minStep = Number.POSITIVE_INFINITY;
   let updateMinLo = Number.POSITIVE_INFINITY;
   let updateMaxHi = Number.NEGATIVE_INFINITY;
@@ -490,8 +491,10 @@ function certifyHeaderWith(
     } else if (step.lslShift < minLslShift) {
       minLslShift = step.lslShift;
     }
-    if (step.constTransition !== true) {
+    if (step.constTarget === undefined) {
       allConstTransition = false;
+    } else {
+      constTargets.add(step.constTarget);
     }
     const absDelta =
       step.minAbsDelta !== undefined
@@ -633,13 +636,21 @@ function certifyHeaderWith(
     }
   }
 
+  // Proven upper bound on back-edge-taking dominating updates `U` (`>= 1`).
+  // Callers computing total header visits (including the terminating visit before exit)
+  // add `+ 1` (`H = U + 1`).
   let bound: number | null = null;
   if (allShiftDrain && shiftDrainWidth !== null && Number.isFinite(minShiftEff) && minShiftEff >= 1) {
-    bound = Math.ceil(shiftDrainWidth / minShiftEff) + 1;
+    bound = Math.ceil(shiftDrainWidth / minShiftEff);
   } else if (allBitmaskDrain && maxBitmaskWidth > 0) {
-    bound = maxBitmaskWidth + 1;
-  } else if (allConstTransition) {
-    bound = 2;
+    bound = maxBitmaskWidth;
+  } else if (allConstTransition && constTargets.size >= 1) {
+    // Every strictly monotone constant transition in `commonSign` direction lands on a
+    // distinct target constant in `constTargets`, so at most `constTargets.size` back-edge
+    // updates can execute before no further monotone transition is possible.
+    if (constTargets.size <= MAX_TRACKED) {
+      bound = constTargets.size;
+    }
   } else if (
     allLsl &&
     Number.isFinite(minLslShift) &&

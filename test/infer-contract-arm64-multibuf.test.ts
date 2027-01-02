@@ -2,9 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { inferContract } from "../src/verify/infer-contract.ts";
+import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
+import { buildCfg, type Cfg } from "../src/verify/cfg.ts";
+import { emptyFrame, intVal, noWritten, topVal, type FlowState, type RegVal } from "../src/verify/domain.ts";
 import { FUNC_ARM64_V2_PROFILE, LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
-import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE } from "../src/verify/isa-profile.ts";
+import { AVX512_PROFILE, FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE } from "../src/verify/isa-profile.ts";
 import type { JumpTableContext } from "../src/verify/jump-tables.ts";
+import { proveLoopIterationBounds } from "../src/verify/loops.ts";
 import { runCli } from "./harness.ts";
 
 function wordsToBytes(words: readonly number[]): number[] {
@@ -64,7 +68,7 @@ test("positive: ARM64 3-operand add/subs loops, post-index pointer walk, shift-d
       assert.deepEqual(p0.span_bytes, { op: "param", reg: "x1" });
     }
     assert.equal(resSum.contract.termination.kind, "bounded_loop");
-    assert.deepEqual(resSum.contract.termination.max_iterations, { op: "const", value: 4096 });
+    assert.deepEqual(resSum.contract.termination.max_iterations, { op: "const", value: 4097 });
   }
 
   // CLI parity check for ARM64 loop
@@ -105,7 +109,7 @@ test("positive: ARM64 3-operand add/subs loops, post-index pointer walk, shift-d
       assert.deepEqual(p0.span_bytes, { op: "param", reg: "x1" });
     }
     assert.equal(resWalk.contract.termination.kind, "bounded_loop");
-    assert.deepEqual(resWalk.contract.termination.max_iterations, { op: "const", value: 4096 });
+    assert.deepEqual(resWalk.contract.termination.max_iterations, { op: "const", value: 4097 });
   }
 
   // 3. ARM64 shift-drain loop (`lsr x0, x0, #1; cbnz x0, loop`) proves finite bit-width bound <= 65!
@@ -153,7 +157,7 @@ test("positive: ARM64 3-operand add/subs loops, post-index pointer walk, shift-d
   assert.equal(resLea.ok, true, resLea.ok ? "" : `${resLea.code}: ${resLea.message}`);
   if (resLea.ok) {
     const mi = resLea.contract.termination.max_iterations;
-    assert.ok(mi !== null && mi.op === "const" && mi.value === 50, `expected 50, got ${JSON.stringify(mi)}`);
+    assert.ok(mi !== null && mi.op === "const" && mi.value === 51, `expected 51, got ${JSON.stringify(mi)}`);
   }
 });
 
@@ -182,10 +186,11 @@ test("positive & negative: sibling loops sum (no product overflow) while nested 
   assert.equal(resSib.ok, true, resSib.ok ? "" : `${resSib.code}: ${resSib.message}`);
   if (resSib.ok) {
     assert.equal(resSib.contract.termination.kind, "bounded_loop");
-    assert.deepEqual(resSib.contract.termination.max_iterations, { op: "const", value: 65536 });
+    assert.deepEqual(resSib.contract.termination.max_iterations, { op: "const", value: 65538 });
   }
 
-  // 2. Positive ARM64: nested loop (outer 10, inner 20) -> nested_bounded_loop, bound = 10 + 10*20 = 210!
+  // 2. Positive ARM64: nested loop (outer 10 updates -> 11 header visits, inner 20 updates -> 21 header visits)
+  //    -> nested_bounded_loop, bound = 11 + 11 * 21 = 242!
   //    00: d2800142  movz x2, #10
   //    04: d2800283  movz x3, #20
   //    08: f1000463  subs x3, x3, #1
@@ -208,7 +213,7 @@ test("positive & negative: sibling loops sum (no product overflow) while nested 
   assert.equal(resNest.ok, true, resNest.ok ? "" : `${resNest.code}: ${resNest.message}`);
   if (resNest.ok) {
     assert.equal(resNest.contract.termination.kind, "nested_bounded_loop");
-    assert.deepEqual(resNest.contract.termination.max_iterations, { op: "const", value: 210 });
+    assert.deepEqual(resNest.contract.termination.max_iterations, { op: "const", value: 242 });
   }
 
   // 3. Negative ARM64: unbounded loop (`b .`) fails closed!
@@ -756,6 +761,272 @@ test("positive & negative: pointer returns (ptr_alias & ptr), SIMD/NEON v2 align
     if (r0.kind === "int") {
       assert.equal(r0.min, 1);
       assert.equal(r0.max, 2);
+    }
+  }
+});
+
+test("security & review regressions: multi-back-edge constant transitions, pre-exit-test nested children, and AVX-512 xmm16-31 clobbers", () => {
+  // 1a. Security finding (1) end-to-end: AArch64 single constant-transition loop (`0 -> 5`)
+  //     infers `bound = constTargets.size = 1`, `headerVisits = 2`.
+  const arm64ConstSingle = wordsToBytes([
+    0xd2800002, // 00: movz x2, #0
+    0xf100145f, // 04: cmp x2, #5  (header)
+    0x54000062, // 08: b.hs +12 (0x14)
+    0xd28000a2, // 0c: movz x2, #5
+    0x17fffffd, // 10: b -12 (0x04)
+    0xaa0203e0, // 14: mov x0, x2
+    W_RET,      // 18: ret
+  ]);
+  const resConstSingle = inferContract(arm64ConstSingle, {
+    id: "loop/arm64_const_1step",
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(resConstSingle.ok, true, resConstSingle.ok ? "" : `${resConstSingle.code}: ${resConstSingle.message}`);
+  if (resConstSingle.ok) {
+    assert.equal(resConstSingle.contract.termination.kind, "bounded_loop");
+    assert.deepEqual(resConstSingle.contract.termination.max_iterations, { op: "const", value: 2 });
+  }
+
+  // 1b. Security finding (1) multi-back-edge: AArch64 header with 3 distinct monotone constant
+  //     transitions (0 -> 1 -> 2 -> 3) across 3 back edges MUST derive `bound = 3` (3 updates /
+  //     4 header visits), NEVER a hardcoded 2!
+  const arm64ConstStateMachine = wordsToBytes([
+    0xd2800002, // 00 (idx 0):  movz x2, #0
+    0xf100005f, // 04 (idx 1):  cmp x2, #0         (header)
+    0x54000061, // 08 (idx 2):  b.ne +12 (0x14)
+    0xd2800022, // 0c (idx 3):  movz x2, #1
+    0x17fffffd, // 10 (idx 4):  b -12 (0x04)       (back-edge 1: 0 -> 1)
+    0xf100045f, // 14 (idx 5):  cmp x2, #1
+    0x54000061, // 18 (idx 6):  b.ne +12 (0x24)
+    0xd2800042, // 1c (idx 7):  movz x2, #2
+    0x17fffff9, // 20 (idx 8):  b -28 (0x04)       (back-edge 2: 1 -> 2)
+    0xf100085f, // 24 (idx 9):  cmp x2, #2
+    0x54000061, // 28 (idx 10): b.ne +12 (0x34)
+    0xd2800062, // 2c (idx 11): movz x2, #3
+    0x17fffff5, // 30 (idx 12): b -44 (0x04)       (back-edge 3: 2 -> 3)
+    0xaa0203e0, // 34 (idx 13): mov x0, x2
+    W_RET,      // 38 (idx 14): ret
+  ]);
+  const decConst = decodeArm64Leaf(arm64ConstStateMachine);
+  assert.equal(decConst.ok, true);
+  if (decConst.ok) {
+    const idxMap = new Map<number, number>();
+    for (let i = 0; i < decConst.insns.length; i++) idxMap.set(decConst.insns[i]!.offset, i);
+    const builtConst = buildCfg(decConst.insns, idxMap, arm64ConstStateMachine.length);
+    assert.equal(builtConst.ok, true);
+    if (builtConst.ok) {
+      const perEdgeCfg: Cfg = {
+        ...builtConst.cfg,
+        loops: [
+          { header: 1, back: 4, body: [1, 2, 3, 4], backs: [4, 8, 12] },
+          { header: 1, back: 8, body: [1, 2, 5, 6, 7, 8], backs: [4, 8, 12] },
+          { header: 1, back: 12, body: [1, 2, 5, 6, 9, 10, 11, 12], backs: [4, 8, 12] },
+        ],
+      };
+      const mkState = (x2Lo: number, x2Hi: number): FlowState => {
+        const regs: RegVal[] = new Array<RegVal>(32);
+        for (let r = 0; r < 32; r++) regs[r] = topVal();
+        regs[2] = intVal(x2Lo, x2Hi, null, null);
+        return {
+          regs,
+          lenLo: 0,
+          lenHi: 4096,
+          lengthRegion: "buf",
+          regions: [],
+          frame: emptyFrame("mod16_0"),
+          flags: null,
+          written: noWritten(32),
+        };
+      };
+      const states: FlowState[] = [
+        mkState(0, 0), // 0: movz x2, #0
+        mkState(0, 3), // 1: cmp x2, #0
+        mkState(0, 3), // 2: b.ne
+        mkState(0, 0), // 3: movz x2, #1 (before: 0 < 1)
+        mkState(1, 1), // 4: b header (back-edge 1)
+        mkState(1, 3), // 5: cmp x2, #1
+        mkState(1, 3), // 6: b.ne
+        mkState(1, 1), // 7: movz x2, #2 (before: 1 < 2)
+        mkState(2, 2), // 8: b header (back-edge 2)
+        mkState(2, 3), // 9: cmp x2, #2
+        mkState(2, 3), // 10: b.ne
+        mkState(2, 2), // 11: movz x2, #3 (before: 2 < 3)
+        mkState(3, 3), // 12: b header (back-edge 3)
+        mkState(3, 3), // 13: mov x0, x2
+        mkState(3, 3), // 14: ret
+      ];
+      const bRes = proveLoopIterationBounds(decConst.insns, perEdgeCfg, states, LEAF_ARM64_PROFILE, null);
+      assert.equal(bRes.ok, true, bRes.ok ? "" : `${bRes.code}: ${bRes.message}`);
+      if (bRes.ok) {
+        assert.equal(bRes.headerBounds.get(1), 3, "3 distinct monotone constant targets must yield update bound 3 (4 header visits), never hardcoded 2");
+      }
+
+      // 1c. Security finding (1) negative: non-strict (`before.hi === imm`, allowing self-loop 1 -> 1)
+      //     and oscillating multi-back-edge constant assignments MUST fail closed!
+      const nonStrictStates = states.slice();
+      nonStrictStates[3] = mkState(0, 1); // before `movz x2, #1` can already be 1 -> non-strict!
+      const bNonStrict = proveLoopIterationBounds(decConst.insns, perEdgeCfg, nonStrictStates, LEAF_ARM64_PROFILE, null);
+      assert.equal(bNonStrict.ok, false, "non-strict constant transition must fail closed");
+      assert.equal(bNonStrict.code, "contract-inference-failed");
+
+      // Oscillating multi-back-edge constant loop (`0 -> 2` on back-edge 1, `2 -> 1` on back-edge 2)
+      // MUST fail closed in both `proveLoopIterationBounds` and `inferContract`!
+      const arm64ConstOsc = wordsToBytes([
+        0xd2800002, // 00 (idx 0): movz x2, #0
+        0xf100005f, // 04 (idx 1): cmp x2, #0 (header)
+        0x54000061, // 08 (idx 2): b.ne +12 (0x14)
+        0xd2800042, // 0c (idx 3): movz x2, #2  (0 -> 2, sign +1)
+        0x17fffffd, // 10 (idx 4): b -12 (0x04)
+        0xf100085f, // 14 (idx 5): cmp x2, #2
+        0x54000061, // 18 (idx 6): b.ne +12 (0x24)
+        0xd2800022, // 1c (idx 7): movz x2, #1  (2 -> 1, sign -1: oscillates!)
+        0x17fffff9, // 20 (idx 8): b -28 (0x04)
+        0xaa0203e0, // 24 (idx 9): mov x0, x2
+        W_RET,      // 28 (idx 10): ret
+      ]);
+      const resOscInfer = inferContract(arm64ConstOsc, {
+        id: "loop/arm64_const_osc",
+        profile: LEAF_ARM64_PROFILE,
+      });
+      assert.equal(resOscInfer.ok, false, "oscillating constant-transition loop must fail closed");
+      assert.equal(resOscInfer.code, "non-monotone-back-edge");
+
+      const decOsc = decodeArm64Leaf(arm64ConstOsc);
+      assert.equal(decOsc.ok, true);
+      if (decOsc.ok) {
+        const oscMap = new Map<number, number>();
+        for (let i = 0; i < decOsc.insns.length; i++) oscMap.set(decOsc.insns[i]!.offset, i);
+        const builtOsc = buildCfg(decOsc.insns, oscMap, arm64ConstOsc.length);
+        assert.equal(builtOsc.ok, true);
+        if (builtOsc.ok) {
+          const oscCfg: Cfg = {
+            ...builtOsc.cfg,
+            loops: [
+              { header: 1, back: 4, body: [1, 2, 3, 4], backs: [4, 8] },
+              { header: 1, back: 8, body: [1, 2, 5, 6, 7, 8], backs: [4, 8] },
+            ],
+          };
+          const oscStates: FlowState[] = [
+            mkState(0, 0), mkState(0, 2), mkState(0, 2), mkState(0, 0), mkState(2, 2),
+            mkState(1, 2), mkState(1, 2), mkState(2, 2), mkState(1, 1), mkState(1, 1), mkState(1, 1),
+          ];
+          const bOsc = proveLoopIterationBounds(decOsc.insns, oscCfg, oscStates, LEAF_ARM64_PROFILE, null);
+          assert.equal(bOsc.ok, false, "oscillating per-edge constant transitions must fail closed");
+          assert.equal(bOsc.code, "contract-inference-failed");
+        }
+      }
+    }
+  }
+
+  // 2a. Security finding (2) positive: nested child loop placed BEFORE the parent's exit test!
+  //     Outer updates x2 once (0 -> 1, 2 header visits), running inner loop (2 updates / 3 header visits)
+  //     on BOTH visits (including the terminating visit before exit), so total visits >= 6
+  //     (inferred 2 + 2*3 = 8, NEVER 1 + 1*2 = 3!).
+  //     00: d2800002  movz x2, #0
+  //     04: d2800043  movz x3, #2        (outer header)
+  //     08: f1000463  subs x3, x3, #1    (inner header, runs BEFORE outer exit test!)
+  //     0c: 54ffffe1  b.ne -4 (0x08)
+  //     10: f100045f  cmp x2, #1         (outer exit test)
+  //     14: 54000062  b.hs +12 (0x20)
+  //     18: 91000442  add x2, x2, #1
+  //     1c: 17fffffa  b -24 (0x04)
+  //     20: aa0203e0  mov x0, x2
+  //     24: d65f03c0  ret
+  const arm64ChildBeforeExit = wordsToBytes([
+    0xd2800002,
+    0xd2800043,
+    0xf1000463,
+    0x54ffffe1,
+    0xf100045f,
+    0x54000062,
+    0x91000442,
+    0x17fffffa,
+    0xaa0203e0,
+    W_RET,
+  ]);
+  const resPreExit = inferContract(arm64ChildBeforeExit, {
+    id: "loop/arm64_child_before_exit",
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(resPreExit.ok, true, resPreExit.ok ? "" : `${resPreExit.code}: ${resPreExit.message}`);
+  if (resPreExit.ok) {
+    assert.equal(resPreExit.contract.termination.kind, "nested_bounded_loop");
+    const mi = resPreExit.contract.termination.max_iterations;
+    assert.ok(mi !== null && mi.op === "const" && mi.value >= 6, `expected >= 6, got ${JSON.stringify(mi)}`);
+    assert.deepEqual(mi, { op: "const", value: 8 });
+  }
+
+  // 2b. Security finding (2) negative: 11-deep nested loop where each level executes 7 updates
+  //     (8 header visits!) with the child BEFORE the exit test.
+  //     Actual inner executions = 8^11 = 8,589,934,592 > MAX_TRACKED (4,294,967,295), whereas
+  //     counting only `b = 7` updates gave sum_{k=1..11} 7^k = 2,306,881,200 <= MAX_TRACKED.
+  //     Must fail closed with `contract-inference-failed`!
+  const arm64DeepPreExit = wordsToBytes([
+    0xd2800002, // 00: movz x2, #0
+    0xd2800003, // 01: header[0]: movz x3, #0
+    0xd2800004, // 02: header[1]: movz x4, #0
+    0xd2800005, // 03: header[2]: movz x5, #0
+    0xd2800006, // 04: header[3]: movz x6, #0
+    0xd2800007, // 05: header[4]: movz x7, #0
+    0xd2800008, // 06: header[5]: movz x8, #0
+    0xd2800009, // 07: header[6]: movz x9, #0
+    0xd280000a, // 08: header[7]: movz x10, #0
+    0xd280000b, // 09: header[8]: movz x11, #0
+    0xd280000c, // 10: header[9]: movz x12, #0
+    0xf1001d9f, 0x54000062, 0x9100058c, 0x17fffffd, // 11..14: loop[10] x12 < 7
+    0xf1001d7f, 0x54000062, 0x9100056b, 0x17fffff8, // 15..18: loop[9]  x11 < 7
+    0xf1001d5f, 0x54000062, 0x9100054a, 0x17fffff3, // 19..22: loop[8]  x10 < 7
+    0xf1001d3f, 0x54000062, 0x91000529, 0x17ffffee, // 23..26: loop[7]  x9  < 7
+    0xf1001d1f, 0x54000062, 0x91000508, 0x17ffffe9, // 27..30: loop[6]  x8  < 7
+    0xf1001cff, 0x54000062, 0x910004e7, 0x17ffffe4, // 31..34: loop[5]  x7  < 7
+    0xf1001cdf, 0x54000062, 0x910004c6, 0x17ffffdf, // 35..38: loop[4]  x6  < 7
+    0xf1001cbf, 0x54000062, 0x910004a5, 0x17ffffda, // 39..42: loop[3]  x5  < 7
+    0xf1001c9f, 0x54000062, 0x91000484, 0x17ffffd5, // 43..46: loop[2]  x4  < 7
+    0xf1001c7f, 0x54000062, 0x91000463, 0x17ffffd0, // 47..50: loop[1]  x3  < 7
+    0xf1001c5f, 0x54000062, 0x91000442, 0x17ffffcb, // 51..54: loop[0]  x2  < 7
+    0xd2800000, // 55: movz x0, #0
+    W_RET,      // 56: ret
+  ]);
+  const resDeep = inferContract(arm64DeepPreExit, {
+    id: "loop/arm64_deep_pre_exit_overflow",
+    profile: FUNC_ARM64_V2_PROFILE,
+  });
+  assert.equal(resDeep.ok, false, "11-deep pre-exit nested loop (8^11 > MAX_TRACKED) must fail closed");
+  assert.equal(resDeep.code, "contract-inference-failed");
+
+  // 3. Review comment: AVX-512 routines writing extended vector registers zmm16..zmm31
+  //    (both alongside a lower vector register AND standalone) MUST declare xmm16..xmm31 in
+  //    `abi.clobbers` of the inferred `zerolang-contract-v2` contract and verify cleanly!
+  //    (a) `vpbroadcastb zmm16, xmm7; ret` (writes zmm16, reads lower xmm7)
+  const avx512HighAndLow = [0x62, 0xe2, 0x7d, 0x48, 0x78, 0xc7, 0xc3];
+  const resAvxMix = inferContract(avx512HighAndLow, {
+    id: "avx512/bcast_zmm16",
+    profile: AVX512_PROFILE,
+  });
+  assert.equal(resAvxMix.ok, true, resAvxMix.ok ? "" : `${resAvxMix.code}: ${resAvxMix.message}`);
+  if (resAvxMix.ok) {
+    assert.equal(resAvxMix.contract.schema, "zerolang-contract-v2");
+    assert.equal(resAvxMix.contract.abi.clobbers.includes("xmm16"), true);
+  }
+
+  //    (b) `vmovdqu64 zmm16, [rdi]; vpxord zmm16, zmm16, zmm16; ret` (writes ONLY high bank zmm16)
+  const avx512HighOnly = [
+    0x62, 0xe1, 0xfe, 0x48, 0x6f, 0x07,
+    0x62, 0xa1, 0x7d, 0x40, 0xef, 0xc0,
+    0xc3,
+  ];
+  const resAvxHigh = inferContract(avx512HighOnly, {
+    id: "avx512/load_zero_zmm16",
+    profile: AVX512_PROFILE,
+  });
+  assert.equal(resAvxHigh.ok, true, resAvxHigh.ok ? "" : `${resAvxHigh.code}: ${resAvxHigh.message}`);
+  if (resAvxHigh.ok) {
+    assert.equal(resAvxHigh.contract.schema, "zerolang-contract-v2");
+    assert.equal(resAvxHigh.contract.abi.clobbers.includes("xmm16"), true);
+    const p0 = resAvxHigh.contract.abi.params[0]!;
+    assert.equal(p0.kind, "ptr");
+    if (p0.kind === "ptr") {
+      assert.deepEqual(p0.span_bytes, { op: "const", value: 64 });
     }
   }
 });

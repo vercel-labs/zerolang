@@ -1342,12 +1342,12 @@ function canonicalVectorReg(arch: ArchDescriptor, raw: string): string | null {
   if (arch.id === "linux-x86_64" && (norm.startsWith("ymm") || norm.startsWith("zmm"))) {
     const suffix = norm.slice(3);
     const num = Number(suffix);
-    if (Number.isInteger(num) && num >= 0 && num < 16) {
+    if (Number.isInteger(num) && num >= 0 && num < 32) {
       return "xmm" + String(num);
     }
     return null;
   }
-  if (arch.vectorRegs.indexOf(norm) >= 0) return norm;
+  if (arch.vectorRegs.indexOf(norm) >= 0 || arch.vectorRegsExt.indexOf(norm) >= 0) return norm;
   return null;
 }
 
@@ -2003,11 +2003,23 @@ export function inferContract(
           baseClobbers.push(vReg);
         }
       }
+      for (let vi = 0; vi < arch.vectorRegsExt.length; vi++) {
+        const vExt = arch.vectorRegsExt[vi] as string;
+        if (writtenVecRegs.has(vExt) && arch.calleeSavedSimd.indexOf(vExt) < 0) {
+          baseClobbers.push(vExt);
+        }
+      }
     } else {
       for (let vi = 0; vi < arch.vectorRegs.length; vi++) {
         const vReg = arch.vectorRegs[vi] as string;
         if (writtenVecRegs.has(vReg) && arch.calleeSavedSimd.indexOf(vReg) < 0) {
           baseClobbers.push(vReg);
+        }
+      }
+      for (let vi = 0; vi < arch.vectorRegsExt.length; vi++) {
+        const vExt = arch.vectorRegsExt[vi] as string;
+        if (writtenVecRegs.has(vExt) && arch.calleeSavedSimd.indexOf(vExt) < 0) {
+          baseClobbers.push(vExt);
         }
       }
       if (profileAllowsKmask(profile.id)) {
@@ -2339,7 +2351,10 @@ export function inferContract(
     const headerBounds = boundsRes.headerBounds;
 
     // Evaluate loop-nesting forest bottom-up (ordered by increasing body size so every child
-    // is computed before its strictly larger enclosing parent).
+    // is computed before its strictly larger enclosing parent). Each header can be entered
+    // up to `headerVisits = b + 1` times (at most `b` back-edge updates plus 1 terminating
+    // visit before exit), so any child loop placed before the parent's exit test executes up
+    // to `headerVisits` times per invocation of the parent!
     const orderedHeaders = Array.from(headerBodies.keys()).sort(
       (a, b) => (headerBodies.get(a) as Set<number>).size - (headerBodies.get(b) as Set<number>).size,
     );
@@ -2357,9 +2372,19 @@ export function inferContract(
           bytesHex: hInsn.bytesHex,
         };
       }
+      const headerVisits = b + 1;
+      if (!Number.isSafeInteger(headerVisits) || headerVisits > MAX_TRACKED) {
+        return {
+          ok: false,
+          code: "contract-inference-failed",
+          message: "proven loop iteration bound exceeds MAX_TRACKED",
+          offset: null,
+          bytesHex: null,
+        };
+      }
       const kids = childrenOf.get(h) as number[];
       if (kids.length === 0) {
-        headerCost.set(h, b);
+        headerCost.set(h, headerVisits);
       } else {
         let kidSum = 0;
         for (let ki = 0; ki < kids.length; ki++) {
@@ -2375,7 +2400,7 @@ export function inferContract(
           }
           kidSum += kc;
         }
-        const cost = b + b * kidSum;
+        const cost = headerVisits + headerVisits * kidSum;
         if (!Number.isSafeInteger(cost) || cost > MAX_TRACKED) {
           return {
             ok: false,
