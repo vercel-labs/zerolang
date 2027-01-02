@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/calc",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:9a38f186b12832744f7c2f5e2a0ce2d72069c60e0f3bcd4789fa0890f09ef612",
+    "project.json": "sha256:5ad0fb7ec03bbe4b01aa55d8e408d911a8e95b3a1dc295ea20089e60aa308550",
+    "src/x86_64/calc.hex": "sha256:97c56137be556d764c8114bc0016a18c065ad683231d535d0b5ae02d5cb1aed2",
+    "tests/calc.test.ts": "sha256:686a1f56ae55bad0d11e9de363ec134d716a50c38675a9473b737719a82d95aa",
+    "tests/public.json": "sha256:5f972667ee6ab59a7ce1ce0650ab62bc560aaf1266edaa0643299b886026e3de"
+  },
+  "bundle_digest": "sha256:494b6c73d1a455dfb8d4e5f7fb44c459ad5e6fc67e77d96468b6155d875142ce",
+  "tests_digest": "sha256:12a0c1c03daf17c94404a3abba053c2e16c3821125a8320eab898853e1cf9614"
+}
