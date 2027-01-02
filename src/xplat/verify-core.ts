@@ -2430,6 +2430,14 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       let nextProbed = state.probedDepth;
       if (enforceStackProbes) {
         const delta = stackDeltas[idx]!;
+        const isAddressCalcOrNop =
+          insn.opName === "lea" || insn.opClass === "lea" || insn.opClass === "nop";
+        const isUnconditionalMemTouch =
+          !isAddressCalcOrNop &&
+          (insn.evexMask === undefined || insn.evexMask === 0) &&
+          insn.opClass !== "sve_mem" &&
+          !insn.opName.startsWith("prfm") &&
+          !insn.opName.startsWith("prefetch");
         const isPreWritebackSp =
           (isa === "x86_64" && insn.opClass === "push") ||
           (isa === "aarch64" && insn.writeback === "pre" && delta > 0);
@@ -2442,10 +2450,12 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             );
           }
           if (nextDepth > nextProbed) nextProbed = nextDepth;
-        } else {
+        } else if (!isAddressCalcOrNop) {
           for (let mi = 0; mi < insn.memAccess.length; mi++) {
             const ma = insn.memAccess[mi]!;
             if (ma.base !== spName) continue;
+            if (ma.width <= 0) continue;
+            if (ma.kind !== "read" && ma.kind !== "write" && ma.kind !== "readwrite") continue;
             if (ma.index === null && ma.disp >= 0) {
               const touchDepth = curDepth - ma.disp;
               if (touchDepth > nextProbed) {
@@ -2456,7 +2466,9 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
                     `stack access [${spName}+0x${ma.disp.toString(16)}] at depth ${String(touchDepth)} B skips > ${String(STACK_PROBE_PAGE_BYTES)} B unprobed gap (last probed ${String(nextProbed)} B)`,
                   );
                 }
-                nextProbed = touchDepth;
+                if (isUnconditionalMemTouch) {
+                  nextProbed = touchDepth;
+                }
               }
             } else if (curDepth - nextProbed > STACK_PROBE_PAGE_BYTES) {
               return fail(
@@ -2469,7 +2481,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         }
 
         // Prevent unprobed SP pointer escape (`mov rbx, rsp` / `lea rbx, [rsp+...]` / `add x1, sp, ...`).
-        if (insn.memAccess.length === 0 && insn.branchKind === null) {
+        if ((insn.memAccess.length === 0 || isAddressCalcOrNop) && insn.branchKind === null) {
           let readsSp = false;
           for (let ri = 0; ri < insn.readsRegs.length; ri++) {
             const norm = isa === "x86_64" ? normalizeX64Reg(insn.readsRegs[ri]!) : normalizeArm64Reg(insn.readsRegs[ri]!);

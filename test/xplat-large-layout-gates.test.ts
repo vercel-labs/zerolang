@@ -46,9 +46,12 @@ import {
   packWin32Arm64PortablePe,
   packWin32X64PortablePe,
   parseArm64PilotBytes,
+  parseDarwinX64CpuGateBytes,
   parseLinuxArm64CpuGateBytes,
+  parseLinuxX64CpuGateBytes,
   parsePilotBytes,
   parseWin32Arm64CpuGateBytes,
+  parseWin32X64CpuGateBytes,
   resolvePortableCpuLevel,
   resolvePortableLayout,
   runXplatAbiCommand,
@@ -565,6 +568,305 @@ test("Arm64Cpu emulator proves Linux AT_HWCAP gate and Win32 IsProcessorFeatureP
   assert.deepEqual(runWinGate(new Set()), { reachedStart: false, exitCode: 126 });
 });
 
+test("x86-64 startup CPUID/XGETBV gates across Linux, Darwin, and Win32 enforce every psABI v2/v3/v4 feature bit", () => {
+  type CpuVector = {
+    readonly maxLeaf: number;
+    readonly leaf1Ecx: number;
+    readonly leaf7Ebx: number;
+    readonly ext1Ecx: number;
+    readonly xcr0Eax: number;
+  };
+
+  /** Executes the exact pinned startup gate opcode subset (push/pop/prolog/cpuid/xgetbv/and/cmp/test/jcc/jmp/syscall/call IAT). */
+  function runX64Gate(
+    os: "linux" | "darwin" | "win32",
+    baseVa: number,
+    bytes: readonly number[],
+    vec: CpuVector,
+  ): { readonly reachedStart: boolean; readonly exitCode: number | null } {
+    assert.ok(bytes.length <= 128, `${os} gate exceeds 128 B (${String(bytes.length)})`);
+    let ip = 0;
+    let eax = 0;
+    let ebx = 0;
+    let ecx = 0;
+    let edi = 0;
+    let zf = false;
+    let cf = false;
+    const readU32 = (off: number): number =>
+      (bytes[off]! | (bytes[off + 1]! << 8) | (bytes[off + 2]! << 16) | (bytes[off + 3]! << 24)) >>> 0;
+    const readI32 = (off: number): number => readU32(off) | 0;
+    const readI8 = (off: number): number => (bytes[off]! << 24) >> 24;
+
+    for (let step = 0; step < 200; step++) {
+      assert.ok(ip >= 0 && ip < bytes.length, `${os} gate ip out of bounds: ${String(ip)}`);
+      const b0 = bytes[ip]!;
+      // Darwin push/pop rdi/rsi/rdx/rbx
+      if (b0 === 0x57 || b0 === 0x56 || b0 === 0x52 || b0 === 0x53 || b0 === 0x5b || b0 === 0x5a || b0 === 0x5e || b0 === 0x5f || b0 === 0x55 || b0 === 0x5d) {
+        ip += 1;
+        continue;
+      }
+      // Win32 frame-rbp prolog/epilog (`48 89 e5`, `48 83 e4 f0`, `48 83 ec 20`, `48 89 ec`)
+      if (b0 === 0x48 && bytes[ip + 1] === 0x89 && (bytes[ip + 2] === 0xe5 || bytes[ip + 2] === 0xec)) {
+        ip += 3;
+        continue;
+      }
+      if (b0 === 0x48 && bytes[ip + 1] === 0x83 && (bytes[ip + 2] === 0xe4 || bytes[ip + 2] === 0xec)) {
+        ip += 4;
+        continue;
+      }
+      // xor eax, eax (31 c0) / xor ecx, ecx (31 c9)
+      if (b0 === 0x31 && bytes[ip + 1] === 0xc0) {
+        eax = 0;
+        ip += 2;
+        continue;
+      }
+      if (b0 === 0x31 && bytes[ip + 1] === 0xc9) {
+        ecx = 0;
+        ip += 2;
+        continue;
+      }
+      // mov eax, imm32 (b8) / mov edi, imm32 (bf) / mov ecx, imm32 (b9)
+      if (b0 === 0xb8) {
+        eax = readU32(ip + 1);
+        ip += 5;
+        continue;
+      }
+      if (b0 === 0xbf) {
+        edi = readU32(ip + 1);
+        ip += 5;
+        continue;
+      }
+      if (b0 === 0xb9) {
+        ecx = readU32(ip + 1);
+        ip += 5;
+        continue;
+      }
+      // cpuid (0f a2)
+      if (b0 === 0x0f && bytes[ip + 1] === 0xa2) {
+        if (eax === 0) {
+          eax = vec.maxLeaf >>> 0;
+          ebx = 0;
+          ecx = 0;
+        } else if (eax === 1) {
+          ecx = vec.leaf1Ecx >>> 0;
+        } else if (eax === 7 && ecx === 0) {
+          ebx = vec.leaf7Ebx >>> 0;
+        } else if (eax === 0x80000001) {
+          ecx = vec.ext1Ecx >>> 0;
+        } else {
+          throw new Error(`unexpected cpuid leaf eax=0x${eax.toString(16)} ecx=0x${ecx.toString(16)}`);
+        }
+        ip += 2;
+        continue;
+      }
+      // xgetbv (0f 01 d0)
+      if (b0 === 0x0f && bytes[ip + 1] === 0x01 && bytes[ip + 2] === 0xd0) {
+        assert.equal(ecx, 0);
+        eax = vec.xcr0Eax >>> 0;
+        ip += 3;
+        continue;
+      }
+      // cmp eax, imm8 (83 f8 imm8) / and eax, imm8 (83 e0 imm8)
+      if (b0 === 0x83 && bytes[ip + 1] === 0xf8) {
+        const imm = bytes[ip + 2]!;
+        zf = (eax >>> 0) === imm;
+        cf = (eax >>> 0) < imm;
+        ip += 3;
+        continue;
+      }
+      if (b0 === 0x83 && bytes[ip + 1] === 0xe0) {
+        eax = (eax & bytes[ip + 2]!) >>> 0;
+        zf = eax === 0;
+        cf = false;
+        ip += 3;
+        continue;
+      }
+      // and al, imm8 (24) / cmp al, imm8 (3c)
+      if (b0 === 0x24) {
+        eax = (eax & 0xffffff00) | (eax & bytes[ip + 1]!);
+        zf = (eax & 0xff) === 0;
+        cf = false;
+        ip += 2;
+        continue;
+      }
+      if (b0 === 0x3c) {
+        const al = eax & 0xff;
+        const imm = bytes[ip + 1]!;
+        zf = al === imm;
+        cf = al < imm;
+        ip += 2;
+        continue;
+      }
+      // and ecx, imm32 (81 e1) / cmp ecx, imm32 (81 f9) / and ebx, imm32 (81 e3) / cmp ebx, imm32 (81 fb)
+      if (b0 === 0x81 && bytes[ip + 1] === 0xe1) {
+        ecx = (ecx & readU32(ip + 2)) >>> 0;
+        zf = ecx === 0;
+        cf = false;
+        ip += 6;
+        continue;
+      }
+      if (b0 === 0x81 && bytes[ip + 1] === 0xf9) {
+        const imm = readU32(ip + 2);
+        zf = ecx === imm;
+        cf = ecx < imm;
+        ip += 6;
+        continue;
+      }
+      if (b0 === 0x81 && bytes[ip + 1] === 0xe3) {
+        ebx = (ebx & readU32(ip + 2)) >>> 0;
+        zf = ebx === 0;
+        cf = false;
+        ip += 6;
+        continue;
+      }
+      if (b0 === 0x81 && bytes[ip + 1] === 0xfb) {
+        const imm = readU32(ip + 2);
+        zf = ebx === imm;
+        cf = ebx < imm;
+        ip += 6;
+        continue;
+      }
+      // test cl, imm8 (f6 c1) / and cl, imm8 (80 e1) / cmp cl, imm8 (80 f9)
+      if (b0 === 0xf6 && bytes[ip + 1] === 0xc1) {
+        zf = ((ecx & bytes[ip + 2]!) & 0xff) === 0;
+        cf = false;
+        ip += 3;
+        continue;
+      }
+      if (b0 === 0x80 && bytes[ip + 1] === 0xe1) {
+        ecx = (ecx & 0xffffff00) | ((ecx & bytes[ip + 2]!) & 0xff);
+        zf = (ecx & 0xff) === 0;
+        cf = false;
+        ip += 3;
+        continue;
+      }
+      if (b0 === 0x80 && bytes[ip + 1] === 0xf9) {
+        const cl = ecx & 0xff;
+        const imm = bytes[ip + 2]!;
+        zf = cl === imm;
+        cf = cl < imm;
+        ip += 3;
+        continue;
+      }
+      // jb rel8 (72) / je rel8 (74) / jne rel8 (75)
+      if (b0 === 0x72) {
+        ip = ip + 2 + (cf ? readI8(ip + 1) : 0);
+        continue;
+      }
+      if (b0 === 0x74) {
+        ip = ip + 2 + (zf ? readI8(ip + 1) : 0);
+        continue;
+      }
+      if (b0 === 0x75) {
+        ip = ip + 2 + (!zf ? readI8(ip + 1) : 0);
+        continue;
+      }
+      // syscall (0f 05) -> Linux exit_group(231) or Darwin SYS_exit(0x02000001)
+      if (b0 === 0x0f && bytes[ip + 1] === 0x05) {
+        const expectedSys = os === "linux" ? 231 : 0x02000001;
+        assert.equal(eax, expectedSys);
+        return { reachedStart: false, exitCode: edi & 0xff };
+      }
+      // Win32 call [rip + rel32] (ff 15) -> must target IAT[0] ExitProcess at 0x1C000
+      if (b0 === 0xff && bytes[ip + 1] === 0x15) {
+        assert.equal(os, "win32");
+        const target = baseVa + ip + 6 + readI32(ip + 2);
+        assert.equal(target, 0x1c000, `win32 gate call target 0x${target.toString(16)} !== 0x1c000`);
+        return { reachedStart: false, exitCode: ecx & 0xff };
+      }
+      // jmp rel32 (e9) -> must target _start at 0x1000
+      if (b0 === 0xe9) {
+        const target = baseVa + ip + 5 + readI32(ip + 1);
+        assert.equal(target, 0x1000, `${os} gate pass target 0x${target.toString(16)} !== 0x1000`);
+        return { reachedStart: true, exitCode: null };
+      }
+      throw new Error(`${os} gate unexpected opcode 0x${b0.toString(16)} at +0x${ip.toString(16)}`);
+    }
+    throw new Error(`${os} gate did not terminate`);
+  }
+
+  const fullV4: CpuVector = {
+    maxLeaf: 7,
+    leaf1Ecx: 0x38d83201, // SSE3|SSSE3|FMA|CX16|SSE4.1|SSE4.2|MOVBE|POPCNT|OSXSAVE|AVX|F16C
+    leaf7Ebx: 0xd0030128, // BMI1|AVX2|BMI2|AVX512F|AVX512DQ|AVX512CD|AVX512BW|AVX512VL
+    ext1Ecx: 0x21, // LAHF/SAHF (bit 0) | LZCNT (bit 5)
+    xcr0Eax: 0xe6, // XMM|YMM|opmask|ZMM_Hi256|Hi16_ZMM
+  };
+
+  const targets: readonly (readonly ["linux" | "darwin" | "win32", number, (lvl: string) => number[] | null])[] = [
+    ["linux", LINUX_X64_CPU_GATE_VA, parseLinuxX64CpuGateBytes],
+    ["darwin", DARWIN_X64_CPU_GATE_VA, parseDarwinX64CpuGateBytes],
+    ["win32", WIN32_X64_CPU_GATE_RVA, parseWin32X64CpuGateBytes],
+  ];
+
+  // Every required psABI bit per level must cause exit(126) when cleared individually!
+  const requiredByLevel: Record<"x86-64-v2" | "x86-64-v3" | "x86-64-v4", readonly CpuVector[]> = {
+    "x86-64-v2": [
+      { ...fullV4, maxLeaf: 0 },
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 0) },  // SSE3
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 9) },  // SSSE3
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 13) }, // CX16
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 19) }, // SSE4.1
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 20) }, // SSE4.2
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 23) }, // POPCNT
+      { ...fullV4, ext1Ecx: fullV4.ext1Ecx & ~0x01 },        // LAHF/SAHF
+    ],
+    "x86-64-v3": [
+      { ...fullV4, maxLeaf: 6 },
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 0) },  // SSE3
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 9) },  // SSSE3
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 12) }, // FMA
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 13) }, // CX16
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 19) }, // SSE4.1
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 20) }, // SSE4.2
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 22) }, // MOVBE
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 23) }, // POPCNT
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 27) }, // OSXSAVE
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 28) }, // AVX
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 29) }, // F16C
+      { ...fullV4, xcr0Eax: 0x02 },                           // missing YMM XCR0
+      { ...fullV4, leaf7Ebx: fullV4.leaf7Ebx & ~(1 << 3) },  // BMI1
+      { ...fullV4, leaf7Ebx: fullV4.leaf7Ebx & ~(1 << 5) },  // AVX2
+      { ...fullV4, leaf7Ebx: fullV4.leaf7Ebx & ~(1 << 8) },  // BMI2
+      { ...fullV4, ext1Ecx: fullV4.ext1Ecx & ~0x01 },        // LAHF/SAHF
+      { ...fullV4, ext1Ecx: fullV4.ext1Ecx & ~0x20 },        // LZCNT
+    ],
+    "x86-64-v4": [
+      { ...fullV4, maxLeaf: 6 },
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 13) }, // CX16
+      { ...fullV4, leaf1Ecx: fullV4.leaf1Ecx & ~(1 << 29) }, // F16C
+      { ...fullV4, xcr0Eax: 0x06 },                           // missing AVX-512 XCR0
+      { ...fullV4, leaf7Ebx: fullV4.leaf7Ebx & ~(1 << 16) }, // AVX512F
+      { ...fullV4, leaf7Ebx: fullV4.leaf7Ebx & ~(1 << 17) }, // AVX512DQ
+      { ...fullV4, leaf7Ebx: fullV4.leaf7Ebx & ~(1 << 28) }, // AVX512CD
+      { ...fullV4, leaf7Ebx: fullV4.leaf7Ebx & ~(1 << 30) }, // AVX512BW
+      { ...fullV4, leaf7Ebx: fullV4.leaf7Ebx & ~(1 << 31) }, // AVX512VL
+      { ...fullV4, ext1Ecx: fullV4.ext1Ecx & ~0x01 },        // LAHF/SAHF
+      { ...fullV4, ext1Ecx: fullV4.ext1Ecx & ~0x20 },        // LZCNT
+    ],
+  };
+
+  for (const [os, baseVa, parseFn] of targets) {
+    for (const level of ["x86-64-v2", "x86-64-v3", "x86-64-v4"] as const) {
+      const gate = parseFn(level);
+      assert.ok(gate !== null, `${os} ${level} gate missing`);
+      assert.deepEqual(
+        runX64Gate(os, baseVa, gate!, fullV4),
+        { reachedStart: true, exitCode: null },
+        `${os} ${level} should pass on full psABI vector`,
+      );
+      for (let i = 0; i < requiredByLevel[level].length; i++) {
+        const missingVec = requiredByLevel[level][i]!;
+        assert.deepEqual(
+          runX64Gate(os, baseVa, gate!, missingVec),
+          { reachedStart: false, exitCode: 126 },
+          `${os} ${level} case #${String(i)} must fail with exit 126`,
+        );
+      }
+    }
+  }
+});
+
 test("Darwin codeSigBytes derives dynamically for xplat-112k-v1, xplat-large-v1, and 255-byte reverse-DNS identifiers", () => {
   // 112k stays exact legacy slot size (1024 B arm64, 2048 B x64); large scales cleanly (3072 B arm64, 11264 B x64).
   assert.equal(deriveDarwinCodeSigBytes(DARWIN_ARM64_LAYOUT.codeLimit), 1024);
@@ -635,12 +937,51 @@ test("opt-in stack ceilings >192 KiB require OS stack reservations and 4 KiB pag
   assert.equal(defRej.ok, false);
   if (!defRej.ok) assert.equal(defRej.code, "core-stack-ceiling-exceeded");
 
-  // Negative x86-64: missing probes, skipped page, SP escape, and >2 MiB ceiling all fail closed!
-  for (const badCore of [unprobedSkipX64, unprobedNoneX64, unprobedEscapeX64]) {
+  // Negative x86-64: LEA and multi-byte NOP do NOT access memory and must NOT satisfy page-probe checks!
+  const leaSteppedX64: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    leaSteppedX64.push(0x48, 0x81, 0xec, ...le32(STACK_PROBE_PAGE_BYTES)); // sub rsp, 4096
+    leaSteppedX64.push(0x48, 0x8d, 0x04, 0x24); // lea rax, [rsp] (address calc only — no memory touch!)
+  }
+  leaSteppedX64.push(0x48, 0x81, 0xc4, ...le32(4 * STACK_PROBE_PAGE_BYTES), 0x31, 0xc0, 0xc3);
+
+  const leaBulkX64: number[] = [
+    0x48, 0x81, 0xec, ...le32(3 * STACK_PROBE_PAGE_BYTES), // sub rsp, 12288
+    0x48, 0x8d, 0x84, 0x24, ...le32(2 * STACK_PROBE_PAGE_BYTES), // lea rax, [rsp+8192]
+    0x48, 0x8d, 0x84, 0x24, ...le32(STACK_PROBE_PAGE_BYTES), // lea rax, [rsp+4096]
+    0x48, 0x8d, 0x04, 0x24, // lea rax, [rsp]
+    0x48, 0x81, 0xc4, ...le32(3 * STACK_PROBE_PAGE_BYTES),
+    0x31, 0xc0, 0xc3,
+  ];
+
+  const nopMemSteppedX64: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    nopMemSteppedX64.push(0x48, 0x81, 0xec, ...le32(STACK_PROBE_PAGE_BYTES)); // sub rsp, 4096
+    nopMemSteppedX64.push(0x0f, 0x1f, 0x44, 0x24, 0x00); // nop dword ptr [rsp+0] (no memory touch!)
+  }
+  nopMemSteppedX64.push(0x48, 0x81, 0xc4, ...le32(4 * STACK_PROBE_PAGE_BYTES), 0x31, 0xc0, 0xc3);
+
+  // Positive control: replacing `lea rax, [rsp]` with real `or qword ptr [rsp], 0` passes!
+  const orProbeSteppedX64: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    orProbeSteppedX64.push(0x48, 0x81, 0xec, ...le32(STACK_PROBE_PAGE_BYTES)); // sub rsp, 4096
+    orProbeSteppedX64.push(0x48, 0x83, 0x0c, 0x24, 0x00); // or qword ptr [rsp], 0 (real RMW memory touch)
+  }
+  orProbeSteppedX64.push(0x48, 0x81, 0xc4, ...le32(4 * STACK_PROBE_PAGE_BYTES), 0x31, 0xc0, 0xc3);
+
+  // Negative x86-64: missing probes, skipped page, SP escape, LEA-only, NOP-mem, and >2 MiB ceiling all fail closed!
+  for (const badCore of [unprobedSkipX64, unprobedNoneX64, unprobedEscapeX64, leaSteppedX64, leaBulkX64, nopMemSteppedX64]) {
     const r = verifyCore({ isa: "x86_64", bytes: badCore, allowedHostSlots: [], maxStackBytes: 512 * 1024 });
     assert.equal(r.ok, false);
     if (!r.ok) assert.equal(r.code, "core-stack-probe-missing");
   }
+  const orProbeOk = verifyCore({
+    isa: "x86_64",
+    bytes: orProbeSteppedX64,
+    allowedHostSlots: [],
+    maxStackBytes: 512 * 1024,
+  });
+  assert.equal(orProbeOk.ok, true, orProbeOk.ok ? "" : `${orProbeOk.code}: ${orProbeOk.message}`);
   const over2m = verifyCore({
     isa: "x86_64",
     bytes: probedX64,
