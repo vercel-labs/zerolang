@@ -386,10 +386,12 @@
       "files": {
         "intent.md": "sha256:c157fe460cf307a23d5b34ebe3e98eedc95aaa5cb0320faf5236b87f1f4b74ab",
         "wasm32/code.hex": "sha256:7d97d9f63c8348661d12e04a3a37b16642ce3aa2fe9425dbfe311560b28c531b",
+        "wasm32/spec.json": "sha256:ddef54b6856e9f131c7b4380ac08b2a622da7a071f668c8eb1465ffeef424dad",
         "wasm32/tests/public.json": "sha256:9ae1f300e732e2433fd9e50c72a93ecfcc43da22ae378c9b8331e29fea7ea333"
       },
-      "bundle_digest": "sha256:3fc14bf7c59182916d6c06826bc726eb0103adf47e734da82fe5222fa68c7f72",
-      "tests_digest": "sha256:496d2083515940d52a78c90e538334da7b1b59f2fa599ffa81418e53ddc1eefb"
+      "bundle_digest": "sha256:dfb32a06e5c5b0b1185ae7cf59d1eec5ad4c697a6710574c7ffb249d61cbcbb6",
+      "tests_digest": "sha256:496d2083515940d52a78c90e538334da7b1b59f2fa599ffa81418e53ddc1eefb",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 96-bit IEEE-754 f32 quaternion-vector rotation witnesses via load_u64/load_u8 (identity q=(0,0,0,1) preserves (1,2,3); 180-deg Z q=(0,0,1,0) maps (1,0,0)->(-1,0,0) with exact zero signs; 0 loops)."
     }
   }
 }
