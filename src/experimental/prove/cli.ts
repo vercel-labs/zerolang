@@ -739,6 +739,20 @@ function proveOrAssumeWasmCallee(
       result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: bindRes.code, message: `wasm callee function ${String(resolved.funcIndex)}: ${bindRes.message}` })),
     };
   }
+  if (bindRes.retExprs.size > 0) {
+    return {
+      ok: false,
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unverified-callee",
+          message: `wasm callee function ${String(resolved.funcIndex)} cannot use ret_exprs bindings; callee results must bind directly to return slots (ret0..retN)`,
+        }),
+      ),
+    };
+  }
   // Finding 4: callee result bindings must refer strictly to return slots (`ret0`..`retN`),
   // never callee/caller locals, and callee param local bindings must stay within `0..paramTypes.length-1`.
   for (const [resName, loc] of bindRes.retBindings.entries()) {
