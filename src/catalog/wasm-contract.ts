@@ -316,13 +316,14 @@ function parseOneBufferPrecondition(
     (ptrAlign === 1 || ptrAlign === 2 || ptrAlign === 4 || ptrAlign === 8 || ptrAlign === 16) &&
     regionValid
   ) {
-    return {
+    const outBuf: WasmContractEntryPreconditions = {
       ptr_param: ptrParam,
       len_param: lenParam,
       max_len: maxLen,
       ptr_align: ptrAlign,
-      ...(ptrRegion !== undefined ? { ptr_region: ptrRegion } : {}),
     };
+    if (ptrRegion !== undefined) outBuf.ptr_region = ptrRegion;
+    return outBuf;
   }
   return null;
 }
@@ -473,12 +474,10 @@ function parseAbiObject(
     }
   }
 
-  return {
-    params,
-    results,
-    ...(entryPreconditions !== undefined ? { entry_preconditions: entryPreconditions } : {}),
-    ...(disjointPairs !== undefined ? { disjoint_pairs: disjointPairs } : {}),
-  };
+  const abiOut: WasmContractAbi = { params, results };
+  if (entryPreconditions !== undefined) abiOut.entry_preconditions = entryPreconditions;
+  if (disjointPairs !== undefined) abiOut.disjoint_pairs = disjointPairs;
+  return abiOut;
 }
 
 function abiSignaturesMatch(a: WasmContractAbi, b: WasmContractAbi): boolean {
@@ -928,37 +927,38 @@ export function validateWasmContract(raw: JsonValue): ValidationResult<WasmRouti
     return { ok: false, errors };
   }
 
-  return {
-    ok: true,
-    value: {
-      schema: WASM_CONTRACT_SCHEMA,
-      id: id as string,
-      version: version as string,
-      target: validTarget,
-      isa_profile: validProfile,
-      verification_mode: "self_verified",
-      worker_only: workerOnly === true,
-      ...(wasmFeatures !== undefined ? { wasm_features: wasmFeatures } : {}),
-      code_sha256: codeSha as string,
-      code_bytes: codeBytes as number,
-      export: exportName as string,
-      ...(exportsList !== undefined ? { exports: exportsList } : {}),
-      abi: primaryAbi,
-      memory: {
-        shared,
-        min_pages: minPages,
-        max_pages: maxPages,
-        side_effect_class: sideEffect,
-        ...(subRegions !== undefined ? { sub_regions: subRegions } : {}),
-        ...(attestedRoExport ? { attested_ro_export: true } : {}),
-        ...(attestedImmutableImport ? { attested_immutable_import: true } : {}),
-      },
-      termination: {
-        kind: termKind,
-        max_iterations: maxIter,
-      },
+  const memOut: WasmRoutineContract["memory"] = {
+    shared,
+    min_pages: minPages,
+    max_pages: maxPages,
+    side_effect_class: sideEffect,
+  };
+  if (subRegions !== undefined) memOut.sub_regions = subRegions;
+  if (attestedRoExport) memOut.attested_ro_export = true;
+  if (attestedImmutableImport) memOut.attested_immutable_import = true;
+
+  const contractOut: WasmRoutineContract = {
+    schema: WASM_CONTRACT_SCHEMA,
+    id: id as string,
+    version: version as string,
+    target: validTarget,
+    isa_profile: validProfile,
+    verification_mode: "self_verified",
+    worker_only: workerOnly === true,
+    code_sha256: codeSha as string,
+    code_bytes: codeBytes as number,
+    export: exportName as string,
+    abi: primaryAbi,
+    memory: memOut,
+    termination: {
+      kind: termKind,
+      max_iterations: maxIter,
     },
   };
+  if (wasmFeatures !== undefined) contractOut.wasm_features = wasmFeatures;
+  if (exportsList !== undefined) contractOut.exports = exportsList;
+
+  return { ok: true, value: contractOut };
 }
 
 /**
@@ -985,32 +985,35 @@ function derivePreconditionFromAbi(abi: WasmContractAbi): WasmEntryAbiPreconditi
   }
   const hasDisjoint = abi.disjoint_pairs !== undefined && abi.disjoint_pairs.length > 0;
   if (!Array.isArray(ep) && !hasDisjoint) {
-    return {
+    const single: WasmEntryAbiPrecondition = {
       kind: "ptr_len",
       ptrParam: ep.ptr_param,
       lenParam: ep.len_param,
       maxLen: ep.max_len,
       ptrAlign: ep.ptr_align,
-      ...(ep.ptr_region !== undefined ? { ptrRegion: ep.ptr_region } : {}),
     };
+    if (ep.ptr_region !== undefined) single.ptrRegion = ep.ptr_region;
+    return single;
   }
   const list = Array.isArray(ep) ? ep : [ep];
   const buffers: WasmEntryBufferPrecondition[] = [];
   for (let i = 0; i < list.length; i++) {
     const item = list[i]!;
-    buffers.push({
+    const b: WasmEntryBufferPrecondition = {
       ptrParam: item.ptr_param,
       lenParam: item.len_param,
       maxLen: item.max_len,
       ptrAlign: item.ptr_align,
-      ...(item.ptr_region !== undefined ? { ptrRegion: item.ptr_region } : {}),
-    });
+    };
+    if (item.ptr_region !== undefined) b.ptrRegion = item.ptr_region;
+    buffers.push(b);
   }
-  return {
+  const multi: WasmEntryAbiPrecondition = {
     kind: "multi_ptr_len",
     buffers,
-    ...(hasDisjoint ? { disjointPairs: abi.disjoint_pairs } : {}),
   };
+  if (hasDisjoint) multi.disjointPairs = abi.disjoint_pairs;
+  return multi;
 }
 
 export function deriveWasmEntryPrecondition(contract: WasmRoutineContract): WasmEntryAbiPrecondition {
@@ -1035,15 +1038,20 @@ export function deriveWasmEntryPreconditionsByExport(
 }
 
 function stripHostFunctionImports(profile: WasmProfile): WasmProfile {
+  const importsPolicy: WasmProfile["imports"] = {
+    kind: profile.imports.kind === "browser-none" ? "browser-none" : "none",
+    allowWasi: false,
+    allowedModules: [],
+  };
+  if (profile.imports.allowUnsharedMemoryImport === true) {
+    importsPolicy.allowUnsharedMemoryImport = true;
+  }
+  if (profile.imports.allowSharedMemoryImport === true) {
+    importsPolicy.allowSharedMemoryImport = true;
+  }
   return {
     ...profile,
-    imports: {
-      kind: profile.imports.kind === "browser-none" ? "browser-none" : "none",
-      allowWasi: false,
-      allowedModules: [],
-      ...(profile.imports.allowUnsharedMemoryImport === true ? { allowUnsharedMemoryImport: true } : {}),
-      ...(profile.imports.allowSharedMemoryImport === true ? { allowSharedMemoryImport: true } : {}),
-    },
+    imports: importsPolicy,
   };
 }
 

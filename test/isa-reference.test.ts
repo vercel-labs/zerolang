@@ -16,7 +16,7 @@ test("evaluateIsaReferenceCoverage allows mechanized_certified on specification-
   assert.deepEqual(x64Scalar.premises, []);
   assert.deepEqual(x64Scalar.blocking_reasons, []);
 
-  const arm64 = evaluateIsaReferenceCoverage("aarch64", ["base", "neon", "lse", "pauth_bti"]);
+  const arm64 = evaluateIsaReferenceCoverage("aarch64", ["base", "neon", "lse", "pauth_bti", "crc32", "aes", "pmull", "sha1", "sha256"]);
   assert.equal(arm64.mechanized_certified_allowed, true);
   assert.deepEqual(arm64.premises, []);
 

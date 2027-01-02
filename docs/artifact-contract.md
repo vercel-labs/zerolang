@@ -50,7 +50,7 @@ There is no parallel source tree, no per-module hex directory, and no build step
   every W^X, coverage, inline-data, trap-padding, and syscall-policy check still applies
   across all executable segments.
 - A native ELF project manifest (`project.json`) may declare an optional `allowed_syscalls`
-  array of unique canonical Linux syscall names for its target architecture (at most 128
+  array of unique canonical Linux syscall names for its target architecture (at most 256
   entries, refused as `project-invalid` on `wasm32-*` targets or on unknown or duplicate
   names). When omitted, authored ranges may not issue `syscall` or `svc #0`. When present,
   `verify-elf` still scans every executable byte literally for `0f 05`, `0f 34`, `svc`,
@@ -1265,18 +1265,26 @@ through it. The contract decides the entry state and what every `ret` must leave
   land inside `[rodata_base, rodata_base + rodata.bytes)` where `rodata_base` is the code
   length rounded up to `rodata.align`. A RIP-relative store, a load with no segment
   declared, or a target outside the segment is refused.
-- At every `ret`, each declared return must hold: an integer return inside its range, a
-  pointer return in its declared region and span, an alias return still pointing where
-  the parameter it aliases points. A nullable pointer return may hold the null pointer.
-- At every `ret`, a register the contract lists in `abi.preserves` may not have been
-  written (a callee-saved register is instead saved and restored, which the stack rules
-  prove), and every general-purpose register the body writes must be declared in
-  `abi.clobbers` or `abi.returns`.
-- Two limits come from the abstract domain. It holds non-negative values below 2^32, so
-  a parameter whose declared range reaches below zero is refused, and a declared return
-  range that reaches below zero is not range-checked. It does not track memory contents,
-  so a returned pointer that was loaded from memory, rather than computed from a
-  parameter, has no proven region and is refused.
+- At every `ret`, each declared return must hold: an integer return (unsigned or signed
+  interval) inside its declared range and `max_param` bound, a pointer return in its
+  declared region and span, and an alias return still pointing where the parameter it
+  aliases points. A nullable pointer return may hold the null pointer.
+- At every `ret`, every non-parameter general-purpose register listed in `abi.preserves`
+  must hold its entry value (either untouched or saved on the stack and restored before
+  exit); preserved parameter registers, `flags`, and vector registers in `abi.preserves`
+  may not be written; and every other general-purpose register the body writes must be
+  declared in `abi.clobbers` or `abi.returns`.
+- Scalar and pointer parameters past the ABI register arguments may be declared at
+  8-byte-aligned caller-stack slots (`stack:+<disp>` or `stack_u64:+<disp>`, with
+  `disp >= 8` on x86-64 so the return-address slot remains unwaivably forbidden, and
+  `disp >= 0` on AArch64), which are mapped onto read-only initialized slots of the
+  caller-stack window.
+- Signed integer parameters with `min < 0` at 32-bit or 64-bit width within the tracked
+  signed domain are initialized as signed intervals (wider 64-bit or sub-32-bit signed
+  parameters start unconstrained), and signed interval returns are range-checked against
+  their declared `[min, max]` and `max_param`. The domain does not track arbitrary heap
+  memory contents, so a returned pointer loaded from non-stack memory rather than derived
+  from a parameter has no proven region and is refused.
 
 ## 13. Failure vocabulary
 
@@ -1718,6 +1726,21 @@ refused as `cov-empty-target`.
     - All 21 forms lift in the `havoc` tier (`proveExact: false`), are DOITM v2 constant-time
       eligible (`ctEligible: true`), and remain disallowed in portable `xplat` cores
       (`core-cpu-feature-disallowed`).
+  - Opt-in AArch64 hardware CRC32 and Cryptographic profile features (`+crc32`, `+aes`, `+pmull`,
+    `+sha1`, `+sha256`):
+    - `+crc32` admits pure scalar GPR `crc32{b,h,w,x}` and `crc32c{b,h,w,x}` (`opClass: "crc32"`,
+      form keys `base:crc32*:reg`) from `zerolang-leaf-arm64-v1+crc32` upward, gated on
+      `hwcap_crc32`.
+    - `+aes` (`aese`/`aesd`/`aesmc`/`aesimc`, gated on `hwcap_aes`), `+pmull` (64x64->128
+      `pmull`/`pmull2`, gated on `hwcap_pmull`), `+sha1` (`sha1c`/`sha1p`/`sha1m`/`sha1h`/
+      `sha1su0`/`sha1su1`, gated on `hwcap_sha1`), and `+sha256` (`sha256h`/`sha256h2`/
+      `sha256su0`/`sha256su1`, gated on `hwcap_sha2`) use `opClass: "neon_crypto"` (`neon:*:reg`)
+      and require a NEON-capable base profile (`zerolang-neon-arm64-v1` upward), enforcing
+      callee-saved SIMD (`v8`..`v15`) preservation and keeping frozen base profiles unchanged.
+    - All five extensions are dual-decoded across `decode-arm64.ts`, `oracle-arm64.ts`, and
+      `llvm-mc`, backed by specification-grade Arm ASL (`arm-asl-a64-2025-12`) provenance rows in
+      `src/verify/isa-reference.ts`, and verified in lockstep across both the main verifier and
+      the IR verifier (`proveExact: false`, `ctEligible: true`).
 - Tiered foreign ELF64 inspection (`zero inspect-elf`, schema `zerolang-inspect-elf-v1`):
   - `zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--require-hardening] [--compact | --no-compact]`
     produces a bounded, read-only, four-tier inspection report for static or dynamically linked

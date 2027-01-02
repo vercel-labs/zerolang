@@ -126,15 +126,16 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
   3,840-byte `leaf_main` slot.
 - `zerolang-module-v1`: verifies multi-routine modules with inter-range calls.
 - `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`), BMI1 (`blsr`, `blsmsk`,
-  `blsi`, `andn`), BMI2 (`bzhi`), `popcnt`, and 16/32/64-bit `tzcnt`/`lzcnt`. The two-tier IR lifts
-  the AVX2 integer set (three-operand bitwise, compare, `vptest`, modular and saturating arithmetic,
-  min/max, multiplies, in-lane shuffles/packs/unpacks, cross-lane permutes,
-  `vinserti128`/`vextracti128`, immediate, register/memory-count, and variable per-lane shifts,
-  `vpmovmskb`, aligned and unaligned moves, broadcasts, and `vzeroupper`), BMI1, `bzhi`, `popcnt`,
+  `blsi`, `andn`, `bextr`), BMI2 (`bzhi`, `shlx`, `shrx`, `sarx`, `mulx`, `rorx`), `popcnt`, and
+  16/32/64-bit `tzcnt`/`lzcnt`. The two-tier IR lifts the AVX2 integer set (three-operand bitwise,
+  compare, `vptest`, modular and saturating arithmetic, min/max, multiplies, in-lane
+  shuffles/packs/unpacks, cross-lane permutes, `vinserti128`/`vextracti128`, immediate,
+  register/memory-count, and variable per-lane shifts, `vpmovmskb`, aligned and unaligned moves,
+  broadcasts, and `vzeroupper`), BMI1 (`andn`/`blsr`/`blsmsk`/`blsi`), `bzhi`, `shlx`, `popcnt`,
   and `tzcnt`/`lzcnt` exactly at 128 and 256 bits. Unmodeled VEX forms (`vpmaddubsw`, `bextr`,
-  `shlx`) stay `havoc` and are refused by the prover. Static PIE ELF64 templates `elf64-pie-avx2`
-  and `elf64-pie-avx2-cet` carry the `x86-64-v3` `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned
-  CPUID/OSXSAVE/XGETBV startup gate.
+  `shrx`, `sarx`, `mulx`, `rorx`) stay `havoc` and are refused by the prover. Static PIE ELF64
+  templates `elf64-pie-avx2` and `elf64-pie-avx2-cet` carry the `x86-64-v3`
+  `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned CPUID/OSXSAVE/XGETBV startup gate.
 - `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 instructions (`zmm0`–`zmm31`) and `k0`–`k7`
   opmask instructions across 128, 256, and 512 bits (unmasked, merging `{k1}`, and zeroing
   `{k1}{z}`, with per-lane masked memory fault suppression), including embedded `{1toN}` memory
@@ -150,7 +151,8 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
 - `zerolang-simd-v2`, `zerolang-sse4-v2`, `zerolang-avx2-v2`, `zerolang-avx512-v2`, and
   `zerolang-kernel-avx512-v2`: opt-in large-code profiles (`maxLeafBytes: 65536`,
   `maxFrameBytes: 4096`, `maxStackBytes: 4096`) that dominate both `zerolang-func-v3` (`bswap`,
-  `adc`/`sbb`, register-only `bt*`) and their frozen v1 counterparts without changing v1 digests.
+  `adc`/`sbb`, register-only `bt*`, `shld`/`shrd`, `cbw`/`cwde`/`cdqe`, `cmc`, and non-locked
+  `xadd`/`cmpxchg`) and their frozen v1 counterparts without changing v1 digests.
   Kernel profiles (`zerolang-kernel-avx512-v1`/`v2`) deny `div`/`idiv` and legacy SSE FP forms,
   and admit callees under their AVX-512 superset only when the callee and its transitive callees
   are independently verified free of denied forms. All profiles enforce cumulative call-chain stack

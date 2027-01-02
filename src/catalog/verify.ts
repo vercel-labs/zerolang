@@ -98,7 +98,7 @@ import { runWasmPublicCases } from "./wasm-cases.ts";
 import { decodeWasmModule } from "../wasm/decode.ts";
 import { wasmProfileById } from "../wasm/targets.ts";
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
-import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
+import { verifyWasmModuleLeaf, type WasmModuleVerifyOptions } from "../wasm/verify-leaf.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -7473,15 +7473,21 @@ export function verifyCatalogBundleWithSource(
     }
     const entryAbiPrecondition = deriveWasmEntryPrecondition(wc);
     const entryPreconditionsByExport = deriveWasmEntryPreconditionsByExport(wc);
-    const leafVer = verifyWasmModuleLeaf(bytes, {
+    const verifyOpts: WasmModuleVerifyOptions = {
       profile: effectiveProfile,
       workerOnly: wc.worker_only,
-      ...(wc.memory.sub_regions !== undefined ? { memorySubRegions: wc.memory.sub_regions } : {}),
-      ...(entryPreconditionsByExport !== null
-        ? { entryPreconditionsByExport }
-        : { entryAbiPrecondition, entryExportName: wc.export }),
       features: contractFeatures,
-    });
+    };
+    if (wc.memory.sub_regions !== undefined) {
+      verifyOpts.memorySubRegions = wc.memory.sub_regions;
+    }
+    if (entryPreconditionsByExport !== null) {
+      verifyOpts.entryPreconditionsByExport = entryPreconditionsByExport;
+    } else {
+      verifyOpts.entryAbiPrecondition = entryAbiPrecondition;
+      verifyOpts.entryExportName = wc.export;
+    }
+    const leafVer = verifyWasmModuleLeaf(bytes, verifyOpts);
     if (leafVer.ok === false) {
       return { report: fail(leafVer.code, leafVer.message, wc.id, wc.version), source: null };
     }

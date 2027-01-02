@@ -502,6 +502,7 @@ export {
   setMaxMinusLenForBuf,
   shiftMaxMinusLenByBuf,
   shlAlign,
+  tightenLocalsFromDiffUpper,
   tightenLocalsFromSumUpper,
   tnumAdd32,
   tnumAdd64,

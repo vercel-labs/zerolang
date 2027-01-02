@@ -145,6 +145,7 @@ import {
   negateCmpOp,
   refineLocalsFromCmp,
   shlAlign,
+  tightenLocalsFromDiffUpper,
   tightenLocalsFromSumUpper,
   tnumAdd32,
   tnumAdd64,
@@ -1076,26 +1077,37 @@ export function checkWasmCallGraphAcyclic(
   return null;
 }
 
+type GuardAtom = {
+  guardCmp: CmpMeta | null;
+  guardNegated: boolean;
+  directCondLocal: number;
+};
+
 type ExitGuard = {
   pc: number;
   guardCmp: CmpMeta | null;
   guardNegated: boolean;
   directCondLocal: number;
+  disjGuards?: readonly GuardAtom[];
+};
+
+type LoopBackEdge = {
+  pc: number;
+  kind: "br" | "br_if" | "br_table";
+  insn: WasmInsn;
+  guardCmp: CmpMeta | null;
+  guardNegated: boolean;
+  directCondLocal: number;
+  extraConjGuards?: readonly GuardAtom[];
+  disjGuards?: readonly GuardAtom[];
+  backEdgeLocals: readonly AbsVal[];
 };
 
 type LoopRange = {
   headerPc: number;
   endPc: number;
   ctrlDepth: number;
-  backEdges: {
-    pc: number;
-    kind: "br" | "br_if" | "br_table";
-    insn: WasmInsn;
-    guardCmp: CmpMeta | null;
-    guardNegated: boolean;
-    directCondLocal: number;
-    backEdgeLocals: readonly AbsVal[];
-  }[];
+  backEdges: LoopBackEdge[];
   exitGuards: ExitGuard[];
 };
 
@@ -2639,34 +2651,40 @@ function guardCertifiesLocal(
   guardCmp: CmpMeta | null,
   guardNegated: boolean,
   directCondLocal: number,
-  updatesByLocal: ReadonlyMap<number, readonly StepUpdate[]>,
-  nonStepLocals: ReadonlySet<number>,
+  mutatedLocals: ReadonlySet<number>,
   lenLocalIdx: number,
   maxInputBytes: number,
   maxLoopUpperBound64: number,
+  ptrMaxMemBytes: number,
+  forbidNeGuard: boolean,
   entryLocals: readonly AbsVal[] | null,
   isTopExitGuard: boolean,
   insn: WasmInsn,
   lenLocalByBuf: readonly number[] | null = null,
   maxLenByBuf: readonly number[] | null = null,
-): { ok: true } | { ok: false; wrapFailure: Failure | null } {
+): { ok: true; boundMax: number | null } | { ok: false; wrapFailure: Failure | null } {
   const is64 = vWidth === 64;
   const ev = entryLocals !== null ? entryLocals[v] : undefined;
+  const isPtr = ev !== undefined && ev.kind === "ptr";
+  const wrapMax = is64 ? SAFE_U64_MAX : U32_MAX;
+  const signedMax = is64 ? SAFE_U64_MAX : I32_MAX;
+
   // On i64 loops, ALWAYS require a statically known, bounded initial counter value on entry
   // (`0 <= ev.lo <= ev.hi <= maxLoopUpperBound64`). Reject whenever the start is unknown (`top`).
   if (is64) {
-    if (ev === undefined || (ev.kind !== "int" && ev.kind !== "len") || ev.hi > maxLoopUpperBound64) {
+    if (ev === undefined || (ev.kind !== "int" && ev.kind !== "len" && ev.kind !== "ptr") || ev.hi > maxLoopUpperBound64) {
       return { ok: false, wrapFailure: null };
     }
   }
 
   if (guardCmp === null && directCondLocal === v) {
-    if (is64) {
-      // `br_if` / `if` conditions are always i32, never directly an i64 local.
+    if (is64 || isPtr || forbidNeGuard) {
+      // `br_if` / `if` conditions are always i32, never directly an i64/ptr/variable-step local.
       return { ok: false, wrapFailure: null };
     }
     if (sign === -1 && maxStep === 1 && !guardNegated) {
-      return { ok: true };
+      const bm = ev !== undefined && (ev.kind === "int" || ev.kind === "len") ? ev.hi : null;
+      return { ok: true, boundMax: bm };
     }
     if (sign === -1 && maxStep > 1) {
       return {
@@ -2688,6 +2706,21 @@ function guardCertifiesLocal(
 
   // Handle `i32.eqz(v)` / `i64.eqz(v)` negated (i.e. `v != 0`) for step -1.
   if (guardCmp.op === 0x45) {
+    if (isPtr || forbidNeGuard) {
+      return { ok: false, wrapFailure: null };
+    }
+    if (guardCmp.lhsLocal === v && guardNegated && sign === -1 && maxStep > 1) {
+      return {
+        ok: false,
+        wrapFailure: {
+          code: "loop-wrap-unsafe",
+          message: `loop decrement step -${String(maxStep)} on local ${String(v)} with nonzero test can underflow past 0`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "bounded-loops",
+        },
+      };
+    }
     if (guardCmp.lhsLocal === v && guardNegated && sign === -1 && maxStep === 1) {
       if (is64 && !isTopExitGuard && ev!.lo < 1) {
         return {
@@ -2701,7 +2734,8 @@ function guardCertifiesLocal(
           },
         };
       }
-      return { ok: true };
+      const bm = ev !== undefined && (ev.kind === "int" || ev.kind === "len") ? ev.hi : null;
+      return { ok: true, boundMax: bm };
     }
     return { ok: false, wrapFailure: null };
   }
@@ -2731,11 +2765,85 @@ function guardCertifiesLocal(
     else if (normOp === 0x4f) normOp = 0x4d;
   }
 
-  const boundMutated =
-    boundConst === null &&
-    boundLocal >= 0 &&
-    (updatesByLocal.has(boundLocal) || nonStepLocals.has(boundLocal));
-  if (boundMutated || boundOffset < 0) {
+  const boundMutated = boundConst === null && boundLocal >= 0 && mutatedLocals.has(boundLocal);
+  if (boundMutated || boundOffset < 0 || vOffset < 0) {
+    return { ok: false, wrapFailure: null };
+  }
+
+  // Single-base loop-carried pointer induction variable (`p` vs loop-invariant `end = ptr + ...` or `ptr`).
+  if (isPtr) {
+    if (ptrMaxMemBytes < 0 || boundLocal < 0 || entryLocals === null) {
+      return { ok: false, wrapFailure: null };
+    }
+    const bv = entryLocals[boundLocal];
+    if (bv === undefined || bv.kind !== "ptr" || bv.width !== vWidth) {
+      return { ok: false, wrapFailure: null };
+    }
+    const ptrBoundMax = bv.hi <= wrapMax - boundOffset ? bv.hi + boundOffset : null;
+    const ptrBoundMin = bv.lo + boundOffset;
+    if (ptrBoundMax === null) {
+      return { ok: false, wrapFailure: null };
+    }
+    const evNoWrap =
+      ptrMaxMemBytes <= wrapMax - maxStep - vOffset &&
+      ((ev!.maxMinusLen !== null && ev!.maxMinusLen <= 0) || ev!.hi <= wrapMax - ptrMaxMemBytes - maxStep - vOffset);
+    const bvNoWrap =
+      ptrMaxMemBytes <= wrapMax - maxStep - vOffset - boundOffset &&
+      ((bv.maxMinusLen !== null && bv.maxMinusLen + boundOffset <= 0) ||
+        ptrBoundMax <= wrapMax - ptrMaxMemBytes - maxStep - vOffset);
+    if (!evNoWrap || !bvNoWrap) {
+      return {
+        ok: false,
+        wrapFailure: {
+          code: "loop-wrap-unsafe",
+          message: `pointer loop step on local ${String(v)} can wrap ${String(vWidth)}-bit linear memory address`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "bounded-loops",
+        },
+      };
+    }
+    if (sign > 0) {
+      if (is64 && (ptrBoundMax > maxLoopUpperBound64 || ev!.hi > ptrBoundMax)) {
+        return { ok: false, wrapFailure: null };
+      }
+      if (normOp === 0x49 || normOp === 0x4d) {
+        return { ok: true, boundMax: ptrBoundMax };
+      }
+      if (
+        normOp === 0x47 &&
+        !forbidNeGuard &&
+        maxStep === 1 &&
+        vOffset === 0 &&
+        ((ev!.hi <= ptrBoundMin && (isTopExitGuard || ev!.hi < ptrBoundMin)) ||
+          (ev!.hi === 0 && bv.maxMinusLen !== null && bv.maxMinusLen + boundOffset <= 0 && isTopExitGuard))
+      ) {
+        return { ok: true, boundMax: ptrBoundMax };
+      }
+      return { ok: false, wrapFailure: null };
+    }
+    // Descending pointer (`sign < 0`)
+    if (!isTopExitGuard && ev!.lo < ptrBoundMin + maxStep) {
+      return {
+        ok: false,
+        wrapFailure: {
+          code: "loop-wrap-unsafe",
+          message: `bottom-tested pointer countdown on local ${String(v)} can underflow past base pointer`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "bounded-loops",
+        },
+      };
+    }
+    if (normOp === 0x4b && (maxStep === 1 || ptrBoundMin >= maxStep - 1)) {
+      return { ok: true, boundMax: ev!.hi };
+    }
+    if (normOp === 0x4f && ptrBoundMin >= maxStep) {
+      return { ok: true, boundMax: ev!.hi };
+    }
+    if (normOp === 0x47 && !forbidNeGuard && maxStep === 1 && vOffset === 0 && ev!.lo >= ptrBoundMax && (isTopExitGuard || ev!.lo > ptrBoundMax)) {
+      return { ok: true, boundMax: ev!.hi };
+    }
     return { ok: false, wrapFailure: null };
   }
 
@@ -2764,7 +2872,7 @@ function guardCertifiesLocal(
   if (boundLocal >= 0 && entryLocals !== null) {
     const bv = entryLocals[boundLocal];
     if (bv !== undefined && (bv.kind === "int" || bv.kind === "len")) {
-      if (boundMaxKnown === null && bv.hi <= (is64 ? SAFE_U64_MAX : U32_MAX) - boundOffset) {
+      if (boundMaxKnown === null && bv.hi <= wrapMax - boundOffset) {
         boundMaxKnown = bv.hi + boundOffset;
       }
       if (boundMinKnown === null) {
@@ -2775,9 +2883,6 @@ function guardCertifiesLocal(
   if (boundOffset > 0 && boundMaxKnown === null) {
     return { ok: false, wrapFailure: null };
   }
-
-  const wrapMax = is64 ? SAFE_U64_MAX : U32_MAX;
-  const signedMax = is64 ? SAFE_U64_MAX : I32_MAX;
 
   const startAtMostLimit64 = (strict: boolean): boolean => {
     const slack = strict ? 1 : 0;
@@ -2793,7 +2898,7 @@ function guardCertifiesLocal(
   };
 
   if (sign > 0) {
-    // On i64 loops, require a statically bounded upper limit <= max(maxInputBytes, memBytes)
+    // On i64 loops, require a statically bounded upper limit <= maxLoopUpperBound64
     // and ensure the initial counter is on the correct side of the limit without wrapping.
     if (is64) {
       if (boundMaxKnown === null || boundMaxKnown > maxLoopUpperBound64) {
@@ -2813,8 +2918,8 @@ function guardCertifiesLocal(
       }
     }
     if (normOp === 0x49) {
-      if (!is64 && maxStep === 1 && vOffset === 0) return { ok: true };
-      if (boundMaxKnown !== null && boundMaxKnown <= wrapMax - maxStep - vOffset) return { ok: true };
+      if (!is64 && maxStep === 1 && vOffset === 0) return { ok: true, boundMax: boundMaxKnown };
+      if (boundMaxKnown !== null && boundMaxKnown <= wrapMax - maxStep - vOffset) return { ok: true, boundMax: boundMaxKnown };
       return {
         ok: false,
         wrapFailure: {
@@ -2827,7 +2932,7 @@ function guardCertifiesLocal(
       };
     }
     if (normOp === 0x4d) {
-      if (boundMaxKnown !== null && boundMaxKnown <= wrapMax - maxStep - vOffset) return { ok: true };
+      if (boundMaxKnown !== null && boundMaxKnown <= wrapMax - maxStep - vOffset) return { ok: true, boundMax: boundMaxKnown };
       return {
         ok: false,
         wrapFailure: {
@@ -2840,8 +2945,8 @@ function guardCertifiesLocal(
       };
     }
     if (normOp === 0x48 || normOp === 0x4c) {
-      if (boundMaxKnown !== null && boundMaxKnown <= signedMax - maxStep - vOffset) return { ok: true };
-      if (!is64 && normOp === 0x48 && maxStep === 1 && vOffset === 0) return { ok: true };
+      if (boundMaxKnown !== null && boundMaxKnown <= signedMax - maxStep - vOffset) return { ok: true, boundMax: boundMaxKnown };
+      if (!is64 && normOp === 0x48 && maxStep === 1 && vOffset === 0) return { ok: true, boundMax: boundMaxKnown };
       return {
         ok: false,
         wrapFailure: {
@@ -2853,7 +2958,14 @@ function guardCertifiesLocal(
         },
       };
     }
-    if (normOp === 0x47 && maxStep === 1 && vOffset === 0 && boundMaxKnown !== null && boundMaxKnown <= (is64 ? maxLoopUpperBound64 : maxInputBytes)) {
+    if (
+      normOp === 0x47 &&
+      !forbidNeGuard &&
+      maxStep === 1 &&
+      vOffset === 0 &&
+      boundMaxKnown !== null &&
+      boundMaxKnown <= (is64 ? maxLoopUpperBound64 : maxInputBytes)
+    ) {
       if (is64 && !startAtMostLimit64(!isTopExitGuard)) {
         return {
           ok: false,
@@ -2866,12 +2978,13 @@ function guardCertifiesLocal(
           },
         };
       }
-      return { ok: true };
+      return { ok: true, boundMax: boundMaxKnown };
     }
     return { ok: false, wrapFailure: null };
   }
 
   // sign < 0
+  const descBoundMax = ev !== undefined && (ev.kind === "int" || ev.kind === "len") ? ev.hi : null;
   if (is64 && !isTopExitGuard) {
     // Bottom-tested countdown executes `v -= maxStep` before checking the guard:
     // require `ev.lo >= maxStep` (and `ev.lo >= boundConst + maxStep` for `!=`) so entry never wraps to 2^64-1.
@@ -2890,8 +3003,8 @@ function guardCertifiesLocal(
     }
   }
   if (normOp === 0x4b) {
-    if (maxStep === 1) return { ok: true };
-    if (boundConst !== null && boundConst >= maxStep - 1) return { ok: true };
+    if (maxStep === 1) return { ok: true, boundMax: descBoundMax };
+    if (boundConst !== null && boundConst >= maxStep - 1) return { ok: true, boundMax: descBoundMax };
     return {
       ok: false,
       wrapFailure: {
@@ -2904,7 +3017,7 @@ function guardCertifiesLocal(
     };
   }
   if (normOp === 0x4f) {
-    if (boundConst !== null && boundConst >= maxStep) return { ok: true };
+    if (boundConst !== null && boundConst >= maxStep) return { ok: true, boundMax: descBoundMax };
     return {
       ok: false,
       wrapFailure: {
@@ -2919,12 +3032,12 @@ function guardCertifiesLocal(
   if (normOp === 0x4a || normOp === 0x4e) {
     if (boundConst !== null) {
       if (is64) {
-        if (normOp === 0x4a && (maxStep === 1 || boundConst >= maxStep - 1)) return { ok: true };
-        if (normOp === 0x4e && boundConst >= maxStep) return { ok: true };
+        if (normOp === 0x4a && (maxStep === 1 || boundConst >= maxStep - 1)) return { ok: true, boundMax: descBoundMax };
+        if (normOp === 0x4e && boundConst >= maxStep) return { ok: true, boundMax: descBoundMax };
       } else {
         const signedBound = boundConst | 0;
-        if (normOp === 0x4a && (maxStep === 1 || signedBound >= I32_MIN + maxStep)) return { ok: true };
-        if (normOp === 0x4e && signedBound >= I32_MIN + maxStep) return { ok: true };
+        if (normOp === 0x4a && (maxStep === 1 || signedBound >= I32_MIN + maxStep)) return { ok: true, boundMax: descBoundMax };
+        if (normOp === 0x4e && signedBound >= I32_MIN + maxStep) return { ok: true, boundMax: descBoundMax };
       }
     }
     return {
@@ -2938,8 +3051,8 @@ function guardCertifiesLocal(
       },
     };
   }
-  if (normOp === 0x47 && maxStep === 1 && boundConst === 0) {
-    return { ok: true };
+  if (normOp === 0x47 && !forbidNeGuard && maxStep === 1 && boundConst === 0) {
+    return { ok: true, boundMax: descBoundMax };
   }
   return { ok: false, wrapFailure: null };
 }
@@ -2948,9 +3061,15 @@ type CertifiedInduction = {
   localIdx: number;
   width: 32 | 64;
   sign: number;
+  minStep: number;
   totalStep: number;
   firstUpdatePc: number;
   singleUncondPc: number;
+  isPtr: boolean;
+  hasInnerLoopStep: boolean;
+  provenBoundMax: number | null;
+  lastInnerUpdateEndPc: number;
+  outerStepAfterInner: number;
   /** Non-null when a top-tested guard before `firstUpdatePc` certifies `v >= topGuardMinLo`, or when bottom-tested guards certify `v >= bottomGuardMinLo`. */
   topGuardMinLo: number;
   topGuardPc: number;
@@ -2960,9 +3079,11 @@ type CertifiedInduction = {
 type LoopStepSummary = {
   width: 32 | 64;
   sign: number;
+  minStep: number;
   totalStep: number;
   firstUpdatePc: number;
   singleUncondPc: number;
+  hasInnerLoopStep: boolean;
 };
 
 function smallSignedI64Step(lo: number, hi: number): number | null {
@@ -2977,13 +3098,268 @@ function smallSignedI64Step(lo: number, hi: number): number | null {
   return null;
 }
 
+type StepDpBackEdgeStat = {
+  minStep: number;
+  maxStep: number;
+  postInnerMax: number;
+  passedInner: boolean;
+};
+
+type StepDpResult = {
+  backEdgeStats: Map<number, StepDpBackEdgeStat>;
+  maxStepOverflowInsn: WasmInsn | null;
+};
+
+function computeLoopStepDp(
+  insns: readonly WasmInsn[],
+  loop: LoopRange,
+  targetLocal: number,
+  stepDeltaByPc: ReadonlyMap<number, number>,
+  realInnerLoopByHeaderPc: ReadonlyMap<number, number>,
+  mutatedInnerLoopsForV: ReadonlySet<number>,
+  lastInnerUpdateEndPc: number,
+): StepDpResult {
+  type DpFrame = {
+    kind: "loop_self" | "block" | "inner_loop" | "if" | "else";
+    innerMutatesV: boolean;
+    entryMin: number;
+    entryMax: number;
+    entryPostInnerMax: number;
+    entryPassedInner: boolean;
+    entryReachable: boolean;
+    thenMin: number;
+    thenMax: number;
+    thenPostInnerMax: number;
+    thenPassedInner: boolean;
+    thenReachable: boolean;
+    exitMin: number;
+    exitMax: number;
+    exitPostInnerMax: number;
+    exitPassedInner: boolean;
+    exitReachable: boolean;
+  };
+
+  const makeFrame = (
+    kind: DpFrame["kind"],
+    innerMutatesV: boolean,
+    mn: number,
+    mx: number,
+    postMx: number,
+    passedInner: boolean,
+    reach: boolean,
+  ): DpFrame => ({
+    kind,
+    innerMutatesV,
+    entryMin: mn,
+    entryMax: mx,
+    entryPostInnerMax: postMx,
+    entryPassedInner: passedInner,
+    entryReachable: reach,
+    thenMin: Infinity,
+    thenMax: 0,
+    thenPostInnerMax: 0,
+    thenPassedInner: false,
+    thenReachable: false,
+    exitMin: Infinity,
+    exitMax: 0,
+    exitPostInnerMax: 0,
+    exitPassedInner: false,
+    exitReachable: false,
+  });
+
+  const backEdgeStats = new Map<number, StepDpBackEdgeStat>();
+  let maxStepOverflowInsn: WasmInsn | null = null;
+  const dpStack: DpFrame[] = [makeFrame("loop_self", false, 0, 0, 0, false, true)];
+  let curMin = 0;
+  let curMax = 0;
+  let curPostInnerMax = 0;
+  let curPassedInner = false;
+  let curReachable = true;
+  let insideMutatingInnerLoopDepth = 0;
+
+  const recordBranchDepth = (depth: number, pc: number): void => {
+    if (!curReachable) return;
+    const tIdx = dpStack.length - 1 - depth;
+    if (tIdx < 0) return;
+    if (tIdx === 0) {
+      const prev = backEdgeStats.get(pc);
+      if (prev === undefined) {
+        backEdgeStats.set(pc, {
+          minStep: curMin,
+          maxStep: curMax,
+          postInnerMax: curPostInnerMax,
+          passedInner: curPassedInner,
+        });
+      } else {
+        if (curMin < prev.minStep) prev.minStep = curMin;
+        if (curMax > prev.maxStep) prev.maxStep = curMax;
+        if (curPostInnerMax > prev.postInnerMax) prev.postInnerMax = curPostInnerMax;
+        if (curPassedInner) prev.passedInner = true;
+      }
+      return;
+    }
+    const tf = dpStack[tIdx]!;
+    if (tf.kind === "inner_loop") return;
+    if (!tf.exitReachable) {
+      tf.exitReachable = true;
+      tf.exitMin = curMin;
+      tf.exitMax = curMax;
+      tf.exitPostInnerMax = curPostInnerMax;
+      tf.exitPassedInner = curPassedInner;
+    } else {
+      if (curMin < tf.exitMin) tf.exitMin = curMin;
+      if (curMax > tf.exitMax) tf.exitMax = curMax;
+      if (curPostInnerMax > tf.exitPostInnerMax) tf.exitPostInnerMax = curPostInnerMax;
+      if (curPassedInner) tf.exitPassedInner = true;
+    }
+  };
+
+  for (let pc = loop.headerPc + 1; pc < loop.endPc; pc++) {
+    const insn = insns[pc] as WasmInsn;
+    const op = insn.opcode;
+    if (op === 0x02) {
+      dpStack.push(makeFrame("block", false, curMin, curMax, curPostInnerMax, curPassedInner, curReachable));
+    } else if (op === 0x03) {
+      const innerLi = realInnerLoopByHeaderPc.get(pc);
+      const isRealInner = innerLi !== undefined;
+      const mutatesV = isRealInner && mutatedInnerLoopsForV.has(innerLi);
+      if (mutatesV) {
+        insideMutatingInnerLoopDepth += 1;
+        if (curReachable) curPassedInner = true;
+      }
+      dpStack.push(
+        makeFrame(
+          isRealInner ? "inner_loop" : "block",
+          mutatesV,
+          curMin,
+          curMax,
+          curPostInnerMax,
+          curPassedInner,
+          curReachable,
+        ),
+      );
+    } else if (op === 0x04) {
+      dpStack.push(makeFrame("if", false, curMin, curMax, curPostInnerMax, curPassedInner, curReachable));
+    } else if (op === 0x05) {
+      const top = dpStack[dpStack.length - 1];
+      if (top !== undefined && top.kind === "if") {
+        top.thenMin = curMin;
+        top.thenMax = curMax;
+        top.thenPostInnerMax = curPostInnerMax;
+        top.thenPassedInner = curPassedInner;
+        top.thenReachable = curReachable;
+        top.kind = "else";
+        curMin = top.entryMin;
+        curMax = top.entryMax;
+        curPostInnerMax = top.entryPostInnerMax;
+        curPassedInner = top.entryPassedInner;
+        curReachable = top.entryReachable;
+      }
+    } else if (op === WASM_END_BYTE) {
+      if (dpStack.length <= 1) break;
+      const frame = dpStack.pop()!;
+      if (frame.kind === "inner_loop" && frame.innerMutatesV && insideMutatingInnerLoopDepth > 0) {
+        insideMutatingInnerLoopDepth -= 1;
+      }
+      let jMin = Infinity;
+      let jMax = 0;
+      let jPostMax = 0;
+      let jPassed = false;
+      let jReach = false;
+      const joinArm = (mn: number, mx: number, pmx: number, passed: boolean, reach: boolean): void => {
+        if (!reach) return;
+        if (!jReach) {
+          jReach = true;
+          jMin = mn;
+          jMax = mx;
+          jPostMax = pmx;
+          jPassed = passed;
+        } else {
+          if (mn < jMin) jMin = mn;
+          if (mx > jMax) jMax = mx;
+          if (pmx > jPostMax) jPostMax = pmx;
+          if (passed) jPassed = true;
+        }
+      };
+      if (frame.kind === "if") {
+        joinArm(
+          frame.entryMin,
+          frame.entryMax,
+          frame.entryPostInnerMax,
+          frame.entryPassedInner,
+          frame.entryReachable,
+        );
+        joinArm(curMin, curMax, curPostInnerMax, curPassedInner, curReachable);
+        joinArm(frame.exitMin, frame.exitMax, frame.exitPostInnerMax, frame.exitPassedInner, frame.exitReachable);
+      } else if (frame.kind === "else") {
+        joinArm(frame.thenMin, frame.thenMax, frame.thenPostInnerMax, frame.thenPassedInner, frame.thenReachable);
+        joinArm(curMin, curMax, curPostInnerMax, curPassedInner, curReachable);
+        joinArm(frame.exitMin, frame.exitMax, frame.exitPostInnerMax, frame.exitPassedInner, frame.exitReachable);
+      } else if (frame.kind === "inner_loop") {
+        joinArm(curMin, curMax, curPostInnerMax, curPassedInner, curReachable);
+      } else {
+        joinArm(curMin, curMax, curPostInnerMax, curPassedInner, curReachable);
+        joinArm(frame.exitMin, frame.exitMax, frame.exitPostInnerMax, frame.exitPassedInner, frame.exitReachable);
+      }
+      curMin = jReach ? jMin : 0;
+      curMax = jReach ? jMax : 0;
+      curPostInnerMax = jReach ? jPostMax : 0;
+      curPassedInner = jReach ? jPassed : false;
+      curReachable = jReach;
+    } else if (op === 0x0c && insn.imm.kind === "u32") {
+      recordBranchDepth(insn.imm.value, pc);
+      curReachable = false;
+    } else if (op === 0x0d && insn.imm.kind === "u32") {
+      recordBranchDepth(insn.imm.value, pc);
+    } else if (op === 0x0e && insn.imm.kind === "br_table") {
+      if (curReachable) {
+        const seen = new Set<number>();
+        for (let ti = 0; ti < insn.imm.targets.length; ti++) {
+          const d = insn.imm.targets[ti] as number;
+          if (!seen.has(d)) {
+            seen.add(d);
+            recordBranchDepth(d, pc);
+          }
+        }
+        if (!seen.has(insn.imm.defaultTarget)) {
+          recordBranchDepth(insn.imm.defaultTarget, pc);
+        }
+      }
+      curReachable = false;
+    } else if (op === 0x00 || op === 0x0f || op === 0x12 || op === 0x13) {
+      curReachable = false;
+    } else if ((op === 0x21 || op === 0x22) && insn.imm.kind === "u32" && insn.imm.value === targetLocal) {
+      if (curReachable) {
+        const delta = stepDeltaByPc.get(pc);
+        if (delta !== undefined) {
+          const mag = Math.abs(delta);
+          curMin += mag;
+          if (insideMutatingInnerLoopDepth === 0) {
+            curMax += mag;
+            if (curMax > MAX_STEP_MAGNITUDE && maxStepOverflowInsn === null) {
+              maxStepOverflowInsn = insn;
+            }
+            if (lastInnerUpdateEndPc >= 0 && pc > lastInnerUpdateEndPc) {
+              curPostInnerMax += mag;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { backEdgeStats, maxStepOverflowInsn };
+}
+
 function certifyWasmLoops(
   insns: readonly WasmInsn[],
   loops: readonly LoopRange[],
+  loopMutatedLocals: readonly ReadonlySet<number>[],
   localTypes: readonly number[],
   lenLocalIdx: number,
   maxInputBytes: number,
   maxLoopUpperBound64: number,
+  ptrMaxMemBytes: number,
   loopEntrySnapshots: ReadonlyMap<number, readonly AbsVal[]>,
   certifiedOut: Map<number, CertifiedInduction[]>,
   stepSummariesOut: Map<number, Map<number, LoopStepSummary>>,
@@ -3002,7 +3378,27 @@ function certifyWasmLoops(
     invariant: "capacity",
   });
 
+  // Map every real loop (one with >= 1 back edge) by its header PC.
+  const realInnerLoopByHeaderPc = new Map<number, number>();
+  const loopOrder: number[] = [];
   for (let li = 0; li < loops.length; li++) {
+    loopOrder.push(li);
+    if (loops[li]!.backEdges.length > 0) {
+      realInnerLoopByHeaderPc.set(loops[li]!.headerPc, li);
+    }
+  }
+  // Certify loops innermost-first so every nested loop's certified IVs are already available
+  // when certifying an outer loop that permits same-direction bounded inner updates.
+  loopOrder.sort((a, b) => {
+    const spanA = loops[a]!.endPc - loops[a]!.headerPc;
+    const spanB = loops[b]!.endPc - loops[b]!.headerPc;
+    return spanA !== spanB ? spanA - spanB : a - b;
+  });
+
+  const certifiedByLoopAndLocal = new Map<number, Map<number, CertifiedInduction>>();
+
+  for (let oi = 0; oi < loopOrder.length; oi++) {
+    const li = loopOrder[oi]!;
     const loop = loops[li]!;
     if (loop.backEdges.length === 0) {
       continue;
@@ -3014,36 +3410,43 @@ function certifyWasmLoops(
     }
 
     const updatesByLocal = new Map<number, StepUpdate[]>();
+    const innerLoopsMutatingLocal = new Map<number, Set<number>>();
+    const innerStepSignsByLocal = new Map<number, { sign: number; conflictInsn: WasmInsn | null }>();
+    const stepDeltaByLocalAndPc = new Map<number, Map<number, number>>();
     const nonStepLocals = new Set<number>();
+    const mutatedSet = loopMutatedLocals[li]!;
 
     let relDepth = 0;
-    let nestedLoopDepth = 0;
+    const innerRealLoopStack: number[] = [];
     const innerKinds: number[] = [];
     for (let pc = loop.headerPc + 1; pc < loop.endPc; pc++) {
       const insn = insns[pc] as WasmInsn;
       const op = insn.opcode;
       if (op === 0x02 || op === 0x03 || op === 0x04) {
         relDepth += 1;
-        innerKinds.push(op);
-        if (op === 0x03) nestedLoopDepth += 1;
+        if (op === 0x03) {
+          const innerLi = realInnerLoopByHeaderPc.get(pc);
+          if (innerLi !== undefined) {
+            innerKinds.push(0x03);
+            innerRealLoopStack.push(innerLi);
+          } else {
+            innerKinds.push(0x02);
+          }
+        } else {
+          innerKinds.push(op);
+        }
         continue;
       }
       if (op === 0x0b) {
         if (relDepth > 0) relDepth -= 1;
         const popped = innerKinds.pop();
-        if (popped === 0x03 && nestedLoopDepth > 0) nestedLoopDepth -= 1;
+        if (popped === 0x03 && innerRealLoopStack.length > 0) innerRealLoopStack.pop();
         continue;
       }
       if ((op === 0x21 || op === 0x22) && insn.imm.kind === "u32") {
         const v = insn.imm.value;
         const lt = localTypes[v];
         if (lt !== VAL_I32 && lt !== VAL_I64) continue;
-        // Any write to an outer induction local inside a nested loop can execute arbitrarily many
-        // times per outer iteration, so refuse to certify `v` as a fixed-step induction local.
-        if (nestedLoopDepth > 0) {
-          nonStepLocals.add(v);
-          continue;
-        }
         let delta: number | null = null;
         if (pc >= loop.headerPc + 4) {
           const i1 = insns[pc - 3] as WasmInsn;
@@ -3079,12 +3482,37 @@ function certifyWasmLoops(
         if (delta === null || delta === 0 || Math.abs(delta) > MAX_STEP_MAGNITUDE) {
           nonStepLocals.add(v);
         } else {
-          let list = updatesByLocal.get(v);
-          if (list === undefined) {
-            list = [];
-            updatesByLocal.set(v, list);
+          let pcMap = stepDeltaByLocalAndPc.get(v);
+          if (pcMap === undefined) {
+            pcMap = new Map<number, number>();
+            stepDeltaByLocalAndPc.set(v, pcMap);
           }
-          list.push({ pc, delta, insn, inBranch: relDepth > 0 });
+          pcMap.set(pc, delta);
+
+          if (innerRealLoopStack.length > 0) {
+            let iSet = innerLoopsMutatingLocal.get(v);
+            if (iSet === undefined) {
+              iSet = new Set<number>();
+              innerLoopsMutatingLocal.set(v, iSet);
+            }
+            for (let k = 0; k < innerRealLoopStack.length; k++) {
+              iSet.add(innerRealLoopStack[k]!);
+            }
+            const dSign = delta > 0 ? 1 : -1;
+            const prevSign = innerStepSignsByLocal.get(v);
+            if (prevSign === undefined) {
+              innerStepSignsByLocal.set(v, { sign: dSign, conflictInsn: null });
+            } else if (prevSign.sign !== dSign && prevSign.conflictInsn === null) {
+              prevSign.conflictInsn = insn;
+            }
+          } else {
+            let list = updatesByLocal.get(v);
+            if (list === undefined) {
+              list = [];
+              updatesByLocal.set(v, list);
+            }
+            list.push({ pc, delta, insn, inBranch: relDepth > 0 });
+          }
         }
       }
     }
@@ -3092,6 +3520,7 @@ function certifyWasmLoops(
     // Index exit guards by referenced local once per loop so each induction local
     // inspects only guards mentioning it instead of rescanning all exit guards per back edge.
     const exitGuardsByLocal = new Map<number, ExitGuard[]>();
+    const disjExitGuards: ExitGuard[] = [];
     const addExitGuardFor = (loc: number, eg: ExitGuard): void => {
       if (loc < 0) return;
       let list = exitGuardsByLocal.get(loc);
@@ -3103,6 +3532,9 @@ function certifyWasmLoops(
     };
     for (let ei = 0; ei < loop.exitGuards.length; ei++) {
       const eg = loop.exitGuards[ei]!;
+      if (eg.disjGuards !== undefined && eg.disjGuards.length > 0) {
+        disjExitGuards.push(eg);
+      }
       if (eg.guardCmp !== null) {
         if (eg.guardCmp.lhsLocal >= 0) addExitGuardFor(eg.guardCmp.lhsLocal, eg);
         if (eg.guardCmp.rhsLocal >= 0 && eg.guardCmp.rhsLocal !== eg.guardCmp.lhsLocal) {
@@ -3113,22 +3545,76 @@ function certifyWasmLoops(
       }
     }
 
+    const candidateLocals = new Set<number>();
+    updatesByLocal.forEach((_u, v) => {
+      if (!nonStepLocals.has(v)) candidateLocals.add(v);
+    });
+    innerLoopsMutatingLocal.forEach((_s, v) => {
+      if (!nonStepLocals.has(v)) candidateLocals.add(v);
+    });
+
+    type CandidateStepMeta = {
+      v: number;
+      vWidth: 32 | 64;
+      sign: number;
+      minStep: number;
+      maxStep: number;
+      firstUpdatePc: number;
+      singleUncondPc: number;
+      isPtr: boolean;
+      hasInnerLoopStep: boolean;
+      lastInnerUpdateEndPc: number;
+      outerStepAfterInner: number;
+      allBackEdgesStepped: boolean;
+    };
+    const candidateMetas = new Map<number, CandidateStepMeta>();
     const certifiedList: CertifiedInduction[] = [];
+    const certifiedByLocal = new Map<number, CertifiedInduction>();
     const stepSummaryMap = new Map<number, LoopStepSummary>();
     let specificFailure: Failure | null = null;
     let budgetFailure: Failure | null = null;
     const entrySnap = loopEntrySnapshots.get(li) ?? null;
 
-    updatesByLocal.forEach((updates, v) => {
+    candidateLocals.forEach((v) => {
       if (budgetFailure !== null) return;
-      if (nonStepLocals.has(v)) return;
-      if (updates.length === 0) return;
-      const vWidth: 32 | 64 = localTypes[v] === VAL_I64 ? 64 : 32;
+      const updates = updatesByLocal.get(v) ?? [];
+      const innerLoopSet = innerLoopsMutatingLocal.get(v) ?? new Set<number>();
+      const hasInnerLoopStep = innerLoopSet.size > 0;
+      if (updates.length === 0 && !hasInnerLoopStep) return;
 
-      const sign = updates[0]!.delta > 0 ? 1 : -1;
-      // Sum all step magnitudes across the loop body so multiple updates per iteration
-      // (for example, two +1 updates) cannot pass as a unit step.
-      let totalStep = 0;
+      const vWidth: 32 | 64 = localTypes[v] === VAL_I64 ? 64 : 32;
+      const wrapMax = vWidth === 64 ? SAFE_U64_MAX : U32_MAX;
+      const ev = entrySnap !== null ? entrySnap[v] : undefined;
+      const isPtr = ev !== undefined && ev.kind === "ptr";
+
+      const innerSignInfo = innerStepSignsByLocal.get(v);
+      if (innerSignInfo !== undefined && innerSignInfo.conflictInsn !== null) {
+        if (certifiedList.length === 0) {
+          specificFailure = {
+            code: "non-monotone-back-edge",
+            message: `loop induction local ${String(v)} moves in opposite directions across loop paths`,
+            offset: innerSignInfo.conflictInsn.offset,
+            bytesHex: innerSignInfo.conflictInsn.bytesHex,
+            invariant: "bounded-loops",
+          };
+        }
+        return;
+      }
+
+      const sign = updates.length > 0 ? (updates[0]!.delta > 0 ? 1 : -1) : innerSignInfo!.sign;
+      if (innerSignInfo !== undefined && innerSignInfo.sign !== sign) {
+        const refUpd = updates[0]!;
+        if (certifiedList.length === 0) {
+          specificFailure = {
+            code: "non-monotone-back-edge",
+            message: `loop induction local ${String(v)} moves in opposite directions across nested loop paths`,
+            offset: refUpd.insn.offset,
+            bytesHex: refUpd.insn.bytesHex,
+            invariant: "bounded-loops",
+          };
+        }
+        return;
+      }
       for (let u = 0; u < updates.length; u++) {
         const upd = updates[u]!;
         if ((upd.delta > 0 ? 1 : -1) !== sign) {
@@ -3143,31 +3629,135 @@ function certifyWasmLoops(
           }
           return;
         }
-        totalStep += Math.abs(upd.delta);
-        if (totalStep > MAX_STEP_MAGNITUDE) {
-          if (certifiedList.length === 0) {
-            specificFailure = {
-              code: "loop-wrap-unsafe",
-              message: `aggregate loop step (${String(totalStep)}) on local ${String(v)} exceeds safe bound`,
-              offset: upd.insn.offset,
-              bytesHex: upd.insn.bytesHex,
-              invariant: "bounded-loops",
-            };
+      }
+
+      // If `v` is mutated inside any inner loop, EVERY such inner loop MUST already certify `v`
+      // in the exact same direction (and with a known upper bound for ascending updates).
+      let innerMaxBoundVal = -1;
+      let hasInnerMaxBound = false;
+      let innerMaxStep = 0;
+      let lastInnerUpdateEndPc = -1;
+      let innerCertsOk = true;
+      if (hasInnerLoopStep) {
+        innerLoopSet.forEach((innerLi) => {
+          const innerCert = certifiedByLoopAndLocal.get(innerLi)?.get(v);
+          if (innerCert === undefined || innerCert.sign !== sign) {
+            innerCertsOk = false;
+            return;
           }
+          if (sign > 0 && innerCert.provenBoundMax === null) {
+            innerCertsOk = false;
+            return;
+          }
+          if (innerCert.provenBoundMax !== null && (!hasInnerMaxBound || innerCert.provenBoundMax > innerMaxBoundVal)) {
+            innerMaxBoundVal = innerCert.provenBoundMax;
+            hasInnerMaxBound = true;
+          }
+          if (innerCert.totalStep > innerMaxStep) innerMaxStep = innerCert.totalStep;
+          const iEnd = loops[innerLi]!.endPc;
+          if (iEnd > lastInnerUpdateEndPc) lastInnerUpdateEndPc = iEnd;
+        });
+      }
+
+      if (workBudget !== null) {
+        workBudget.remaining -= loop.endPc - loop.headerPc;
+        if (workBudget.remaining < 0) {
+          budgetFailure = makeBudgetFailure(hdrInsn);
           return;
         }
       }
 
-      let firstUpdatePc = loop.endPc;
-      let firstUncondUpdatePc = loop.endPc;
-      for (let u = 0; u < updates.length; u++) {
-        const upd = updates[u]!;
-        if (upd.pc < firstUpdatePc) firstUpdatePc = upd.pc;
-        if (!upd.inBranch && upd.pc < firstUncondUpdatePc) firstUncondUpdatePc = upd.pc;
+      const dpRes = computeLoopStepDp(
+        insns,
+        loop,
+        v,
+        stepDeltaByLocalAndPc.get(v)!,
+        realInnerLoopByHeaderPc,
+        innerLoopSet,
+        lastInnerUpdateEndPc,
+      );
+      if (dpRes.maxStepOverflowInsn !== null) {
+        if (certifiedList.length === 0) {
+          specificFailure = {
+            code: "loop-wrap-unsafe",
+            message: `aggregate loop step on local ${String(v)} exceeds safe bound (${String(MAX_STEP_MAGNITUDE)})`,
+            offset: dpRes.maxStepOverflowInsn.offset,
+            bytesHex: dpRes.maxStepOverflowInsn.bytesHex,
+            invariant: "bounded-loops",
+          };
+        }
+        return;
       }
-      const singleUncondPc = updates.length === 1 && !updates[0]!.inBranch ? updates[0]!.pc : -1;
-      stepSummaryMap.set(v, { width: vWidth, sign, totalStep, firstUpdatePc, singleUncondPc });
 
+      let overallMinStep = Infinity;
+      let overallMaxStep = 0;
+      let outerStepAfterInner = 0;
+      let allBackEdgesStepped = true;
+      for (let bi = 0; bi < loop.backEdges.length; bi++) {
+        const be = loop.backEdges[bi]!;
+        const st = dpRes.backEdgeStats.get(be.pc);
+        if (st === undefined) {
+          allBackEdgesStepped = false;
+        } else {
+          if (st.maxStep > overallMaxStep) overallMaxStep = st.maxStep;
+          if (st.postInnerMax > outerStepAfterInner) outerStepAfterInner = st.postInnerMax;
+          if (st.minStep < 1) {
+            allBackEdgesStepped = false;
+          } else if (st.minStep < overallMinStep) {
+            overallMinStep = st.minStep;
+          }
+        }
+      }
+      const effectiveMaxStep = overallMaxStep > 0 ? overallMaxStep : innerMaxStep > 0 ? innerMaxStep : 1;
+      const effectiveMinStep = overallMinStep === Infinity ? 0 : overallMinStep;
+
+      let firstUpdatePc = loop.endPc;
+      for (let u = 0; u < updates.length; u++) {
+        if (updates[u]!.pc < firstUpdatePc) firstUpdatePc = updates[u]!.pc;
+      }
+      if (hasInnerLoopStep) {
+        innerLoopSet.forEach((innerLi) => {
+          const iHdr = loops[innerLi]!.headerPc;
+          if (iHdr < firstUpdatePc) firstUpdatePc = iHdr;
+        });
+      }
+      const singleUncondPc =
+        !hasInnerLoopStep && updates.length === 1 && !updates[0]!.inBranch ? updates[0]!.pc : -1;
+
+      stepSummaryMap.set(v, {
+        width: vWidth,
+        sign,
+        minStep: effectiveMinStep,
+        totalStep: overallMaxStep > 0 ? overallMaxStep : effectiveMaxStep,
+        firstUpdatePc,
+        singleUncondPc,
+        hasInnerLoopStep,
+      });
+
+      if (hasInnerLoopStep && !innerCertsOk) {
+        return;
+      }
+
+      candidateMetas.set(v, {
+        v,
+        vWidth,
+        sign,
+        minStep: effectiveMinStep,
+        maxStep: effectiveMaxStep,
+        firstUpdatePc,
+        singleUncondPc,
+        isPtr,
+        hasInnerLoopStep,
+        lastInnerUpdateEndPc,
+        outerStepAfterInner,
+        allBackEdgesStepped,
+      });
+
+      if (!allBackEdgesStepped) {
+        return;
+      }
+
+      const forbidNeGuard = hasInnerLoopStep || effectiveMinStep !== effectiveMaxStep;
       const vExits = exitGuardsByLocal.get(v);
       if (workBudget !== null) {
         workBudget.remaining -= 1 + loop.backEdges.length + (vExits !== undefined ? vExits.length : 0);
@@ -3177,108 +3767,410 @@ function certifyWasmLoops(
         }
       }
 
-      // Precompute earliest exit guard certifying `v` once across all `br` back edges.
+      const checkGuardAtom = (
+        atom: GuardAtom,
+        stepForCheck: number,
+        isTop: boolean,
+        refInsn: WasmInsn,
+      ): { ok: true; boundMax: number | null } | { ok: false; wrapFailure: Failure | null } =>
+        guardCertifiesLocal(
+          v,
+          vWidth,
+          sign,
+          stepForCheck,
+          atom.guardCmp,
+          atom.guardNegated,
+          atom.directCondLocal,
+          mutatedSet,
+          lenLocalIdx,
+          maxInputBytes,
+          maxLoopUpperBound64,
+          ptrMaxMemBytes,
+          forbidNeGuard,
+          entrySnap,
+          isTop,
+          refInsn,
+          lenLocalByBuf,
+          maxLenByBuf,
+        );
+
+      const checkDisjForSameLocal = (
+        atoms: readonly GuardAtom[],
+        stepForCheck: number,
+        isTop: boolean,
+        refInsn: WasmInsn,
+      ): { ok: true; boundMax: number | null } | { ok: false; wrapFailure: Failure | null } => {
+        if (atoms.length === 0) return { ok: false, wrapFailure: null };
+        let worstBound: number | null = null;
+        let allKnown = true;
+        for (let ai = 0; ai < atoms.length; ai++) {
+          const r = checkGuardAtom(atoms[ai]!, stepForCheck, isTop, refInsn);
+          if (!r.ok) return r;
+          if (r.boundMax === null) allKnown = false;
+          else if (worstBound === null || r.boundMax > worstBound) worstBound = r.boundMax;
+        }
+        return { ok: true, boundMax: allKnown ? worstBound : null };
+      };
+
+      // Precompute earliest exit guard certifying `v`.
       let earliestCertExitPc = loop.endPc + 1;
+      let earliestCertExitBoundMax: number | null = null;
       let exitWrapFailure: Failure | null = null;
+      const refInsn0 = loop.backEdges[0]!.insn;
       if (vExits !== undefined && vExits.length > 0) {
-        const refInsn = loop.backEdges[0]!.insn;
         for (let ei = 0; ei < vExits.length; ei++) {
           const eg = vExits[ei]!;
           if (eg.pc >= earliestCertExitPc) continue;
-          const egRes = guardCertifiesLocal(
-            v,
-            vWidth,
-            sign,
-            totalStep,
-            eg.guardCmp,
-            eg.guardNegated,
-            eg.directCondLocal,
-            updatesByLocal,
-            nonStepLocals,
-            lenLocalIdx,
-            maxInputBytes,
-            maxLoopUpperBound64,
-            entrySnap,
+          const egRes = checkGuardAtom(
+            { guardCmp: eg.guardCmp, guardNegated: eg.guardNegated, directCondLocal: eg.directCondLocal },
+            effectiveMaxStep,
             eg.pc < firstUpdatePc,
-            refInsn,
-            lenLocalByBuf,
-            maxLenByBuf,
+            refInsn0,
           );
           if (egRes.ok) {
             earliestCertExitPc = eg.pc;
+            earliestCertExitBoundMax = egRes.boundMax;
           } else if (egRes.wrapFailure !== null && exitWrapFailure === null) {
             exitWrapFailure = egRes.wrapFailure;
           }
         }
       }
+      for (let ei = 0; ei < disjExitGuards.length; ei++) {
+        const eg = disjExitGuards[ei]!;
+        if (eg.pc >= earliestCertExitPc) continue;
+        const egRes = checkDisjForSameLocal(eg.disjGuards!, effectiveMaxStep, eg.pc < firstUpdatePc, refInsn0);
+        if (egRes.ok) {
+          earliestCertExitPc = eg.pc;
+          earliestCertExitBoundMax = egRes.boundMax;
+        } else if (egRes.wrapFailure !== null && exitWrapFailure === null) {
+          exitWrapFailure = egRes.wrapFailure;
+        }
+      }
+
+      // For descending `v` with inner-loop updates AND post-inner outer decrements, require a
+      // dominating guard strictly between `lastInnerUpdateEndPc` and the first post-inner decrement.
+      if (hasInnerLoopStep && sign < 0 && outerStepAfterInner > 0) {
+        let firstPostInnerUpdPc = loop.endPc;
+        for (let u = 0; u < updates.length; u++) {
+          const upc = updates[u]!.pc;
+          if (upc > lastInnerUpdateEndPc && upc < firstPostInnerUpdPc) firstPostInnerUpdPc = upc;
+        }
+        let postInnerGuarded = false;
+        if (vExits !== undefined) {
+          for (let ei = 0; ei < vExits.length; ei++) {
+            const eg = vExits[ei]!;
+            if (eg.pc <= lastInnerUpdateEndPc || eg.pc >= firstPostInnerUpdPc) continue;
+            const egRes = checkGuardAtom(
+              { guardCmp: eg.guardCmp, guardNegated: eg.guardNegated, directCondLocal: eg.directCondLocal },
+              outerStepAfterInner,
+              true,
+              refInsn0,
+            );
+            if (egRes.ok) {
+              postInnerGuarded = true;
+              break;
+            }
+          }
+        }
+        if (!postInnerGuarded) {
+          return;
+        }
+      }
 
       let allBackEdgesGuarded = true;
+      let provenBoundMaxVal = -1;
+      let hasProvenBoundMax = false;
+      let allBoundsKnown = true;
+      const mergeBound = (bm: number | null): void => {
+        if (bm === null) {
+          allBoundsKnown = false;
+        } else if (!hasProvenBoundMax || bm > provenBoundMaxVal) {
+          provenBoundMaxVal = bm;
+          hasProvenBoundMax = true;
+        }
+      };
+
       for (let bi = 0; bi < loop.backEdges.length; bi++) {
         const be = loop.backEdges[bi]!;
-        // Never treat a `br_table` multi-way dispatch as a certified loop back edge.
-        if (be.kind === "br_table") {
-          allBackEdgesGuarded = false;
-          break;
-        }
-        if (!(firstUncondUpdatePc < be.pc)) {
-          allBackEdgesGuarded = false;
-          break;
-        }
+        const beStep = dpRes.backEdgeStats.get(be.pc)!.maxStep;
+        const stepForEdge = beStep > 0 ? beStep : effectiveMaxStep;
 
-        // First try the back edge's own guard (`br_if` or enclosing `if`, bottom-tested after update).
-        const direct = guardCertifiesLocal(
-          v,
-          vWidth,
-          sign,
-          totalStep,
-          be.guardCmp,
-          be.guardNegated,
-          be.directCondLocal,
-          updatesByLocal,
-          nonStepLocals,
-          lenLocalIdx,
-          maxInputBytes,
-          maxLoopUpperBound64,
-          entrySnap,
+        // 1. Check primary guard + all conjunctive guards (`&` compound, negated `|`, enclosing `if`/`else`).
+        //    Note: for `br_table`, primary guard is always `{ null, false, -1 }` (selector never trusted).
+        let edgeCertified = false;
+        let edgeWrapFailure: Failure | null = null;
+        const directRes = checkGuardAtom(
+          { guardCmp: be.guardCmp, guardNegated: be.guardNegated, directCondLocal: be.directCondLocal },
+          stepForEdge,
           false,
           be.insn,
-          lenLocalByBuf,
-          maxLenByBuf,
         );
-        if (direct.ok) continue;
-        if (direct.wrapFailure !== null) {
-          if (certifiedList.length === 0) specificFailure = direct.wrapFailure;
-          allBackEdgesGuarded = false;
-          break;
+        if (directRes.ok) {
+          edgeCertified = true;
+          mergeBound(directRes.boundMax);
+        } else if (directRes.wrapFailure !== null) {
+          edgeWrapFailure = directRes.wrapFailure;
         }
 
-        // For an unconditional `br` back edge, also accept a dominating top-of-loop exit guard
-        // (`block $exit; loop $L; <exit-cond>; br_if $exit; ...; v += k; br $L; end; end`).
-        if (be.kind === "br") {
-          if (earliestCertExitPc < be.pc) continue;
-          if (exitWrapFailure !== null && certifiedList.length === 0) {
-            specificFailure = exitWrapFailure;
+        if (!edgeCertified && be.extraConjGuards !== undefined) {
+          for (let ci = 0; ci < be.extraConjGuards.length; ci++) {
+            const cRes = checkGuardAtom(be.extraConjGuards[ci]!, stepForEdge, false, be.insn);
+            if (cRes.ok) {
+              edgeCertified = true;
+              mergeBound(cRes.boundMax);
+              break;
+            }
+            if (cRes.wrapFailure !== null && edgeWrapFailure === null) {
+              edgeWrapFailure = cRes.wrapFailure;
+            }
           }
         }
 
-        allBackEdgesGuarded = false;
-        break;
+        // 2. Check same-variable complete disjunction (`(i < a) | (i < b)`).
+        if (!edgeCertified && be.disjGuards !== undefined && be.disjGuards.length > 0) {
+          const dRes = checkDisjForSameLocal(be.disjGuards, stepForEdge, false, be.insn);
+          if (dRes.ok) {
+            edgeCertified = true;
+            mergeBound(dRes.boundMax);
+          } else if (dRes.wrapFailure !== null && edgeWrapFailure === null) {
+            edgeWrapFailure = dRes.wrapFailure;
+          }
+        }
+
+        // 3. Check dominating top-of-loop exit guard (sound for `br`, `br_if`, and fuel-guarded `br_table`!).
+        if (!edgeCertified) {
+          if (earliestCertExitPc < be.pc) {
+            edgeCertified = true;
+            mergeBound(earliestCertExitBoundMax);
+          } else if (exitWrapFailure !== null && edgeWrapFailure === null) {
+            edgeWrapFailure = exitWrapFailure;
+          }
+        }
+
+        if (!edgeCertified) {
+          if (edgeWrapFailure !== null && certifiedList.length === 0) {
+            specificFailure = edgeWrapFailure;
+          }
+          allBackEdgesGuarded = false;
+          break;
+        }
+      }
+
+      // For ascending `v` with inner-loop updates, enforce combined non-wrapping across inner + outer steps.
+      const finalBoundMax: number | null = allBoundsKnown && hasProvenBoundMax ? provenBoundMaxVal : null;
+      if (allBackEdgesGuarded && hasInnerLoopStep && sign > 0) {
+        if (finalBoundMax === null || !hasInnerMaxBound) {
+          allBackEdgesGuarded = false;
+        } else {
+          const combinedBound = finalBoundMax > innerMaxBoundVal ? finalBoundMax : innerMaxBoundVal;
+          const combinedStep = overallMaxStep + innerMaxStep;
+          if (combinedBound > wrapMax - combinedStep) {
+            allBackEdgesGuarded = false;
+          } else if (vWidth === 64 && combinedBound > maxLoopUpperBound64) {
+            allBackEdgesGuarded = false;
+          } else if (isPtr && (ptrMaxMemBytes < 0 || ptrMaxMemBytes > wrapMax - combinedStep)) {
+            allBackEdgesGuarded = false;
+          }
+        }
       }
 
       if (allBackEdgesGuarded) {
-        certifiedList.push({
+        const cert: CertifiedInduction = {
           localIdx: v,
           width: vWidth,
           sign,
-          totalStep,
+          minStep: effectiveMinStep,
+          totalStep: overallMaxStep > 0 ? overallMaxStep : effectiveMaxStep,
           firstUpdatePc,
           singleUncondPc,
+          isPtr,
+          hasInnerLoopStep,
+          provenBoundMax:
+            hasInnerLoopStep && sign > 0 && finalBoundMax !== null && hasInnerMaxBound
+              ? (finalBoundMax > innerMaxBoundVal ? finalBoundMax : innerMaxBoundVal)
+              : finalBoundMax,
+          lastInnerUpdateEndPc,
+          outerStepAfterInner,
           topGuardMinLo: 0,
           topGuardPc: -1,
           bottomGuardMinLo: 0,
-        });
+        };
+        certifiedList.push(cert);
+        certifiedByLocal.set(v, cert);
       }
     });
+
+    // Cross-variable monotone disjunctive guard certification (e.g., `br_if $L ((i <u n) | (j <u m))`
+    // or `br_if $exit ((i >=u n) & (j >=u m))`): collect participating counters across EVERY back edge
+    // and require whole-loop progress — every participating counter must be strictly monotone across
+    // all back edges and non-wrapping over the global maximum iteration bound across all back edges.
+    if (budgetFailure === null && certifiedList.length === 0 && candidateMetas.size >= 2) {
+      const collectCrossDisjAtoms = (
+        atoms: readonly GuardAtom[],
+        isTop: boolean,
+        refInsn: WasmInsn,
+      ): { ok: true; matched: Map<number, CandidateStepMeta>; maxIters: number } | { ok: false } => {
+        if (atoms.length < 2) return { ok: false };
+        const matched = new Map<number, CandidateStepMeta>();
+        let maxIters = 0;
+        for (let ai = 0; ai < atoms.length; ai++) {
+          const atom = atoms[ai]!;
+          if (atom.guardCmp === null) return { ok: false };
+          // Refuse offset guards (`counter + k` or `bound + k`) in cross-variable disjunctive
+          // certificates so wrapping offset expressions near UINT_MAX cannot understate
+          // iteration bounds or bypass whole-loop wrap checks.
+          if (atom.guardCmp.lhsOffset !== 0 || atom.guardCmp.rhsOffset !== 0) {
+            return { ok: false };
+          }
+          const effOp = atom.guardNegated ? negateCmpOp(atom.guardCmp.op) : atom.guardCmp.op;
+          // Restrict cross-variable disjunctive certificates to unsigned order comparisons
+          // so sign-bit overflow cannot re-enable a previously exhausted signed disjunct.
+          if (effOp !== 0x49 && effOp !== 0x4d && effOp !== 0x4b && effOp !== 0x4f) {
+            return { ok: false };
+          }
+          let found = false;
+          candidateMetas.forEach((meta) => {
+            if (found || !meta.allBackEdgesStepped || meta.hasInnerLoopStep || meta.isPtr) return;
+            const res = guardCertifiesLocal(
+              meta.v,
+              meta.vWidth,
+              meta.sign,
+              meta.maxStep,
+              atom.guardCmp,
+              atom.guardNegated,
+              atom.directCondLocal,
+              mutatedSet,
+              lenLocalIdx,
+              maxInputBytes,
+              maxLoopUpperBound64,
+              ptrMaxMemBytes,
+              true,
+              entrySnap,
+              isTop,
+              refInsn,
+            );
+            if (res.ok && res.boundMax !== null) {
+              const ev = entrySnap !== null ? entrySnap[meta.v] : undefined;
+              if (ev === undefined || (ev.kind !== "int" && ev.kind !== "len")) return;
+              const iters =
+                meta.sign > 0
+                  ? Math.ceil(Math.max(0, res.boundMax - ev.lo + 1) / meta.minStep)
+                  : Math.ceil(Math.max(0, ev.hi + 1) / meta.minStep);
+              if (iters > maxIters) maxIters = iters;
+              matched.set(meta.v, meta);
+              found = true;
+            }
+          });
+          if (!found) return { ok: false };
+        }
+        return matched.size > 0 ? { ok: true, matched, maxIters } : { ok: false };
+      };
+
+      let earliestCrossDisjExitPc = loop.endPc + 1;
+      let crossExitMatched: Map<number, CandidateStepMeta> | null = null;
+      let crossExitMaxIters = 0;
+      const refInsn0 = loop.backEdges[0]!.insn;
+      for (let ei = 0; ei < disjExitGuards.length; ei++) {
+        const eg = disjExitGuards[ei]!;
+        if (eg.pc >= earliestCrossDisjExitPc) continue;
+        const r = collectCrossDisjAtoms(eg.disjGuards!, true, refInsn0);
+        if (r.ok) {
+          earliestCrossDisjExitPc = eg.pc;
+          crossExitMatched = r.matched;
+          crossExitMaxIters = r.maxIters;
+        }
+      }
+
+      // Pass 1: gather the union of ALL participating counters and global max iterations across EVERY back edge.
+      let allEdgesCrossCertified = true;
+      const unionMatched = new Map<number, CandidateStepMeta>();
+      let globalMaxIters = 0;
+      for (let bi = 0; bi < loop.backEdges.length; bi++) {
+        const be = loop.backEdges[bi]!;
+        let edgeMatched: Map<number, CandidateStepMeta> | null = null;
+        let edgeMaxIters = 0;
+        if (be.disjGuards !== undefined && be.disjGuards.length >= 2) {
+          const r = collectCrossDisjAtoms(be.disjGuards, false, be.insn);
+          if (r.ok) {
+            edgeMatched = r.matched;
+            edgeMaxIters = r.maxIters;
+          }
+        }
+        if (edgeMatched === null && earliestCrossDisjExitPc < be.pc && crossExitMatched !== null) {
+          edgeMatched = crossExitMatched;
+          edgeMaxIters = crossExitMaxIters;
+        }
+        if (edgeMatched === null) {
+          allEdgesCrossCertified = false;
+          break;
+        }
+        if (edgeMaxIters > globalMaxIters) globalMaxIters = edgeMaxIters;
+        edgeMatched.forEach((meta, vIdx) => {
+          unionMatched.set(vIdx, meta);
+        });
+      }
+
+      // Pass 2: verify whole-loop wrap-safety of EVERY counter in `unionMatched` across `globalMaxIters + 1` iterations.
+      if (allEdgesCrossCertified && unionMatched.size > 0) {
+        let wholeLoopWrapSafe = true;
+        const provenByLocal = new Map<number, number>();
+        unionMatched.forEach((meta) => {
+          const ev = entrySnap !== null ? entrySnap[meta.v] : undefined;
+          if (ev === undefined || (ev.kind !== "int" && ev.kind !== "len")) {
+            wholeLoopWrapSafe = false;
+            return;
+          }
+          const wrapMax = meta.vWidth === 64 ? SAFE_U64_MAX : U32_MAX;
+          const totalDelta = (globalMaxIters + 1) * meta.maxStep;
+          if (!Number.isSafeInteger(totalDelta) || totalDelta > wrapMax) {
+            wholeLoopWrapSafe = false;
+            return;
+          }
+          if (meta.sign > 0) {
+            if (ev.hi > wrapMax - totalDelta) {
+              wholeLoopWrapSafe = false;
+              return;
+            }
+            if (meta.vWidth === 64 && ev.hi + totalDelta > maxLoopUpperBound64) {
+              wholeLoopWrapSafe = false;
+              return;
+            }
+            provenByLocal.set(meta.v, ev.hi + totalDelta);
+          } else {
+            if (ev.lo < totalDelta) {
+              wholeLoopWrapSafe = false;
+              return;
+            }
+            provenByLocal.set(meta.v, ev.hi);
+          }
+        });
+
+        if (wholeLoopWrapSafe) {
+          provenByLocal.forEach((bm, vIdx) => {
+            const meta = unionMatched.get(vIdx)!;
+            const cert: CertifiedInduction = {
+              localIdx: meta.v,
+              width: meta.vWidth,
+              sign: meta.sign,
+              minStep: meta.minStep,
+              totalStep: meta.maxStep,
+              firstUpdatePc: meta.firstUpdatePc,
+              singleUncondPc: meta.singleUncondPc,
+              isPtr: false,
+              hasInnerLoopStep: false,
+              provenBoundMax: bm,
+              lastInnerUpdateEndPc: -1,
+              outerStepAfterInner: 0,
+              topGuardMinLo: 0,
+              topGuardPc: -1,
+              bottomGuardMinLo: 0,
+            };
+            certifiedList.push(cert);
+            certifiedByLocal.set(meta.v, cert);
+          });
+        }
+      }
+    }
 
     if (budgetFailure !== null) {
       return budgetFailure;
@@ -3287,6 +4179,7 @@ function certifyWasmLoops(
     stepSummariesOut.set(li, stepSummaryMap);
     if (certifiedList.length > 0) {
       certifiedOut.set(li, certifiedList);
+      certifiedByLoopAndLocal.set(li, certifiedByLocal);
       continue;
     }
 
@@ -3356,8 +4249,13 @@ type FrameEntry = {
   ifCondCmp: CmpMeta | null;
   ifCondCompoundOp: "and" | "or" | null;
   ifCondCompoundCmps: readonly CmpMeta[] | null;
+  ifCondCompoundComplete: boolean;
   ifCondLocal: number;
   ifCondLocalVersion: number;
+  /** True if the `then` arm of an `if`/`else` contained any branch back to an enclosing loop. */
+  thenBranchedToLoop: boolean;
+  /** True if the currently executing arm of this frame contained any branch back to an enclosing loop. */
+  curArmBranchedToLoop: boolean;
   loopIdx: number;
   loopRestoreSums: LoopRestoreSum[] | null;
 };
@@ -3462,6 +4360,7 @@ function verifyFunctionBody(
   const memAddrType = isMemory64 ? VAL_I64 : VAL_I32;
   const memAddrWidth: 32 | 64 = isMemory64 ? 64 : 32;
   const mem0MinBytes = memories.length > 0 ? memories[0]!.minBytes : 0;
+  const ptrMaxMemBytes = memories.length > 0 ? maxPossibleMemBytes(memories[0]!, allowMemoryGrow) : -1;
   let effectiveMaxInputBytes = profile.maxInputBytes;
   if (entryPrecondition !== null) {
     if (entryPrecondition.kind === "ptr_len") {
@@ -3475,7 +4374,11 @@ function verifyFunctionBody(
       effectiveMaxInputBytes = maxB;
     }
   }
-  const maxLoopUpperBound64 = effectiveMaxInputBytes > mem0MinBytes ? effectiveMaxInputBytes : mem0MinBytes;
+  const rawMaxLoopUpperBound64 = Math.max(U32_MAX, effectiveMaxInputBytes, mem0MinBytes);
+  const maxLoopUpperBound64 =
+    rawMaxLoopUpperBound64 > SAFE_U64_MAX - MAX_STEP_MAGNITUDE
+      ? SAFE_U64_MAX - MAX_STEP_MAGNITUDE
+      : rawMaxLoopUpperBound64;
   const pureOnly = profile.allowedSideEffects.length === 1 && profile.allowedSideEffects[0] === "pure";
   const allowWasiCalls =
     profile.imports.allowWasi === true && profile.allowedSideEffects.indexOf("wasi:preview1") >= 0;
@@ -3644,20 +4547,21 @@ function verifyFunctionBody(
   const ptrRegionByBuf: (WasmMemorySubRegion | null)[] = [];
 
   if (entryPrecondition !== null) {
-    const rawBuffers: readonly WasmEntryBufferPrecondition[] =
-      entryPrecondition.kind === "ptr_len"
-        ? [
-            {
-              ptrParam: entryPrecondition.ptrParam,
-              lenParam: entryPrecondition.lenParam,
-              maxLen: entryPrecondition.maxLen,
-              ptrAlign: entryPrecondition.ptrAlign,
-              ...(entryPrecondition.ptrRegion !== undefined ? { ptrRegion: entryPrecondition.ptrRegion } : {}),
-            },
-          ]
-        : entryPrecondition.kind === "multi_ptr_len"
-          ? entryPrecondition.buffers
-          : [];
+    let rawBuffers: readonly WasmEntryBufferPrecondition[];
+    if (entryPrecondition.kind === "ptr_len") {
+      const oneBuf: WasmEntryBufferPrecondition = {
+        ptrParam: entryPrecondition.ptrParam,
+        lenParam: entryPrecondition.lenParam,
+        maxLen: entryPrecondition.maxLen,
+        ptrAlign: entryPrecondition.ptrAlign,
+      };
+      if (entryPrecondition.ptrRegion !== undefined) oneBuf.ptrRegion = entryPrecondition.ptrRegion;
+      rawBuffers = [oneBuf];
+    } else if (entryPrecondition.kind === "multi_ptr_len") {
+      rawBuffers = entryPrecondition.buffers;
+    } else {
+      rawBuffers = [];
+    }
     if (entryPrecondition.kind === "multi_ptr_len" && (rawBuffers.length === 0 || rawBuffers.length > MAX_WASM_ENTRY_BUFFERS)) {
       return {
         ok: false,
@@ -3849,7 +4753,7 @@ function verifyFunctionBody(
           );
         } else if (ptrBufId !== undefined) {
           const bSpec = entryBuffers[ptrBufId]!;
-          arr.push(makePtr(0, 0, null, i, 0, memAddrWidth, bSpec.ptrAlign, undefined, undefined, ptrBufId));
+          arr.push(makePtr(0, 0, bSpec.lenParam >= 0 ? 0 : null, i, 0, memAddrWidth, bSpec.ptrAlign, undefined, undefined, ptrBufId));
         } else if (lenBufIds !== undefined) {
           const maxL = maxLenByLenLocal.get(i) ?? effectiveMaxInputBytes;
           arr.push(makeLen(0, maxL, i, 0, memAddrWidth, 1, undefined, undefined, lenBufIds));
@@ -4082,22 +4986,20 @@ function verifyFunctionBody(
     loopAlignStepByLoop.push(stepAlign);
   }
 
-  const loopEntryRefinements = new Map<
-    number,
-    Map<
-      number,
-      {
-        width: 32 | 64;
-        lo: number;
-        hi: number;
-        maxMinusLen: number | null;
-        maxMinusLenByBuf?: readonly (number | null)[];
-        sign: number;
-        reqEntryLo?: number;
-      }
-    >
-  >();
+  type LoopEntryRef = {
+    width: 32 | 64;
+    lo: number;
+    hi: number;
+    maxMinusLen: number | null;
+    maxMinusLenByBuf?: readonly (number | null)[];
+    sign: number;
+    isPtr?: boolean;
+    bufId?: number;
+    reqEntryLo?: number;
+  };
+  const loopEntryRefinements = new Map<number, Map<number, LoopEntryRef>>();
   const loopEntrySnapshots = new Map<number, AbsVal[]>();
+  const loopCertifiedInductions = new Map<number, CertifiedInduction[]>();
   const loopStepSummaries = new Map<number, Map<number, LoopStepSummary>>();
   const loopCertifiedDescending = new Map<
     number,
@@ -4161,7 +5063,14 @@ function verifyFunctionBody(
     loopInvalidatesAllStructs.push(false);
   }
 
-  for (let pass = 0; pass < 2; pass++) {
+  // Bounded widening + narrowing rounds (Cousot & Cousot 1977):
+  //   pass 0: discovery/widening pass, certifies loops and derives initial IV refinements.
+  //   pass 1..MAX_NARROWING_ROUNDS: optional narrowing rounds when multi-cursor IVs, loop-carried
+  //     pointers, or nested loops can tighten further; exits early on fixpoint.
+  //   final pass (`isFinalPass === true`): runs all memory, table, import, and strict-kernel checks.
+  const MAX_NARROWING_ROUNDS = 3;
+  let isFinalPass = false;
+  for (let pass = 0; pass <= MAX_NARROWING_ROUNDS + 1; pass++) {
     const activeAlignFacts = new Map<number, AlignFact>();
     const activeStructStores: StructStoreEvent[] = [];
     let allStructsInvalidated = false;
@@ -4205,8 +5114,11 @@ function verifyFunctionBody(
         ifCondCmp: null,
         ifCondCompoundOp: null,
         ifCondCompoundCmps: null,
+        ifCondCompoundComplete: false,
         ifCondLocal: -1,
         ifCondLocalVersion: -1,
+        thenBranchedToLoop: false,
+        curArmBranchedToLoop: false,
         loopIdx: -1,
         loopRestoreSums: null,
       },
@@ -4265,6 +5177,7 @@ function verifyFunctionBody(
           alignOut,
           factVersions,
           targetRel,
+          ptrMaxMemBytes,
           effectiveLenLocalByBuf,
           effectiveMaxLenByBuf,
         );
@@ -4283,6 +5196,7 @@ function verifyFunctionBody(
               alignOut,
               factVersions,
               targetRel,
+              ptrMaxMemBytes,
               effectiveLenLocalByBuf,
               effectiveMaxLenByBuf,
             );
@@ -4564,11 +5478,12 @@ function verifyFunctionBody(
       }
     };
 
-    if (pass === 0) {
+    if (!isFinalPass) {
       for (let li = 0; li < loopRanges.length; li++) {
         loopRanges[li]!.backEdges.length = 0;
         loopRanges[li]!.exitGuards.length = 0;
       }
+      loopEntrySnapshots.clear();
     }
 
     const chargeCalleeGrow = (
@@ -4760,7 +5675,12 @@ const MAX_LOOP_BACK_EDGES = 1024;
       branchLocals: readonly AbsVal[],
     ): void => {
       if (target.opcode !== 0x03 || target.loopIdx < 0) return;
-      if (pass !== 0) return;
+      for (let ci = ctrlStack.length - 1; ci >= 0; ci--) {
+        const cf = ctrlStack[ci]!;
+        if (cf === target) break;
+        cf.curArmBranchedToLoop = true;
+      }
+      if (isFinalPass) return;
       const loop = loopRanges[target.loopIdx]!;
       if (loop.backEdges.length >= MAX_LOOP_BACK_EDGES) {
         fail(
@@ -4771,27 +5691,26 @@ const MAX_LOOP_BACK_EDGES = 1024;
         );
         return;
       }
-      if (kind === "br_table") {
-        // `certifyWasmLoops` always refuses a `br_table` loop back edge, so avoid cloning
-        // local snapshots for it.
-        loop.backEdges.push({
-          pc,
-          kind,
-          insn,
-          guardCmp: null,
-          guardNegated: false,
-          directCondLocal: -1,
-          backEdgeLocals: [],
-        });
-        return;
-      }
       if (!chargeSnapshotWork(branchLocals.length, insn, true)) {
         return;
       }
       let guardCmp: CmpMeta | null = null;
       let guardNegated = false;
       let directCondLocal = -1;
-      if (condVal !== null) {
+      const extraConjGuards: GuardAtom[] = [];
+      let disjGuards: GuardAtom[] | undefined = undefined;
+
+      const pushConj = (atom: GuardAtom): void => {
+        if (guardCmp === null && directCondLocal < 0 && kind !== "br_table") {
+          guardCmp = atom.guardCmp;
+          guardNegated = atom.guardNegated;
+          directCondLocal = atom.directCondLocal;
+        } else {
+          extraConjGuards.push(atom);
+        }
+      };
+
+      if (condVal !== null && kind !== "br_table") {
         // Require the branch guard comparison/local to still be fresh at the exact back-edge PC.
         if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
           guardCmp = condVal.cmp;
@@ -4804,29 +5723,105 @@ const MAX_LOOP_BACK_EDGES = 1024;
         ) {
           directCondLocal = condVal.localIdx;
         }
-      } else {
-        for (let ci = ctrlStack.length - 1; ci >= 0; ci--) {
-          const cf = ctrlStack[ci]!;
-          if (cf === target) break;
-          if (cf.opcode === 0x04 && (cf.ifCondCmp !== null || cf.ifCondLocal >= 0)) {
-            if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
-              guardCmp = cf.ifCondCmp;
+        if (condVal.compoundOp === "and" && condVal.compoundCmps !== undefined) {
+          for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
+            const c = condVal.compoundCmps[ci]!;
+            if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
+              pushConj({ guardCmp: c, guardNegated: false, directCondLocal: -1 });
             }
-            guardNegated = false;
-            if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
-              directCondLocal = cf.ifCondLocal;
-            }
-            break;
           }
-          if (cf.opcode === 0x05 && (cf.ifCondCmp !== null || cf.ifCondLocal >= 0)) {
-            if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
-              guardCmp = cf.ifCondCmp;
+        } else if (
+          condVal.compoundOp === "or" &&
+          condVal.compoundComplete === true &&
+          condVal.compoundCmps !== undefined &&
+          condVal.compoundCmps.length > 0
+        ) {
+          const dList: GuardAtom[] = [];
+          let allFresh = true;
+          for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
+            const c = condVal.compoundCmps[ci]!;
+            if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
+              dList.push({ guardCmp: c, guardNegated: false, directCondLocal: -1 });
+            } else {
+              allFresh = false;
+              break;
             }
-            guardNegated = true;
-            if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
-              directCondLocal = cf.ifCondLocal;
+          }
+          if (allFresh && dList.length > 0) {
+            disjGuards = dList;
+          }
+        }
+      }
+
+      // Collect ALL enclosing `if`/`else` guards between `target` and this back edge (conjunctive!).
+      for (let ci = ctrlStack.length - 1; ci >= 0; ci--) {
+        const cf = ctrlStack[ci]!;
+        if (cf === target) break;
+        if (cf.opcode === 0x04) {
+          if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
+            pushConj({ guardCmp: cf.ifCondCmp, guardNegated: false, directCondLocal: -1 });
+          } else if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
+            pushConj({ guardCmp: null, guardNegated: false, directCondLocal: cf.ifCondLocal });
+          }
+          if (cf.ifCondCompoundOp === "and" && cf.ifCondCompoundCmps !== null) {
+            for (let k = 0; k < cf.ifCondCompoundCmps.length; k++) {
+              const c = cf.ifCondCompoundCmps[k]!;
+              if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
+                pushConj({ guardCmp: c, guardNegated: false, directCondLocal: -1 });
+              }
             }
-            break;
+          } else if (
+            disjGuards === undefined &&
+            cf.ifCondCompoundOp === "or" &&
+            cf.ifCondCompoundComplete &&
+            cf.ifCondCompoundCmps !== null &&
+            cf.ifCondCompoundCmps.length > 0
+          ) {
+            const dList: GuardAtom[] = [];
+            let allFresh = true;
+            for (let k = 0; k < cf.ifCondCompoundCmps.length; k++) {
+              const c = cf.ifCondCompoundCmps[k]!;
+              if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
+                dList.push({ guardCmp: c, guardNegated: false, directCondLocal: -1 });
+              } else {
+                allFresh = false;
+                break;
+              }
+            }
+            if (allFresh && dList.length > 0) disjGuards = dList;
+          }
+        } else if (cf.opcode === 0x05) {
+          if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
+            pushConj({ guardCmp: cf.ifCondCmp, guardNegated: true, directCondLocal: -1 });
+          } else if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
+            pushConj({ guardCmp: null, guardNegated: true, directCondLocal: cf.ifCondLocal });
+          }
+          if (cf.ifCondCompoundOp === "or" && cf.ifCondCompoundCmps !== null) {
+            for (let k = 0; k < cf.ifCondCompoundCmps.length; k++) {
+              const c = cf.ifCondCompoundCmps[k]!;
+              if (cmpStillFresh(c, localVersions, lenLocalIdx)) {
+                pushConj({ guardCmp: c, guardNegated: true, directCondLocal: -1 });
+              }
+            }
+          } else if (
+            disjGuards === undefined &&
+            cf.ifCondCompoundOp === "and" &&
+            cf.ifCondCompoundComplete &&
+            cf.ifCondCompoundCmps !== null &&
+            cf.ifCondCompoundCmps.length > 0
+          ) {
+            const dList: GuardAtom[] = [];
+            let allFresh = true;
+            for (let k = 0; k < cf.ifCondCompoundCmps.length; k++) {
+              const c = cf.ifCondCompoundCmps[k]!;
+              if (cmpStillFresh(c, localVersions, lenLocalIdx)) {
+                dList.push({ guardCmp: c, guardNegated: true, directCondLocal: -1 });
+              } else {
+                allFresh = false;
+                break;
+              }
+            }
+            if (allFresh && dList.length > 0) disjGuards = dList;
           }
         }
       }
@@ -4837,6 +5832,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
         guardCmp,
         guardNegated,
         directCondLocal,
+        ...(extraConjGuards.length > 0 ? { extraConjGuards } : {}),
+        ...(disjGuards !== undefined ? { disjGuards } : {}),
         backEdgeLocals: branchLocals.map(cloneAbs),
       });
     };
@@ -4883,6 +5880,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         let ifCondCmp: CmpMeta | null = null;
         let ifCondCompoundOp: "and" | "or" | null = null;
         let ifCondCompoundCmps: readonly CmpMeta[] | null = null;
+        let ifCondCompoundComplete = false;
         let ifCondLocal = -1;
         let ifCondLocalVersion = -1;
         let loopIdx = -1;
@@ -4900,13 +5898,16 @@ const MAX_LOOP_BACK_EDGES = 1024;
             }
             if (condVal.compoundOp !== undefined && condVal.compoundCmps !== undefined) {
               const freshList: CmpMeta[] = [];
+              let allFresh = true;
               for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
                 const c = condVal.compoundCmps[ci]!;
                 if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) freshList.push(c);
+                else allFresh = false;
               }
               if (freshList.length > 0) {
                 ifCondCompoundOp = condVal.compoundOp;
                 ifCondCompoundCmps = freshList;
+                ifCondCompoundComplete = allFresh && condVal.compoundComplete === true;
               }
             }
             if (
@@ -4928,7 +5929,13 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 rhsIsLen: false,
                 lhsOffset: 0,
                 rhsOffset: 0,
-                alignGuard: { ...condVal.alignMask, eqZero: false },
+                alignGuard: {
+                  localIdx: condVal.alignMask.localIdx,
+                  localVersion: condVal.alignMask.localVersion,
+                  localOffset: condVal.alignMask.localOffset,
+                  align: condVal.alignMask.align,
+                  eqZero: false,
+                },
               };
             }
             if (
@@ -4953,9 +5960,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 rhsIsLen: false,
                 lhsOffset: 0,
                 rhsOffset: 0,
-                ...(condVal.kind === "len" ? { lhsLenBufIds: getLenBufIds(condVal) } : {}),
-                ...(lenLocalByBuf.length > 0 ? { lenVersions: snapshotLenVersions() } : {}),
               };
+              if (condVal.kind === "len") ifCondCmp.lhsLenBufIds = getLenBufIds(condVal);
+              if (lenLocalByBuf.length > 0) ifCondCmp.lenVersions = snapshotLenVersions();
             }
             applyCondRefinement(
               locals,
@@ -4972,7 +5979,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             activeAlignFacts.clear();
             loopIdx = loopHeaderToIdx.get(pc) ?? -1;
             if (loopIdx >= 0) {
-              if (pass === 1 && structByName.size > 0) {
+              if (pass > 0 && structByName.size > 0) {
                 if (loopInvalidatesAllStructs[loopIdx]) {
                   allStructsInvalidated = true;
                   activeStructStores.length = 0;
@@ -4992,7 +5999,15 @@ const MAX_LOOP_BACK_EDGES = 1024;
               const refined = loopEntryRefinements.get(loopIdx);
               const stepAlignMap = loopAlignStepByLoop[loopIdx]!;
               const preLoopRel = cloneRelState(relState, localVersions);
-              if (pass === 0 && loopHasBackEdgeCandidate[loopIdx] === true) {
+              const preLoopVersions = pass > 0 ? localVersions.slice() : null;
+              const preLoopEntries = pass > 0 ? new Map<number, AbsVal>() : null;
+              if (preLoopEntries !== null) {
+                mutated.forEach((mIdx) => {
+                  const mv = locals[mIdx];
+                  if (mv !== undefined) preLoopEntries.set(mIdx, cloneAbs(mv));
+                });
+              }
+              if (!isFinalPass && loopHasBackEdgeCandidate[loopIdx] === true) {
                 if (!chargeSnapshotWork(locals.length, insn, true)) break;
                 loopEntrySnapshots.set(loopIdx, locals.map(cloneAbs));
               }
@@ -5005,7 +6020,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   }
                 });
               });
-              const descMapForEntry = pass === 1 ? loopCertifiedDescending.get(loopIdx) : undefined;
+              const descMapForEntry = pass > 0 ? loopCertifiedDescending.get(loopIdx) : undefined;
               const descPreLo = descMapForEntry !== undefined ? new Map<number, number>() : null;
               if (descMapForEntry !== undefined && descPreLo !== null) {
                 descMapForEntry.forEach((_sr, rIdx) => {
@@ -5048,56 +6063,79 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 const ver = localVersions[lIdx] as number;
                 if (refined !== undefined && refined.has(lIdx)) {
                   const ref = refined.get(lIdx)!;
-                  const entryFitsHi = (cur.kind === "int" || cur.kind === "len") && cur.hi <= ref.hi;
-                  const entryFitsLo =
-                    ref.reqEntryLo === undefined ||
-                    ((cur.kind === "int" || cur.kind === "len") && cur.lo >= ref.reqEntryLo);
-                  let filteredRelMap: (number | null)[] | undefined = undefined;
-                  let entryFitsRel = true;
-                  if (ref.maxMinusLenByBuf !== undefined && ref.maxMinusLenByBuf.length > 0) {
-                    const kept: (number | null)[] = [];
-                    let anyKept = false;
-                    for (let bid = 0; bid < ref.maxMinusLenByBuf.length; bid++) {
-                      const rVal = ref.maxMinusLenByBuf[bid];
-                      if (rVal === undefined || rVal === null) {
-                        kept.push(null);
-                        continue;
-                      }
-                      const curRel = getMaxMinusLenForBuf(cur, bid);
-                      const ll = lenLocalByBuf[bid] ?? -1;
-                      const fitsThis =
-                        (curRel !== null && curRel <= rVal) ||
-                        (cur.hi === 0 && ll >= 0 && locals[ll] !== undefined && locals[ll]!.kind === "len" && locals[ll]!.lo >= -rVal);
-                      if (fitsThis) {
-                        kept.push(rVal);
-                        anyKept = true;
-                      } else {
-                        kept.push(null);
-                      }
+                  if (ref.isPtr === true) {
+                    const pBuf = ref.bufId ?? 0;
+                    const pLenLocal = lenLocalByBuf[pBuf] ?? (pBuf === 0 ? lenLocalIdx : -1);
+                    const entryFitsPtr =
+                      cur.kind === "ptr" &&
+                      (cur.bufId ?? 0) === pBuf &&
+                      cur.width === ref.width &&
+                      cur.hi <= ref.hi &&
+                      (ref.reqEntryLo === undefined || cur.lo >= ref.reqEntryLo) &&
+                      (ref.maxMinusLen === null ||
+                        (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
+                        (cur.hi === 0 &&
+                          pLenLocal >= 0 &&
+                          locals[pLenLocal] !== undefined &&
+                          locals[pLenLocal]!.kind === "len" &&
+                          locals[pLenLocal]!.lo >= -ref.maxMinusLen));
+                    if (entryFitsPtr) {
+                      const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
+                      locals[lIdx] = makePtr(entryLo, ref.hi, ref.maxMinusLen, lIdx, ver, ref.width, loopAlign, loopT32, loopT64, pBuf);
+                      return;
                     }
-                    if (anyKept) filteredRelMap = kept;
-                    const vMaxBound = ref.width === 64 ? SAFE_U64_MAX : U32_MAX;
-                    if (ref.hi >= vMaxBound && !anyKept) entryFitsRel = false;
                   } else {
-                    entryFitsRel =
-                      ref.maxMinusLen === null ||
-                      (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
-                      (cur.hi === 0 &&
-                        lenLocalIdx >= 0 &&
-                        locals[lenLocalIdx]!.kind === "len" &&
-                        locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
-                  }
-                  if (entryFitsHi && entryFitsLo && entryFitsRel) {
-                    const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
-                    const effRel0 =
-                      filteredRelMap !== undefined
-                        ? (filteredRelMap[0] ?? null)
-                        : ref.maxMinusLen;
-                    locals[lIdx] = withMaxMinusLenByBuf(
-                      makeIntW(ref.width, entryLo, ref.hi, effRel0, lIdx, 0, ver, loopAlign, loopT32, loopT64),
-                      filteredRelMap,
-                    );
-                    return;
+                    const entryFitsHi = (cur.kind === "int" || cur.kind === "len") && cur.hi <= ref.hi;
+                    const entryFitsLo =
+                      ref.reqEntryLo === undefined ||
+                      ((cur.kind === "int" || cur.kind === "len") && cur.lo >= ref.reqEntryLo);
+                    let filteredRelMap: (number | null)[] | undefined = undefined;
+                    let entryFitsRel = true;
+                    if (ref.maxMinusLenByBuf !== undefined && ref.maxMinusLenByBuf.length > 0) {
+                      const kept: (number | null)[] = [];
+                      let anyKept = false;
+                      for (let bid = 0; bid < ref.maxMinusLenByBuf.length; bid++) {
+                        const rVal = ref.maxMinusLenByBuf[bid];
+                        if (rVal === undefined || rVal === null) {
+                          kept.push(null);
+                          continue;
+                        }
+                        const curRel = getMaxMinusLenForBuf(cur, bid);
+                        const ll = lenLocalByBuf[bid] ?? -1;
+                        const fitsThis =
+                          (curRel !== null && curRel <= rVal) ||
+                          (cur.hi === 0 && ll >= 0 && locals[ll] !== undefined && locals[ll]!.kind === "len" && locals[ll]!.lo >= -rVal);
+                        if (fitsThis) {
+                          kept.push(rVal);
+                          anyKept = true;
+                        } else {
+                          kept.push(null);
+                        }
+                      }
+                      if (anyKept) filteredRelMap = kept;
+                      const vMaxBound = ref.width === 64 ? SAFE_U64_MAX : U32_MAX;
+                      if (ref.hi >= vMaxBound && !anyKept) entryFitsRel = false;
+                    } else {
+                      entryFitsRel =
+                        ref.maxMinusLen === null ||
+                        (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
+                        (cur.hi === 0 &&
+                          lenLocalIdx >= 0 &&
+                          locals[lenLocalIdx]!.kind === "len" &&
+                          locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
+                    }
+                    if (entryFitsHi && entryFitsLo && entryFitsRel) {
+                      const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
+                      const effRel0 =
+                        filteredRelMap !== undefined
+                          ? (filteredRelMap[0] ?? null)
+                          : ref.maxMinusLen;
+                      locals[lIdx] = withMaxMinusLenByBuf(
+                        makeIntW(ref.width, entryLo, ref.hi, effRel0, lIdx, 0, ver, loopAlign, loopT32, loopT64),
+                        filteredRelMap,
+                      );
+                      return;
+                    }
                   }
                 }
                 if (lt === VAL_I32) {
@@ -5112,21 +6150,121 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 }
               });
 
-              // Preserve loop-invariant relational facts and sound lockstep `p + r <= M` invariants.
+              // Preserve loop-invariant relational facts, sound lockstep `p + r <= M`,
+              // ascending 2-cursor dominance `j - i <= bound`, and lockstep `ptr` invariants.
               const nextRel = makeRelState();
               preLoopRel.diffUpper.forEach((df) => {
                 if (!mutated.has(df.a) && !mutated.has(df.b)) {
                   addDiffUpperFact(nextRel, df.a, df.b, df.bound, localVersions, false);
                 }
               });
-              const stepMap = pass === 1 ? loopStepSummaries.get(loopIdx) : undefined;
-              const descMap = pass === 1 ? loopCertifiedDescending.get(loopIdx) : undefined;
+              const stepMap = pass > 0 ? loopStepSummaries.get(loopIdx) : undefined;
+              const descMap = pass > 0 ? loopCertifiedDescending.get(loopIdx) : undefined;
+              const certListForLoop = pass > 0 ? loopCertifiedInductions.get(loopIdx) : undefined;
+              if (stepMap !== undefined && preLoopEntries !== null) {
+                // 1. Ascending two-cursor / single-base ptr lockstep: if `j` only steps upward by at most
+                //    `sj.totalStep` per iteration, `i` is a certified ascending IV with `ci.minStep >= sj.totalStep`,
+                //    and `j <= i + bound` holds on entry, then `j - i <= bound` holds at the loop header.
+                if (certListForLoop !== undefined) {
+                  for (let ci = 0; ci < certListForLoop.length; ci++) {
+                    const certI = certListForLoop[ci]!;
+                    if (certI.sign <= 0 || certI.hasInnerLoopStep || certI.isPtr) continue;
+                    const iIdx = certI.localIdx;
+                    const entryI = preLoopEntries.get(iIdx);
+                    const curI = locals[iIdx];
+                    if (entryI === undefined || curI === undefined) continue;
+                    if (entryI.kind !== "int" && entryI.kind !== "len") continue;
+                    const wrapMaxI = certI.width === 64 ? SAFE_U64_MAX : U32_MAX;
+                    if (
+                      entryI.hi > wrapMaxI - certI.totalStep ||
+                      certI.provenBoundMax === null ||
+                      certI.provenBoundMax > wrapMaxI - certI.totalStep
+                    ) {
+                      continue;
+                    }
+                    stepMap.forEach((sj, jIdx) => {
+                      if (jIdx === iIdx || sj.sign <= 0 || sj.hasInnerLoopStep || sj.width !== certI.width) return;
+                      if (certI.minStep < sj.totalStep) return;
+                      const entryJ = preLoopEntries.get(jIdx);
+                      if (entryJ === undefined) return;
+                      let entryBound: number | null = null;
+                      if (entryJ.kind === "ptr" && entryJ.lo === 0 && entryJ.hi === 0) {
+                        // `ptr` offset starts at 0, and `entryI.lo >= 0`, so `ptr_off - i <= 0`.
+                        entryBound = 0;
+                      } else if (entryJ.kind === "int" || entryJ.kind === "len") {
+                        const relB = preLoopVersions !== null ? getDiffUpper(preLoopRel, jIdx, iIdx, preLoopVersions) : null;
+                        if (relB !== null) entryBound = relB;
+                        if (entryJ.hi <= entryI.lo) {
+                          const directB = entryJ.hi - entryI.lo;
+                          if (entryBound === null || directB < entryBound) entryBound = directB;
+                        }
+                      }
+                      if (entryBound === null || entryBound > 0) return;
+                      if (entryJ.kind === "ptr") {
+                        const wrapMax = sj.width === 64 ? SAFE_U64_MAX : U32_MAX;
+                        if (
+                          ptrMaxMemBytes >= 0 &&
+                          ptrMaxMemBytes <= wrapMax - sj.totalStep &&
+                          (curI.kind === "int" || curI.kind === "len") &&
+                          curI.hi <= effectiveMaxInputBytes
+                        ) {
+                          const curJ = locals[jIdx]!;
+                          const jHi = curI.hi + entryBound >= 0 ? curI.hi + entryBound : 0;
+                          const jRel = curI.maxMinusLen !== null ? curI.maxMinusLen + entryBound : null;
+                          locals[jIdx] = makePtr(0, jHi, jRel, jIdx, localVersions[jIdx] as number, sj.width, curJ.alignMod, curJ.tnum32, curJ.tnum64);
+                          addDiffUpperFact(nextRel, jIdx, iIdx, entryBound, localVersions, false);
+                        }
+                      } else {
+                        addDiffUpperFact(nextRel, jIdx, iIdx, entryBound, localVersions, false);
+                      }
+                    });
+                  }
+                }
+
+                // 2. Single-base `ptr` lockstep with certified descending counter `rem` (`ptr_off + rem <= len`):
+                if (descMap !== undefined && lenLocalIdx >= 0) {
+                  stepMap.forEach((sp, pIdx) => {
+                    if (sp.sign <= 0 || sp.hasInnerLoopStep || sp.singleUncondPc < 0) return;
+                    const entryP = preLoopEntries.get(pIdx);
+                    if (entryP === undefined || entryP.kind !== "ptr" || entryP.lo !== 0 || entryP.hi !== 0) return;
+                    const wrapMax = sp.width === 64 ? SAFE_U64_MAX : U32_MAX;
+                    if (ptrMaxMemBytes < 0 || ptrMaxMemBytes > wrapMax - sp.totalStep) return;
+                    descMap.forEach((sr, rIdx) => {
+                      if (rIdx === pIdx || sr.singleUncondPc < 0 || sr.totalStep < sp.totalStep) return;
+                      const entryR = preLoopEntries.get(rIdx);
+                      if (entryR === undefined || entryR.width !== sp.width) return;
+                      const rStartsAtMostLen =
+                        entryR.kind === "len" ||
+                        (entryR.kind === "int" && entryR.maxMinusLen !== null && entryR.maxMinusLen <= 0);
+                      if (!rStartsAtMostLen) return;
+                      const topOk =
+                        sr.topGuardMinLo >= sr.totalStep &&
+                        sr.topGuardPc >= 0 &&
+                        sr.topGuardPc < sp.singleUncondPc &&
+                        sr.topGuardPc < sr.singleUncondPc;
+                      const preRLo = descPreLo !== null ? descPreLo.get(rIdx) : undefined;
+                      const botOk =
+                        sr.bottomGuardMinLo >= sr.totalStep &&
+                        preRLo !== undefined &&
+                        preRLo >= sr.totalStep;
+                      if (!topOk && !botOk) return;
+                      const curP = locals[pIdx]!;
+                      const curR = locals[rIdx]!;
+                      const rLo = curR.kind === "int" || curR.kind === "len" ? curR.lo : 0;
+                      const pHi = effectiveMaxInputBytes >= rLo ? effectiveMaxInputBytes - rLo : 0;
+                      locals[pIdx] = makePtr(0, pHi, -rLo, pIdx, localVersions[pIdx] as number, sp.width, curP.alignMod, curP.tnum32, curP.tnum64);
+                      addSumUpperFact(nextRel, pIdx, rIdx, effectiveMaxInputBytes, localVersions, null, false, true);
+                    });
+                  });
+                }
+              }
+
               preLoopRel.sumUpper.forEach((sf) => {
                 if (!mutated.has(sf.a) && !mutated.has(sf.b)) {
-                  addSumUpperFact(nextRel, sf.a, sf.b, sf.bound, localVersions, locals);
+                  addSumUpperFact(nextRel, sf.a, sf.b, sf.bound, localVersions, locals, true, sf.boundIsLen === true);
                   return;
                 }
-                if (stepMap === undefined || descMap === undefined) return;
+                if (stepMap === undefined || descMap === undefined || sf.boundIsLen === true) return;
                 const tryLockstep = (p: number, r: number): boolean => {
                   const sp = stepMap.get(p);
                   const sr = descMap.get(r);
@@ -5158,6 +6296,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   tryLockstep(sf.b, sf.a);
                 }
               });
+              tightenLocalsFromDiffUpper(nextRel, locals, localVersions);
+              tightenLocalsFromSumUpper(nextRel, locals, localVersions);
               relState = nextRel;
             }
           }
@@ -5184,8 +6324,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
           ifCondCmp,
           ifCondCompoundOp,
           ifCondCompoundCmps,
+          ifCondCompoundComplete,
           ifCondLocal,
           ifCondLocalVersion,
+          thenBranchedToLoop: false,
+          curArmBranchedToLoop: false,
           loopIdx,
           loopRestoreSums,
         });
@@ -5239,9 +6382,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
             if (sm !== undefined && sm !== null) {
               if (sm.aVer === frame.preIfVersions[sm.aLocal] && sm.bVer === frame.preIfVersions[sm.bLocal]) {
                 locals[i]!.sumMeta = {
-                  ...sm,
+                  aLocal: sm.aLocal,
                   aVer: localVersions[sm.aLocal] as number,
+                  bLocal: sm.bLocal,
                   bVer: localVersions[sm.bLocal] as number,
+                  noWrap: sm.noWrap,
                 };
               } else {
                 locals[i]!.sumMeta = null;
@@ -5270,8 +6415,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
           ifCondCmp: frame.ifCondCmp,
           ifCondCompoundOp: frame.ifCondCompoundOp,
           ifCondCompoundCmps: frame.ifCondCompoundCmps,
+          ifCondCompoundComplete: frame.ifCondCompoundComplete,
           ifCondLocal: frame.ifCondLocal,
           ifCondLocalVersion: frame.ifCondLocalVersion,
+          thenBranchedToLoop: frame.curArmBranchedToLoop,
+          curArmBranchedToLoop: false,
           loopIdx: -1,
           loopRestoreSums: null,
         });
@@ -5310,7 +6458,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (frame.thenEndLocals !== null) releaseSnapshotSlots(frame.thenEndLocals.length);
         if (frame.blockExitLocals !== null) releaseSnapshotSlots(frame.blockExitLocals.length);
         if (
-          pass === 0 &&
+          !isFinalPass &&
           frame.opcode === 0x03 &&
           frame.loopIdx >= 0 &&
           loopRanges[frame.loopIdx]!.backEdges.length === 0
@@ -5319,6 +6467,77 @@ const MAX_LOOP_BACK_EDGES = 1024;
           if (deadSnap !== undefined) {
             loopEntrySnapshots.delete(frame.loopIdx);
             releaseSnapshotSlots(deadSnap.length);
+          }
+        }
+        // Record dominating `if (cmp) br $exit` and `if (cmp) { ... } else { br $exit }` exit guards
+        // when directly inside an enclosing loop.
+        if (
+          !isFinalPass &&
+          !frame.entryUnreachable &&
+          ctrlStack.length > 0 &&
+          topCtrl().opcode === 0x03 &&
+          topCtrl().loopIdx >= 0
+        ) {
+          const parentLoop = loopRanges[topCtrl().loopIdx]!;
+          const recordIfExitGuard = (guardPc: number, negated: boolean): void => {
+            if (frame.ifCondCmp !== null || frame.ifCondLocal >= 0) {
+              parentLoop.exitGuards.push({
+                pc: guardPc,
+                guardCmp: frame.ifCondCmp,
+                guardNegated: negated,
+                directCondLocal: frame.ifCondLocal,
+              });
+            }
+            if (frame.ifCondCompoundCmps !== null && frame.ifCondCompoundCmps.length > 0) {
+              const conjOp = negated ? "or" : "and";
+              const disjOp = negated ? "and" : "or";
+              if (frame.ifCondCompoundOp === conjOp) {
+                for (let ci = 0; ci < frame.ifCondCompoundCmps.length; ci++) {
+                  parentLoop.exitGuards.push({
+                    pc: guardPc,
+                    guardCmp: frame.ifCondCompoundCmps[ci]!,
+                    guardNegated: negated,
+                    directCondLocal: -1,
+                  });
+                }
+              } else if (frame.ifCondCompoundOp === disjOp && frame.ifCondCompoundComplete) {
+                parentLoop.exitGuards.push({
+                  pc: guardPc,
+                  guardCmp: null,
+                  guardNegated: negated,
+                  directCondLocal: -1,
+                  disjGuards: frame.ifCondCompoundCmps.map((c): GuardAtom => ({
+                    guardCmp: c,
+                    guardNegated: negated,
+                    directCondLocal: -1,
+                  })),
+                });
+              }
+            }
+          };
+          if (
+            frame.opcode === 0x04 &&
+            frame.unreachable &&
+            frame.blockExitLocals === null &&
+            !frame.curArmBranchedToLoop
+          ) {
+            recordIfExitGuard(pc, true);
+          } else if (
+            frame.opcode === 0x05 &&
+            frame.unreachable &&
+            frame.blockExitLocals === null &&
+            frame.thenEndLocals !== null &&
+            !frame.curArmBranchedToLoop
+          ) {
+            recordIfExitGuard(frame.headerPc, false);
+          } else if (
+            frame.opcode === 0x05 &&
+            frame.thenEndLocals === null &&
+            frame.blockExitLocals === null &&
+            !frame.unreachable &&
+            !frame.thenBranchedToLoop
+          ) {
+            recordIfExitGuard(frame.headerPc, true);
           }
         }
 
@@ -5399,6 +6618,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           if (failure !== null) break;
 
           if (singleFallthrough) {
+            tightenLocalsFromDiffUpper(relState, locals, localVersions);
             tightenLocalsFromSumUpper(relState, locals, localVersions);
           } else if (merged !== null) {
             const finalMerged = merged as AbsVal[];
@@ -5416,6 +6636,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   verA: localVersions[f.a] as number,
                   verB: localVersions[f.b] as number,
                   bound: f.bound,
+                  ...(f.boundIsLen === true ? { boundIsLen: true } : {}),
                 });
               });
               (mergedRel as RelState).diffUpper.forEach((f, k) => {
@@ -5442,9 +6663,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 if (sm !== undefined && sm !== null) {
                   if (sm.aVer === frame.preIfVersions[sm.aLocal] && sm.bVer === frame.preIfVersions[sm.bLocal]) {
                     locals[i]!.sumMeta = {
-                      ...sm,
+                      aLocal: sm.aLocal,
                       aVer: localVersions[sm.aLocal] as number,
+                      bLocal: sm.bLocal,
                       bVer: localVersions[sm.bLocal] as number,
+                      noWrap: sm.noWrap,
                     };
                   } else {
                     locals[i]!.sumMeta = null;
@@ -5463,6 +6686,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 localVersions,
               );
             }
+            tightenLocalsFromDiffUpper(relState, locals, localVersions);
             tightenLocalsFromSumUpper(relState, locals, localVersions);
           } else {
             // Every path through this block diverged: enclosing frame becomes unreachable.
@@ -5532,20 +6756,30 @@ const MAX_LOOP_BACK_EDGES = 1024;
             rhsIsLen: false,
             lhsOffset: 0,
             rhsOffset: 0,
-            alignGuard: { ...condVal.alignMask, eqZero: false },
+            alignGuard: {
+              localIdx: condVal.alignMask.localIdx,
+              localVersion: condVal.alignMask.localVersion,
+              localOffset: condVal.alignMask.localOffset,
+              align: condVal.alignMask.align,
+              eqZero: false,
+            },
           };
         }
         let freshCompoundOp: "and" | "or" | null = null;
         let freshCompoundCmps: readonly CmpMeta[] | null = null;
+        let freshCompoundComplete = false;
         if (condVal.compoundOp !== undefined && condVal.compoundCmps !== undefined) {
           const list: CmpMeta[] = [];
+          let allFresh = true;
           for (let ci = 0; ci < condVal.compoundCmps.length; ci++) {
             const c = condVal.compoundCmps[ci]!;
             if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) list.push(c);
+            else allFresh = false;
           }
           if (list.length > 0) {
             freshCompoundOp = condVal.compoundOp;
             freshCompoundCmps = list;
+            freshCompoundComplete = allFresh && condVal.compoundComplete === true;
           }
         }
         const freshDirectLocal =
@@ -5555,11 +6789,18 @@ const MAX_LOOP_BACK_EDGES = 1024;
           condVal.localVersion === localVersions[condVal.localIdx]
             ? condVal.localIdx
             : -1;
-        const condForGuard: AbsVal = {
-          ...condVal,
-          cmp: freshCmp,
-          localIdx: freshDirectLocal,
-        };
+        const condForGuard: AbsVal = cloneAbs(condVal);
+        condForGuard.cmp = freshCmp;
+        condForGuard.localIdx = freshDirectLocal;
+        if (freshCompoundOp !== null && freshCompoundCmps !== null) {
+          condForGuard.compoundOp = freshCompoundOp;
+          condForGuard.compoundCmps = freshCompoundCmps;
+          condForGuard.compoundComplete = freshCompoundComplete;
+        } else {
+          condForGuard.compoundOp = undefined;
+          condForGuard.compoundCmps = undefined;
+          condForGuard.compoundComplete = undefined;
+        }
 
         if (!topCtrl().unreachable) {
           if (!chargeSnapshotWork(locals.length, insn, false)) break;
@@ -5587,14 +6828,16 @@ const MAX_LOOP_BACK_EDGES = 1024;
             joinIntoBlockExit(target, takenLocals, takenRel, localVersions, takenBrVals);
           }
 
-          if (pass === 0 && topCtrl().opcode === 0x03 && topCtrl().loopIdx >= 0 && targetIdx < ctrlStack.length - 1) {
+          if (!isFinalPass && topCtrl().opcode === 0x03 && topCtrl().loopIdx >= 0 && targetIdx < ctrlStack.length - 1) {
             const loop = loopRanges[topCtrl().loopIdx]!;
-            loop.exitGuards.push({
-              pc,
-              guardCmp: freshCmp,
-              guardNegated: true,
-              directCondLocal: freshDirectLocal,
-            });
+            if (freshCmp !== null || freshDirectLocal >= 0) {
+              loop.exitGuards.push({
+                pc,
+                guardCmp: freshCmp,
+                guardNegated: true,
+                directCondLocal: freshDirectLocal,
+              });
+            }
             if (freshCompoundOp === "or" && freshCompoundCmps !== null) {
               for (let ci = 0; ci < freshCompoundCmps.length; ci++) {
                 loop.exitGuards.push({
@@ -5604,6 +6847,18 @@ const MAX_LOOP_BACK_EDGES = 1024;
                   directCondLocal: -1,
                 });
               }
+            } else if (freshCompoundOp === "and" && freshCompoundComplete && freshCompoundCmps !== null) {
+              loop.exitGuards.push({
+                pc,
+                guardCmp: null,
+                guardNegated: true,
+                directCondLocal: -1,
+                disjGuards: freshCompoundCmps.map((c): GuardAtom => ({
+                  guardCmp: c,
+                  guardNegated: true,
+                  directCondLocal: -1,
+                })),
+              });
             }
           }
         }
@@ -5761,7 +7016,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (calleeMayWrite || !callee.pure || callee.isImport === true) {
           invalidateAllStructs();
         }
-        if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
+        if (isFinalPass && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
           const impErr = checkImportedCalleeMemory(
             callee,
             argVals,
@@ -5788,7 +7043,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           writesMemory = true;
           invalidateAllStructs();
           dropAllStructPtrs();
-          if (pass === 1 && !chargeCalleeGrow(calleeGrowMap, insn, `callee ${String(calleeIdx)}`)) {
+          if (isFinalPass && !chargeCalleeGrow(calleeGrowMap, insn, `callee ${String(calleeIdx)}`)) {
             break;
           }
         }
@@ -5967,7 +7222,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           if (calleeMayWriteConst || !callee.pure || callee.isImport === true) {
             invalidateAllStructs();
           }
-          if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
+          if (isFinalPass && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
             const impErr = checkImportedCalleeMemory(
               callee,
               argVals,
@@ -6061,7 +7316,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
               if (calleeMayWriteDyn || !callee.pure || callee.isImport === true) {
                 invalidateAllStructs();
               }
-              if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
+              if (isFinalPass && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
                 const impErr = checkImportedCalleeMemory(
                   callee,
                   argVals,
@@ -6098,7 +7353,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           writesMemory = true;
           invalidateAllStructs();
           dropAllStructPtrs();
-          if (pass === 1 && !chargeCalleeGrow(maxIndirectGrowByMem, insn, "call_indirect target")) {
+          if (isFinalPass && !chargeCalleeGrow(maxIndirectGrowByMem, insn, "call_indirect target")) {
             break;
           }
         }
@@ -6312,7 +7567,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           const idxVal = popExpect(VAL_I32, insn);
           if (failure !== null) break;
           const tblErr = checkTableAccess(idxVal, tbl.min, insn);
-          if (tblErr !== null && pass === 1) {
+          if (tblErr !== null && isFinalPass) {
             failure = tblErr;
             break;
           }
@@ -6326,7 +7581,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           const idxVal = popExpect(VAL_I32, insn);
           if (failure !== null) break;
           const tblErr = checkTableAccess(idxVal, tbl.min, insn);
-          if (tblErr !== null && pass === 1) {
+          if (tblErr !== null && isFinalPass) {
             failure = tblErr;
             break;
           }
@@ -6386,7 +7641,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           effectiveMaxLenByBuf,
           effectivePtrRegionByBuf,
         );
-        if (memErr !== null && pass === 1) {
+        if (memErr !== null && isFinalPass) {
           failure = memErr;
           break;
         }
@@ -6519,7 +7774,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         }
         const deltaVal = popExpect(thisMemAddrType, insn);
         if (failure !== null) break;
-        if (pass === 1) {
+        if (isFinalPass) {
           if (!mem.hasExplicitMax || mem.maxPages > profile.memory.maxPages) {
             fail(
               "memory-grow-unbounded",
@@ -6594,24 +7849,62 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (!topCtrl().unreachable) {
           const negateOneCmp = (c: CmpMeta): CmpMeta | null => {
             if (!cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) return null;
-            const flippedAg =
+            const flippedAg: AlignGuardMeta | null =
               c.alignGuard !== undefined && c.alignGuard !== null
-                ? { ...c.alignGuard, eqZero: !c.alignGuard.eqZero }
+                ? {
+                    localIdx: c.alignGuard.localIdx,
+                    localVersion: c.alignGuard.localVersion,
+                    localOffset: c.alignGuard.localOffset,
+                    align: c.alignGuard.align,
+                    eqZero: !c.alignGuard.eqZero,
+                  }
                 : null;
+            const buildNeg = (nextOp: number, nextRhsConst: number | null): CmpMeta => {
+              const out: CmpMeta = {
+                op: nextOp,
+                width: c.width,
+                lhsLocal: c.lhsLocal,
+                rhsLocal: c.rhsLocal,
+                lhsVersion: c.lhsVersion,
+                rhsVersion: c.rhsVersion,
+                lenVersion: c.lenVersion,
+                rhsConst: nextRhsConst,
+                rhsIsLen: c.rhsIsLen,
+                lhsConst: c.lhsConst,
+                lhsIsLen: c.lhsIsLen,
+                lhsOffset: c.lhsOffset,
+                rhsOffset: c.rhsOffset,
+                alignGuard: flippedAg,
+                lhsSumMeta: c.lhsSumMeta,
+                rhsSumMeta: c.rhsSumMeta,
+                lhsSubFromMeta: c.lhsSubFromMeta,
+                rhsSubFromMeta: c.rhsSubFromMeta,
+              };
+              if (c.lhsLenBufIds !== undefined) out.lhsLenBufIds = c.lhsLenBufIds;
+              if (c.rhsLenBufIds !== undefined) out.rhsLenBufIds = c.rhsLenBufIds;
+              if (c.lenVersions !== undefined) out.lenVersions = c.lenVersions;
+              return out;
+            };
             if (c.op === 0x45) {
-              return { ...c, op: 0x47, rhsConst: 0, alignGuard: flippedAg };
+              return buildNeg(0x47, 0);
             }
             if (c.op >= 0x46 && c.op <= 0x4f) {
-              return { ...c, op: negateCmpOp(c.op), alignGuard: flippedAg };
+              return buildNeg(negateCmpOp(c.op), c.rhsConst);
             }
             return null;
           };
           const ag: AlignGuardMeta | null =
             v.alignMask !== null && v.alignMask.localVersion === localVersions[v.alignMask.localIdx]
-              ? { ...v.alignMask, eqZero: true }
+              ? {
+                  localIdx: v.alignMask.localIdx,
+                  localVersion: v.alignMask.localVersion,
+                  localOffset: v.alignMask.localOffset,
+                  align: v.alignMask.align,
+                  eqZero: true,
+                }
               : null;
           if (v.localIdx >= 0 && v.localOffset === 0 && v.localVersion === localVersions[v.localIdx]) {
-            res.cmp = {
+            const cmp0: CmpMeta = {
               op: 0x45,
               width: 32,
               lhsLocal: v.localIdx,
@@ -6625,10 +7918,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
               lhsIsLen: v.kind === "len",
               lhsOffset: 0,
               rhsOffset: 0,
-              ...(v.kind === "len" ? { lhsLenBufIds: getLenBufIds(v) } : {}),
-              ...(lenLocalByBuf.length > 0 ? { lenVersions: snapshotLenVersions() } : {}),
               alignGuard: ag,
             };
+            if (v.kind === "len") cmp0.lhsLenBufIds = getLenBufIds(v);
+            if (lenLocalByBuf.length > 0) cmp0.lenVersions = snapshotLenVersions();
+            res.cmp = cmp0;
           } else if (v.cmp !== null) {
             const neg = negateOneCmp(v.cmp);
             if (neg !== null) res.cmp = neg;
@@ -6646,6 +7940,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             if (allOk && negList.length > 0) {
               res.compoundOp = v.compoundOp === "or" ? "and" : "or";
               res.compoundCmps = negList;
+              res.compoundComplete = v.compoundComplete === true;
             }
           } else if (ag !== null) {
             res.cmp = {
@@ -6682,9 +7977,21 @@ const MAX_LOOP_BACK_EDGES = 1024;
           let ag: AlignGuardMeta | null = null;
           if (op === 0x46 || op === 0x47) {
             if (lhs.alignMask !== null && rhsConst === 0 && lhs.alignMask.localVersion === localVersions[lhs.alignMask.localIdx]) {
-              ag = { ...lhs.alignMask, eqZero: op === 0x46 };
+              ag = {
+                localIdx: lhs.alignMask.localIdx,
+                localVersion: lhs.alignMask.localVersion,
+                localOffset: lhs.alignMask.localOffset,
+                align: lhs.alignMask.align,
+                eqZero: op === 0x46,
+              };
             } else if (rhs.alignMask !== null && lhsConst === 0 && rhs.alignMask.localVersion === localVersions[rhs.alignMask.localIdx]) {
-              ag = { ...rhs.alignMask, eqZero: op === 0x46 };
+              ag = {
+                localIdx: rhs.alignMask.localIdx,
+                localVersion: rhs.alignMask.localVersion,
+                localOffset: rhs.alignMask.localOffset,
+                align: rhs.alignMask.align,
+                eqZero: op === 0x46,
+              };
             }
           }
           const lhsSumMeta =
@@ -6713,7 +8020,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             localVersions[rhs.subFromMeta.subLocal] === rhs.subFromMeta.subVer
               ? rhs.subFromMeta
               : null;
-          res.cmp = {
+          const cmp32: CmpMeta = {
             op,
             width: 32,
             lhsLocal: lhsLoc,
@@ -6727,15 +8034,16 @@ const MAX_LOOP_BACK_EDGES = 1024;
             rhsIsLen: rhs.kind === "len",
             lhsOffset: lhsFresh ? lhs.localOffset : 0,
             rhsOffset: rhsFresh ? rhs.localOffset : 0,
-            ...(lhs.kind === "len" ? { lhsLenBufIds: getLenBufIds(lhs) } : {}),
-            ...(rhs.kind === "len" ? { rhsLenBufIds: getLenBufIds(rhs) } : {}),
-            ...(lenLocalByBuf.length > 0 ? { lenVersions: snapshotLenVersions() } : {}),
             alignGuard: ag,
             lhsSumMeta,
             rhsSumMeta,
             lhsSubFromMeta,
             rhsSubFromMeta,
           };
+          if (lhs.kind === "len") cmp32.lhsLenBufIds = getLenBufIds(lhs);
+          if (rhs.kind === "len") cmp32.rhsLenBufIds = getLenBufIds(rhs);
+          if (lenLocalByBuf.length > 0) cmp32.lenVersions = snapshotLenVersions();
+          res.cmp = cmp32;
         }
         push(VAL_I32, res, insn);
       } else if (op === 0x50) {
@@ -6745,10 +8053,16 @@ const MAX_LOOP_BACK_EDGES = 1024;
         if (!topCtrl().unreachable) {
           const ag: AlignGuardMeta | null =
             v.alignMask !== null && v.alignMask.localVersion === localVersions[v.alignMask.localIdx]
-              ? { ...v.alignMask, eqZero: true }
+              ? {
+                  localIdx: v.alignMask.localIdx,
+                  localVersion: v.alignMask.localVersion,
+                  localOffset: v.alignMask.localOffset,
+                  align: v.alignMask.align,
+                  eqZero: true,
+                }
               : null;
           if (v.localIdx >= 0 && v.localOffset === 0 && v.localVersion === localVersions[v.localIdx]) {
-            res.cmp = {
+            const cmp64z: CmpMeta = {
               op: 0x45,
               width: 64,
               lhsLocal: v.localIdx,
@@ -6762,10 +8076,11 @@ const MAX_LOOP_BACK_EDGES = 1024;
               lhsIsLen: v.kind === "len",
               lhsOffset: 0,
               rhsOffset: 0,
-              ...(v.kind === "len" ? { lhsLenBufIds: getLenBufIds(v) } : {}),
-              ...(lenLocalByBuf.length > 0 ? { lenVersions: snapshotLenVersions() } : {}),
               alignGuard: ag,
             };
+            if (v.kind === "len") cmp64z.lhsLenBufIds = getLenBufIds(v);
+            if (lenLocalByBuf.length > 0) cmp64z.lenVersions = snapshotLenVersions();
+            res.cmp = cmp64z;
           } else if (ag !== null) {
             res.cmp = {
               op: 0x45,
@@ -6801,12 +8116,24 @@ const MAX_LOOP_BACK_EDGES = 1024;
           let ag: AlignGuardMeta | null = null;
           if (op === 0x51 || op === 0x52) {
             if (lhs.alignMask !== null && rhsConst === 0 && lhs.alignMask.localVersion === localVersions[lhs.alignMask.localIdx]) {
-              ag = { ...lhs.alignMask, eqZero: op === 0x51 };
+              ag = {
+                localIdx: lhs.alignMask.localIdx,
+                localVersion: lhs.alignMask.localVersion,
+                localOffset: lhs.alignMask.localOffset,
+                align: lhs.alignMask.align,
+                eqZero: op === 0x51,
+              };
             } else if (rhs.alignMask !== null && lhsConst === 0 && rhs.alignMask.localVersion === localVersions[rhs.alignMask.localIdx]) {
-              ag = { ...rhs.alignMask, eqZero: op === 0x51 };
+              ag = {
+                localIdx: rhs.alignMask.localIdx,
+                localVersion: rhs.alignMask.localVersion,
+                localOffset: rhs.alignMask.localOffset,
+                align: rhs.alignMask.align,
+                eqZero: op === 0x51,
+              };
             }
           }
-          res.cmp = {
+          const cmp64: CmpMeta = {
             op: op - 11,
             width: 64,
             lhsLocal: lhsLoc,
@@ -6820,11 +8147,12 @@ const MAX_LOOP_BACK_EDGES = 1024;
             rhsIsLen: rhs.kind === "len",
             lhsOffset: lhsFresh ? lhs.localOffset : 0,
             rhsOffset: rhsFresh ? rhs.localOffset : 0,
-            ...(lhs.kind === "len" ? { lhsLenBufIds: getLenBufIds(lhs) } : {}),
-            ...(rhs.kind === "len" ? { rhsLenBufIds: getLenBufIds(rhs) } : {}),
-            ...(lenLocalByBuf.length > 0 ? { lenVersions: snapshotLenVersions() } : {}),
             alignGuard: ag,
           };
+          if (lhs.kind === "len") cmp64.lhsLenBufIds = getLenBufIds(lhs);
+          if (rhs.kind === "len") cmp64.rhsLenBufIds = getLenBufIds(rhs);
+          if (lenLocalByBuf.length > 0) cmp64.lenVersions = snapshotLenVersions();
+          res.cmp = cmp64;
         }
         push(VAL_I32, res, insn);
       } else if (op >= 0x5b && op <= 0x60) {
@@ -6842,7 +8170,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         const rhs = popExpect(VAL_I32, insn);
         const lhs = popExpect(VAL_I32, insn);
         if (failure !== null) break;
-        if (isStrictKernel && pass === 1 && !topCtrl().unreachable) {
+        if (isStrictKernel && isFinalPass && !topCtrl().unreachable) {
           if ((op === 0x6e || op === 0x70) && !isDivU32NonTrapping(rhs)) {
             fail(
               "trapping-op-disallowed",
@@ -6875,29 +8203,33 @@ const MAX_LOOP_BACK_EDGES = 1024;
           if (!topCtrl().unreachable) {
             const wantOp: "and" | "or" = op === 0x71 ? "and" : "or";
             const terms: CmpMeta[] = [];
-            const collectTerms = (side: AbsVal): boolean => {
+            const collectTerms = (side: AbsVal): { added: boolean; complete: boolean } => {
               if (side.cmp !== null && cmpStillFresh(side.cmp, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
                 terms.push(side.cmp);
-                return true;
+                return { added: true, complete: true };
               }
               if (side.compoundOp === wantOp && side.compoundCmps !== undefined && side.compoundCmps.length > 0) {
                 let added = false;
+                let allFresh = true;
                 for (let ci = 0; ci < side.compoundCmps.length; ci++) {
                   const c = side.compoundCmps[ci]!;
                   if (cmpStillFresh(c, localVersions, lenLocalIdx, effectiveLenLocalByBuf)) {
                     terms.push(c);
                     added = true;
+                  } else {
+                    allFresh = false;
                   }
                 }
-                return added;
+                return { added, complete: added && allFresh && side.compoundComplete === true };
               }
-              return false;
+              return { added: false, complete: false };
             };
-            const lHas = collectTerms(lhs);
-            const rHas = collectTerms(rhs);
-            if (lHas && rHas && terms.length <= MAX_COMPOUND_CMPS) {
+            const lRes = collectTerms(lhs);
+            const rRes = collectTerms(rhs);
+            if ((lRes.added || rRes.added) && terms.length <= MAX_COMPOUND_CMPS) {
               out.compoundOp = wantOp;
               out.compoundCmps = terms;
+              out.compoundComplete = lRes.complete && rRes.complete;
             }
           }
         }
@@ -6913,7 +8245,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         const rhs = popExpect(VAL_I64, insn);
         const lhs = popExpect(VAL_I64, insn);
         if (failure !== null) break;
-        if (isStrictKernel && pass === 1 && !topCtrl().unreachable) {
+        if (isStrictKernel && isFinalPass && !topCtrl().unreachable) {
           if ((op === 0x80 || op === 0x82) && !isDivU64NonTrapping(rhs)) {
             fail(
               "trapping-op-disallowed",
@@ -7116,7 +8448,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             invalidateAllWritableStructs();
           }
           memOpCount += 1;
-          if (pass === 1) {
+          if (isFinalPass) {
             const dstSubSpan = maxPossibleMemBytes(dstMem, allowMemoryGrow);
             const e1 = checkBulkMemoryRange(
               dstVal,
@@ -7182,7 +8514,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             invalidateAllWritableStructs();
           }
           memOpCount += 1;
-          if (pass === 1) {
+          if (isFinalPass) {
             const e1 = checkBulkMemoryRange(
               dstVal,
               nVal,
@@ -7321,7 +8653,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             effectiveMaxLenByBuf,
             effectivePtrRegionByBuf,
           );
-          if (memErr !== null && pass === 1) {
+          if (memErr !== null && isFinalPass) {
             failure = memErr;
             break;
           }
@@ -7497,7 +8829,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           const countVal = popExpect(VAL_I32, insn);
           const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
-          if (pass === 1) {
+          if (isFinalPass) {
             const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1, curLenLoMap, effectiveMaxLenByBuf, effectivePtrRegionByBuf);
             if (memErr !== null) {
               failure = memErr;
@@ -7524,7 +8856,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           popExpect(isWait64 ? VAL_I64 : VAL_I32, insn);
           const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
-          if (pass === 1) {
+          if (isFinalPass) {
             if (mem.isShared !== true) {
               fail("unshared-atomic-wait", `${insn.mnemonic} traps unconditionally on unshared linear memory ${String(memIdx)}`, insn, "atomic-wait");
               break;
@@ -7605,7 +8937,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           }
           const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
-          if (pass === 1) {
+          if (isFinalPass) {
             const memErr = checkMemoryAccess(addrVal, memOffset, width, mem.minBytes, effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1, curLenLoMap, effectiveMaxLenByBuf, effectivePtrRegionByBuf);
             if (memErr !== null) {
               failure = memErr;
@@ -7650,44 +8982,48 @@ const MAX_LOOP_BACK_EDGES = 1024;
       break;
     }
 
-    if (pass === 0) {
-      if (directCalls.length > 0 && callCtx !== null && prebuiltCalleeMap === null) {
-        const adj = new Map<number, readonly number[]>();
-        adj.set(callCtx.selfIndex, directCalls);
-        for (let i = 0; i < callCtx.callees.length; i++) {
-          const c = callCtx.callees[i]!;
-          adj.set(c.index, c.index === callCtx.selfIndex ? directCalls : c.calls);
+    if (!isFinalPass) {
+      if (pass === 0) {
+        if (directCalls.length > 0 && callCtx !== null && prebuiltCalleeMap === null) {
+          const adj = new Map<number, readonly number[]>();
+          adj.set(callCtx.selfIndex, directCalls);
+          for (let i = 0; i < callCtx.callees.length; i++) {
+            const c = callCtx.callees[i]!;
+            adj.set(c.index, c.index === callCtx.selfIndex ? directCalls : c.calls);
+          }
+          const callErr = checkWasmCallGraphAcyclic(callCtx.selfIndex, adj, profile.maxCallDepth);
+          if (callErr !== null) {
+            finalFailure = callErr;
+            break;
+          }
         }
-        const callErr = checkWasmCallGraphAcyclic(callCtx.selfIndex, adj, profile.maxCallDepth);
-        if (callErr !== null) {
-          finalFailure = callErr;
+
+        loopCertifiedInductions.clear();
+        loopStepSummaries.clear();
+        loopCertifiedDescending.clear();
+        const loopErr = certifyWasmLoops(
+          insns,
+          loopRanges,
+          loopMutatedLocals,
+          localTypes,
+          lenLocalIdx,
+          effectiveMaxInputBytes,
+          maxLoopUpperBound64,
+          ptrMaxMemBytes,
+          loopEntrySnapshots,
+          loopCertifiedInductions,
+          loopStepSummaries,
+          callCtx !== null ? callCtx.selfIndex : -1,
+          waiverChecker,
+          waivedOut,
+          bodyWorkBudget,
+          effectiveLenLocalByBuf,
+          effectiveMaxLenByBuf,
+        );
+        if (loopErr !== null) {
+          finalFailure = loopErr;
           break;
         }
-      }
-
-      const certifiedInductions = new Map<number, CertifiedInduction[]>();
-      loopStepSummaries.clear();
-      loopCertifiedDescending.clear();
-      const loopErr = certifyWasmLoops(
-        insns,
-        loopRanges,
-        localTypes,
-        lenLocalIdx,
-        effectiveMaxInputBytes,
-        maxLoopUpperBound64,
-        loopEntrySnapshots,
-        certifiedInductions,
-        loopStepSummaries,
-        callCtx !== null ? callCtx.selfIndex : -1,
-        waiverChecker,
-        waivedOut,
-        bodyWorkBudget,
-        effectiveLenLocalByBuf,
-        effectiveMaxLenByBuf,
-      );
-      if (loopErr !== null) {
-        finalFailure = loopErr;
-        break;
       }
 
       const chargeRefinementBudget = (cost: number, insn: WasmInsn): boolean => {
@@ -7705,15 +9041,45 @@ const MAX_LOOP_BACK_EDGES = 1024;
         return true;
       };
 
+      const refEqual = (a: LoopEntryRef | undefined, b: LoopEntryRef | undefined): boolean => {
+        if (a === undefined && b === undefined) return true;
+        if (a === undefined || b === undefined) return false;
+        return (
+          a.width === b.width &&
+          a.lo === b.lo &&
+          a.hi === b.hi &&
+          a.maxMinusLen === b.maxMinusLen &&
+          a.sign === b.sign &&
+          (a.isPtr === true) === (b.isPtr === true) &&
+          (a.bufId ?? 0) === (b.bufId ?? 0) &&
+          a.reqEntryLo === b.reqEntryLo &&
+          ((a.maxMinusLenByBuf === undefined && b.maxMinusLenByBuf === undefined) ||
+            (a.maxMinusLenByBuf !== undefined &&
+              b.maxMinusLenByBuf !== undefined &&
+              a.maxMinusLenByBuf.length === b.maxMinusLenByBuf.length &&
+              a.maxMinusLenByBuf.every((v, idx) => v === b.maxMinusLenByBuf![idx])))
+        );
+      };
+
+      let refinementsChanged = false;
+      let anyPtrSeeded = false;
+      let hasNestedActiveLoops = false;
+      let anyLoopHasMultiCursor = false;
+
       for (let li = 0; li < loopRanges.length && finalFailure === null; li++) {
         const loop = loopRanges[li]!;
         if (loop.backEdges.length === 0) continue;
-        const certList = certifiedInductions.get(li);
+        if (loop.ctrlDepth > 1) hasNestedActiveLoops = true;
+        const certList = loopCertifiedInductions.get(li);
         if (certList === undefined || certList.length === 0) continue;
+        if (certList.length >= 2 || loopMutatedLocals[li]!.size >= 2) {
+          anyLoopHasMultiCursor = true;
+        }
         const hdrInsn = insns[loop.headerPc] as WasmInsn;
         const entrySnap = loopEntrySnapshots.get(li) ?? null;
+        const prevRefMap = loopEntryRefinements.get(li);
 
-        const makeLoopScratch = (backEdgeLocals: readonly AbsVal[]): AbsVal[] => {
+        const makeLoopScratch = (backEdgeLocals: readonly AbsVal[], resetTargetLocal: number = -1): AbsVal[] => {
           const scratch: AbsVal[] = [];
           for (let k = 0; k < localTypes.length; k++) {
             const existing = backEdgeLocals[k];
@@ -7729,7 +9095,27 @@ const MAX_LOOP_BACK_EDGES = 1024;
               );
             } else if (loopMutatedLocals[li]!.has(k)) {
               const lt = localTypes[k] as number;
-              scratch.push(lt === VAL_I32 ? makeInt(0, U32_MAX, null, k, 0) : defaultAbsForType(lt, k, 0));
+              const prevK = pass > 0 && k !== resetTargetLocal ? prevRefMap?.get(k) : undefined;
+              const entryK = entrySnap !== null ? entrySnap[k] : undefined;
+              if (prevK !== undefined) {
+                if (prevK.isPtr === true) {
+                  scratch.push(
+                    makePtr(prevK.lo, prevK.hi, prevK.maxMinusLen, k, 0, prevK.width, 1, undefined, undefined, prevK.bufId ?? 0),
+                  );
+                } else {
+                  scratch.push(
+                    withMaxMinusLenByBuf(
+                      makeIntW(prevK.width, prevK.lo, prevK.hi, prevK.maxMinusLen, k, 0, 0),
+                      prevK.maxMinusLenByBuf,
+                    ),
+                  );
+                }
+              } else if (entryK !== undefined && entryK.kind === "ptr") {
+                const maxB = entryK.width === 64 ? SAFE_U64_MAX : U32_MAX;
+                scratch.push(makePtr(entryK.lo, maxB, null, k, 0, entryK.width, 1, undefined, undefined, entryK.bufId ?? 0));
+              } else {
+                scratch.push(lt === VAL_I32 ? makeInt(0, U32_MAX, null, k, 0) : defaultAbsForType(lt, k, 0));
+              }
             } else if (existing !== undefined) {
               scratch.push(cloneAbs(existing));
             } else {
@@ -7741,7 +9127,14 @@ const MAX_LOOP_BACK_EDGES = 1024;
 
         // Precompute exit-guard refinements ONCE per loop across all certified counters using a
         // single joined scratch state, charging every build and guard evaluation to `bodyWorkBudget`.
-        type ExitGuardFact = { pc: number; lo: number; hi: number; isInt: boolean };
+        type ExitGuardFact = {
+          pc: number;
+          lo: number;
+          hi: number;
+          maxMinusLen: number | null;
+          isInt: boolean;
+          isPtr: boolean;
+        };
         const egFactsByLocal = new Map<number, ExitGuardFact[]>();
         const pushEgFact = (loc: number, fact: ExitGuardFact): void => {
           let list = egFactsByLocal.get(loc);
@@ -7811,19 +9204,34 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 null,
                 null,
                 null,
+                ptrMaxMemBytes,
                 effectiveLenLocalByBuf,
                 effectiveMaxLenByBuf,
               );
               if (lhs >= 0 && lhs < workScratch.length) {
                 const sv = workScratch[lhs]!;
-                if (sv.kind === "int" || sv.kind === "len") {
-                  pushEgFact(lhs, { pc: eg.pc, lo: sv.lo, hi: sv.hi, isInt: sv.kind === "int" });
+                if (sv.kind === "int" || sv.kind === "len" || sv.kind === "ptr") {
+                  pushEgFact(lhs, {
+                    pc: eg.pc,
+                    lo: sv.lo,
+                    hi: sv.hi,
+                    maxMinusLen: sv.maxMinusLen,
+                    isInt: sv.kind === "int",
+                    isPtr: sv.kind === "ptr",
+                  });
                 }
               }
               if (rhs >= 0 && rhs < workScratch.length && rhs !== lhs) {
                 const sv = workScratch[rhs]!;
-                if (sv.kind === "int" || sv.kind === "len") {
-                  pushEgFact(rhs, { pc: eg.pc, lo: sv.lo, hi: sv.hi, isInt: sv.kind === "int" });
+                if (sv.kind === "int" || sv.kind === "len" || sv.kind === "ptr") {
+                  pushEgFact(rhs, {
+                    pc: eg.pc,
+                    lo: sv.lo,
+                    hi: sv.hi,
+                    maxMinusLen: sv.maxMinusLen,
+                    isInt: sv.kind === "int",
+                    isPtr: sv.kind === "ptr",
+                  });
                 }
               }
               if (!touchesAllZeroLocals) {
@@ -7831,57 +9239,167 @@ const MAX_LOOP_BACK_EDGES = 1024;
                 if (origRhs !== undefined) workScratch[rhs] = origRhs;
                 if (origAg !== undefined) workScratch[agLoc] = origAg;
               }
+            } else if (eg.disjGuards !== undefined && eg.disjGuards.length > 0) {
+              // Join refinements across all disjuncts of a complete disjunctive exit guard.
+              const touchedLocals = new Set<number>();
+              for (let di = 0; di < eg.disjGuards.length; di++) {
+                const da = eg.disjGuards[di]!;
+                if (da.guardCmp !== null) {
+                  if (da.guardCmp.lhsLocal >= 0) touchedLocals.add(da.guardCmp.lhsLocal);
+                  if (da.guardCmp.rhsLocal >= 0) touchedLocals.add(da.guardCmp.rhsLocal);
+                }
+              }
+              if (touchedLocals.size > 0) {
+                if (!chargeRefinementBudget(eg.disjGuards.length * localTypes.length, hdrInsn)) break;
+                const joinedByLoc = new Map<number, AbsVal>();
+                for (let di = 0; di < eg.disjGuards.length; di++) {
+                  const da = eg.disjGuards[di]!;
+                  const dScratch = joinedScratch.map(cloneAbs);
+                  if (da.guardCmp !== null) {
+                    refineLocalsFromCmp(
+                      dScratch,
+                      da.guardCmp,
+                      !da.guardNegated,
+                      lenLocalIdx,
+                      effectiveMaxInputBytes,
+                      null,
+                      true,
+                      null,
+                      null,
+                      null,
+                      ptrMaxMemBytes,
+                      effectiveLenLocalByBuf,
+                      effectiveMaxLenByBuf,
+                    );
+                  }
+                  touchedLocals.forEach((loc) => {
+                    if (loc >= 0 && loc < dScratch.length) {
+                      const prev = joinedByLoc.get(loc);
+                      joinedByLoc.set(loc, prev === undefined ? dScratch[loc]! : joinAbs(prev, dScratch[loc]!));
+                    }
+                  });
+                }
+                joinedByLoc.forEach((sv, loc) => {
+                  if (sv.kind === "int" || sv.kind === "len" || sv.kind === "ptr") {
+                    pushEgFact(loc, {
+                      pc: eg.pc,
+                      lo: sv.lo,
+                      hi: sv.hi,
+                      maxMinusLen: sv.maxMinusLen,
+                      isInt: sv.kind === "int",
+                      isPtr: sv.kind === "ptr",
+                    });
+                  }
+                });
+              }
             } else if (eg.directCondLocal >= 0 && !eg.guardNegated) {
-              pushEgFact(eg.directCondLocal, { pc: eg.pc, lo: 1, hi: U32_MAX, isInt: true });
+              pushEgFact(eg.directCondLocal, {
+                pc: eg.pc,
+                lo: 1,
+                hi: U32_MAX,
+                maxMinusLen: null,
+                isInt: true,
+                isPtr: false,
+              });
             }
           }
           if (finalFailure !== null) break;
         }
 
-        // Precompute guarded back-edge refinements ONCE per back edge, charging `bodyWorkBudget`.
+        // Precompute guarded back-edge refinements ONCE per back edge (including compound & enclosing guards).
         const beRefinedByEdge: (Map<number, AbsVal> | null)[] = new Array<Map<number, AbsVal> | null>(
           loop.backEdges.length,
         ).fill(null);
         for (let bi = 0; bi < loop.backEdges.length; bi++) {
           const be = loop.backEdges[bi]!;
-          if (be.guardCmp === null) continue;
+          const hasPrimary = be.guardCmp !== null;
+          const hasExtra = be.extraConjGuards !== undefined && be.extraConjGuards.length > 0;
+          const hasDisj = be.disjGuards !== undefined && be.disjGuards.length > 0;
+          if (!hasPrimary && !hasExtra && !hasDisj) continue;
           if (!chargeRefinementBudget(1 + localTypes.length, be.insn)) break;
           const scratch = makeLoopScratch(be.backEdgeLocals);
-          refineLocalsFromCmp(
-            scratch,
-            be.guardCmp,
-            !be.guardNegated,
-            lenLocalIdx,
-            effectiveMaxInputBytes,
-            null,
-            true,
-            null,
-            null,
-            null,
-            effectiveLenLocalByBuf,
-            effectiveMaxLenByBuf,
-          );
+          const touched = new Set<number>();
+          const applyOneAtom = (targetScratch: AbsVal[], atom: GuardAtom): void => {
+            if (atom.guardCmp !== null) {
+              refineLocalsFromCmp(
+                targetScratch,
+                atom.guardCmp,
+                !atom.guardNegated,
+                lenLocalIdx,
+                effectiveMaxInputBytes,
+                null,
+                true,
+                null,
+                null,
+                null,
+                ptrMaxMemBytes,
+                effectiveLenLocalByBuf,
+                effectiveMaxLenByBuf,
+              );
+              if (atom.guardCmp.lhsLocal >= 0) touched.add(atom.guardCmp.lhsLocal);
+              if (atom.guardCmp.rhsLocal >= 0) touched.add(atom.guardCmp.rhsLocal);
+            } else if (atom.directCondLocal >= 0 && !atom.guardNegated) {
+              const cur = targetScratch[atom.directCondLocal];
+              if (cur !== undefined && cur.kind === "int" && cur.lo < 1) {
+                targetScratch[atom.directCondLocal] = withMaxMinusLenByBuf(
+                  makeInt(1, cur.hi, cur.maxMinusLen, atom.directCondLocal, 0, cur.localVersion, cur.alignMod, cur.tnum32),
+                  cur.maxMinusLenByBuf,
+                );
+                touched.add(atom.directCondLocal);
+              }
+            }
+          };
+          if (hasPrimary) {
+            applyOneAtom(scratch, {
+              guardCmp: be.guardCmp,
+              guardNegated: be.guardNegated,
+              directCondLocal: be.directCondLocal,
+            });
+          }
+          if (hasExtra) {
+            for (let ei = 0; ei < be.extraConjGuards!.length; ei++) {
+              applyOneAtom(scratch, be.extraConjGuards![ei]!);
+            }
+          }
+          if (hasDisj) {
+            const disjTouched = new Set<number>();
+            for (let di = 0; di < be.disjGuards!.length; di++) {
+              const da = be.disjGuards![di]!;
+              if (da.guardCmp !== null) {
+                if (da.guardCmp.lhsLocal >= 0) disjTouched.add(da.guardCmp.lhsLocal);
+                if (da.guardCmp.rhsLocal >= 0) disjTouched.add(da.guardCmp.rhsLocal);
+              }
+            }
+            if (disjTouched.size > 0 && chargeRefinementBudget(be.disjGuards!.length * localTypes.length, be.insn)) {
+              const joined = new Map<number, AbsVal>();
+              for (let di = 0; di < be.disjGuards!.length; di++) {
+                const dScratch = scratch.map(cloneAbs);
+                applyOneAtom(dScratch, be.disjGuards![di]!);
+                disjTouched.forEach((loc) => {
+                  if (loc >= 0 && loc < dScratch.length) {
+                    const prev = joined.get(loc);
+                    joined.set(loc, prev === undefined ? dScratch[loc]! : joinAbs(prev, dScratch[loc]!));
+                  }
+                });
+              }
+              joined.forEach((sv, loc) => {
+                scratch[loc] = sv;
+                touched.add(loc);
+              });
+            }
+          }
+          if (finalFailure !== null) break;
           const refinedMap = new Map<number, AbsVal>();
-          const lhs = be.guardCmp.lhsLocal;
-          const rhs = be.guardCmp.rhsLocal;
-          if (lhs >= 0 && lhs < scratch.length) refinedMap.set(lhs, scratch[lhs]!);
-          if (rhs >= 0 && rhs < scratch.length && rhs !== lhs) refinedMap.set(rhs, scratch[rhs]!);
-          beRefinedByEdge[bi] = refinedMap;
+          touched.forEach((loc) => {
+            if (loc >= 0 && loc < scratch.length) refinedMap.set(loc, scratch[loc]!);
+          });
+          if (refinedMap.size > 0) {
+            beRefinedByEdge[bi] = refinedMap;
+          }
         }
         if (finalFailure !== null) break;
 
-        const refMap = new Map<
-          number,
-          {
-            width: 32 | 64;
-            lo: number;
-            hi: number;
-            maxMinusLen: number | null;
-            maxMinusLenByBuf?: readonly (number | null)[];
-            sign: number;
-            reqEntryLo?: number;
-          }
-        >();
+        const refMap = new Map<number, LoopEntryRef>();
         const descMap = new Map<
           number,
           { totalStep: number; singleUncondPc: number; topGuardPc: number; topGuardMinLo: number; bottomGuardMinLo: number }
@@ -7923,9 +9441,9 @@ const MAX_LOOP_BACK_EDGES = 1024;
             for (let bi = 0; bi < loop.backEdges.length; bi++) {
               const be = loop.backEdges[bi]!;
               let beLo = 0;
-              if (be.guardCmp !== null) {
-                const sv = beRefinedByEdge[bi]?.get(v);
-                if (sv !== undefined && (sv.kind === "int" || sv.kind === "len")) beLo = sv.lo;
+              const sv = beRefinedByEdge[bi]?.get(v);
+              if (sv !== undefined && (sv.kind === "int" || sv.kind === "len" || sv.kind === "ptr")) {
+                beLo = sv.lo;
               } else if (be.directCondLocal === v && !be.guardNegated) {
                 beLo = 1;
               }
@@ -7933,7 +9451,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             }
             const effBotLo = bottomGuardMinLo ?? 0;
 
-            if (vWidth === 32 && (topGuardMinLo >= cert.totalStep || effBotLo >= cert.totalStep)) {
+            if (!cert.isPtr && !cert.hasInnerLoopStep && (topGuardMinLo >= cert.totalStep || effBotLo >= cert.totalStep)) {
               descMap.set(v, {
                 totalStep: cert.totalStep,
                 singleUncondPc: cert.singleUncondPc,
@@ -7944,189 +9462,333 @@ const MAX_LOOP_BACK_EDGES = 1024;
             }
 
             const ev = entrySnap !== null ? entrySnap[v] : undefined;
-            if (ev !== undefined && (ev.kind === "int" || ev.kind === "len") && ev.hi < vMaxBound) {
-              const evRelMap = copyMaxMinusLenByBuf(ev);
+            if (
+              ev !== undefined &&
+              ((cert.isPtr && ev.kind === "ptr") || (!cert.isPtr && (ev.kind === "int" || ev.kind === "len"))) &&
+              ev.hi < vMaxBound
+            ) {
+              const evRelMap = !cert.isPtr ? copyMaxMinusLenByBuf(ev) : undefined;
+              const evBufId = cert.isPtr ? (ev.bufId ?? 0) : 0;
               if (topGuardMinLo >= cert.totalStep) {
-                refMap.set(v, {
+                const cand: LoopEntryRef = {
                   width: vWidth,
                   lo: 0,
                   hi: ev.hi,
                   maxMinusLen: ev.maxMinusLen,
-                  ...(evRelMap !== undefined ? { maxMinusLenByBuf: evRelMap } : {}),
                   sign: -1,
-                });
+                };
+                if (evRelMap !== undefined) cand.maxMinusLenByBuf = evRelMap;
+                if (cert.isPtr) {
+                  cand.isPtr = true;
+                  cand.bufId = evBufId;
+                }
+                if (!cert.isPtr || pass === 0) {
+                  refMap.set(v, cand);
+                  if (cert.isPtr && pass === 0) anyPtrSeeded = true;
+                } else {
+                  let ptrBackOk = true;
+                  for (let bi = 0; bi < loop.backEdges.length; bi++) {
+                    const bs = loop.backEdges[bi]!.backEdgeLocals[v];
+                    if (
+                      bs === undefined ||
+                      bs.kind !== "ptr" ||
+                      (bs.bufId ?? 0) !== evBufId ||
+                      bs.hi > cand.hi ||
+                      (cand.maxMinusLen !== null && (bs.maxMinusLen === null || bs.maxMinusLen > cand.maxMinusLen))
+                    ) {
+                      ptrBackOk = false;
+                      break;
+                    }
+                  }
+                  if (ptrBackOk) refMap.set(v, cand);
+                }
               } else if (effBotLo >= cert.totalStep && ev.lo >= cert.totalStep) {
-                refMap.set(v, {
+                const cand: LoopEntryRef = {
                   width: vWidth,
                   lo: effBotLo,
                   hi: ev.hi,
                   maxMinusLen: ev.maxMinusLen,
-                  ...(evRelMap !== undefined ? { maxMinusLenByBuf: evRelMap } : {}),
                   sign: -1,
                   reqEntryLo: cert.totalStep,
-                });
+                };
+                if (evRelMap !== undefined) cand.maxMinusLenByBuf = evRelMap;
+                if (cert.isPtr) {
+                  cand.isPtr = true;
+                  cand.bufId = evBufId;
+                }
+                if (!cert.isPtr || pass === 0) {
+                  refMap.set(v, cand);
+                  if (cert.isPtr && pass === 0) anyPtrSeeded = true;
+                } else {
+                  let ptrBackOk = true;
+                  for (let bi = 0; bi < loop.backEdges.length; bi++) {
+                    const bs = loop.backEdges[bi]!.backEdgeLocals[v];
+                    if (
+                      bs === undefined ||
+                      bs.kind !== "ptr" ||
+                      (bs.bufId ?? 0) !== evBufId ||
+                      bs.lo < cand.lo ||
+                      bs.hi > cand.hi ||
+                      (cand.maxMinusLen !== null && (bs.maxMinusLen === null || bs.maxMinusLen > cand.maxMinusLen))
+                    ) {
+                      ptrBackOk = false;
+                      break;
+                    }
+                  }
+                  if (ptrBackOk) refMap.set(v, cand);
+                }
               }
             }
             continue;
           }
 
-          // Ascending induction local: derive an entry invariant ONLY for `v` with its exact
-          // proven `cert.totalStep`, verified across EVERY back edge of the loop.
+          // Ascending induction local: derive an entry invariant ONLY for `v` verified across EVERY back edge.
           let allBackEdgesBounded = true;
           let worstLo: number | null = null;
           let worstHi: number | null = null;
+          const evAsc = entrySnap !== null ? entrySnap[v] : undefined;
+          const ascPtrBufId = cert.isPtr && evAsc !== undefined && evAsc.kind === "ptr" ? (evAsc.bufId ?? 0) : 0;
           const bufCount = lenLocalByBuf.length > 0 ? lenLocalByBuf.length : 1;
           const worstRelByBuf: (number | null)[] = new Array<number | null>(bufCount).fill(null);
           const relAvailByBuf: boolean[] = new Array<boolean>(bufCount).fill(true);
+          let ptrWorstRel: number | null = null;
+          let ptrRelAvail = true;
 
-          // Precompute best top-tested exit-guard upper bound before `minBrPc` in O(|vEgFacts|).
-          let minBrPc = loop.endPc + 1;
-          for (let bi = 0; bi < loop.backEdges.length; bi++) {
-            const be = loop.backEdges[bi]!;
-            if (be.guardCmp === null && be.kind === "br" && be.pc < minBrPc) {
-              minBrPc = be.pc;
-            }
-          }
-          let bestTopExitHi: number | null = null;
-          if (minBrPc <= loop.endPc && vEgFacts !== undefined) {
-            const pcLimit = cert.firstUpdatePc < minBrPc ? cert.firstUpdatePc : minBrPc;
+          const findBestExitGuard = (bePc: number): { backHi: number; backRel: number | null } | null => {
+            if (vEgFacts === undefined || vEgFacts.length === 0) return null;
+            let bestHi: number | null = null;
+            let bestRel: number | null = null;
             for (let ei = 0; ei < vEgFacts.length; ei++) {
               const f = vEgFacts[ei]!;
-              if (f.pc >= pcLimit || !f.isInt || f.hi >= vMaxBound) continue;
-              if (bestTopExitHi === null || f.hi < bestTopExitHi) {
-                bestTopExitHi = f.hi;
+              if (f.pc >= bePc) continue;
+              if (cert.isPtr ? !f.isPtr : !f.isInt) continue;
+              if (f.hi >= vMaxBound && f.maxMinusLen === null) continue;
+              let stepAfterGuard = cert.totalStep;
+              if (cert.hasInnerLoopStep) {
+                if (f.pc > cert.lastInnerUpdateEndPc) {
+                  stepAfterGuard = cert.outerStepAfterInner;
+                } else {
+                  // An inner loop mutating `v` sits after this guard; use proven combined bound instead.
+                  if (cert.provenBoundMax === null) continue;
+                  const candHi =
+                    (cert.provenBoundMax > f.hi ? cert.provenBoundMax : f.hi) +
+                    cert.outerStepAfterInner +
+                    cert.totalStep;
+                  if (candHi <= vMaxBound && (bestHi === null || candHi < bestHi)) {
+                    bestHi = candHi;
+                    bestRel = null;
+                  }
+                  continue;
+                }
+              } else if (f.pc >= cert.firstUpdatePc) {
+                continue;
+              }
+              const candHi = f.hi + stepAfterGuard;
+              if (candHi > vMaxBound) continue;
+              const candRel = f.maxMinusLen !== null ? f.maxMinusLen + stepAfterGuard : null;
+              if (bestHi === null || candHi < bestHi || (candHi === bestHi && candRel !== null && (bestRel === null || candRel < bestRel))) {
+                bestHi = candHi;
+                bestRel = candRel;
               }
             }
-          }
+            return bestHi !== null ? { backHi: bestHi, backRel: bestRel } : null;
+          };
 
           for (let bi = 0; bi < loop.backEdges.length; bi++) {
             const be = loop.backEdges[bi]!;
-            const guardCmp = be.guardCmp;
-            if (guardCmp !== null) {
-              const sv = beRefinedByEdge[bi]?.get(v);
-              if (sv === undefined || sv.kind !== "int" || (sv.hi >= vMaxBound && !hasAnyMaxMinusLen(sv))) {
-                allBackEdgesBounded = false;
-                break;
-              }
-              worstLo = worstLo === null || sv.lo < worstLo ? sv.lo : worstLo;
-              worstHi = worstHi === null || sv.hi > worstHi ? sv.hi : worstHi;
-              for (let bid = 0; bid < bufCount; bid++) {
-                const svRel = getMaxMinusLenForBuf(sv, bid);
-                if (svRel === null) {
-                  relAvailByBuf[bid] = false;
-                  worstRelByBuf[bid] = null;
-                } else if (relAvailByBuf[bid]) {
-                  const prev = worstRelByBuf[bid] ?? null;
-                  worstRelByBuf[bid] = prev === null || svRel > prev ? svRel : prev;
+            const sv = beRefinedByEdge[bi]?.get(v);
+            const svKindOk =
+              sv !== undefined &&
+              (cert.isPtr ? sv.kind === "ptr" && (sv.bufId ?? 0) === ascPtrBufId : sv.kind === "int");
+            if (svKindOk && (sv!.hi < vMaxBound || hasAnyMaxMinusLen(sv!))) {
+              worstLo = worstLo === null || sv!.lo < worstLo ? sv!.lo : worstLo;
+              worstHi = worstHi === null || sv!.hi > worstHi ? sv!.hi : worstHi;
+              if (cert.isPtr) {
+                if (sv!.maxMinusLen === null) {
+                  ptrRelAvail = false;
+                  ptrWorstRel = null;
+                } else if (ptrRelAvail) {
+                  ptrWorstRel = ptrWorstRel === null || sv!.maxMinusLen > ptrWorstRel ? sv!.maxMinusLen : ptrWorstRel;
                 }
-              }
-            } else if (be.kind === "br" && loop.exitGuards.length > 0) {
-              // For an unconditional `br` back edge in a top-tested `while` loop, only accept a
-              // dominating exit guard that tests `v` BEFORE its first update in the loop body, and
-              // advance its bound by the certified induction local's exact `cert.totalStep`.
-              let bestGuardHi: number | null = bestTopExitHi;
-              if (bestGuardHi === null && vEgFacts !== undefined && be.pc > minBrPc) {
-                for (let ei = 0; ei < vEgFacts.length; ei++) {
-                  const f = vEgFacts[ei]!;
-                  if (f.pc >= be.pc || f.pc >= cert.firstUpdatePc || !f.isInt || f.hi >= vMaxBound) continue;
-                  if (bestGuardHi === null || f.hi < bestGuardHi) {
-                    bestGuardHi = f.hi;
+              } else {
+                for (let bid = 0; bid < bufCount; bid++) {
+                  const svRel = getMaxMinusLenForBuf(sv!, bid);
+                  if (svRel === null) {
+                    relAvailByBuf[bid] = false;
+                    worstRelByBuf[bid] = null;
+                  } else if (relAvailByBuf[bid]) {
+                    const prev = worstRelByBuf[bid] ?? null;
+                    worstRelByBuf[bid] = prev === null || svRel > prev ? svRel : prev;
                   }
                 }
               }
-              if (bestGuardHi === null) {
-                allBackEdgesBounded = false;
-                break;
-              }
-              const backHi = bestGuardHi + cert.totalStep;
-              if (backHi > vMaxBound) {
+            } else {
+              const egBound = findBestExitGuard(be.pc);
+              if (egBound === null) {
                 allBackEdgesBounded = false;
                 break;
               }
               worstLo = 0;
-              worstHi = worstHi === null || backHi > worstHi ? backHi : worstHi;
-              for (let bid = 0; bid < bufCount; bid++) {
-                relAvailByBuf[bid] = false;
-                worstRelByBuf[bid] = null;
+              worstHi = worstHi === null || egBound.backHi > worstHi ? egBound.backHi : worstHi;
+              if (cert.isPtr) {
+                if (egBound.backRel === null) {
+                  ptrRelAvail = false;
+                  ptrWorstRel = null;
+                } else if (ptrRelAvail) {
+                  ptrWorstRel = ptrWorstRel === null || egBound.backRel > ptrWorstRel ? egBound.backRel : ptrWorstRel;
+                }
+              } else {
+                if (egBound.backRel === null) {
+                  relAvailByBuf[0] = false;
+                  worstRelByBuf[0] = null;
+                } else if (relAvailByBuf[0]) {
+                  const prev0 = worstRelByBuf[0] ?? null;
+                  worstRelByBuf[0] = prev0 === null || egBound.backRel > prev0 ? egBound.backRel : prev0;
+                }
+                for (let bid = 1; bid < bufCount; bid++) {
+                  relAvailByBuf[bid] = false;
+                  worstRelByBuf[bid] = null;
+                }
               }
-            } else {
-              allBackEdgesBounded = false;
-              break;
             }
           }
 
           let anyRelAvail = false;
-          for (let bid = 0; bid < bufCount; bid++) {
-            if (relAvailByBuf[bid] && worstRelByBuf[bid] !== null) {
-              anyRelAvail = true;
-              break;
+          if (cert.isPtr) {
+            anyRelAvail = ptrRelAvail && ptrWorstRel !== null;
+          } else {
+            for (let bid = 0; bid < bufCount; bid++) {
+              if (relAvailByBuf[bid] && worstRelByBuf[bid] !== null) {
+                anyRelAvail = true;
+                break;
+              }
             }
           }
 
           if (allBackEdgesBounded && worstHi !== null && (worstHi < vMaxBound || anyRelAvail)) {
-            // Verify that the derived loop-entry bound actually covers EVERY live back-edge state
-            // of the certified induction variable `v`; reject any entry bound that omits a back-edge state.
-            let coversAllBackStates = true;
-            let refinedLo = worstLo === null ? 0 : worstLo;
-            for (let bi = 0; bi < loop.backEdges.length; bi++) {
-              const be = loop.backEdges[bi]!;
-              const beState = be.backEdgeLocals[v];
-              if (beState === undefined) {
-                coversAllBackStates = false;
-                break;
-              }
-              if (beState.kind === "int" && beState.lo < refinedLo) {
-                refinedLo = beState.lo;
-              }
-              if (beState.kind === "int" && beState.hi > worstHi) {
-                coversAllBackStates = false;
-                break;
-              }
-              if (beState.kind === "int") {
-                for (let bid = 0; bid < bufCount; bid++) {
-                  const wr = worstRelByBuf[bid] ?? null;
-                  if (relAvailByBuf[bid] && wr !== null) {
-                    const bRel = getMaxMinusLenForBuf(beState, bid);
-                    if (bRel === null || bRel > wr) {
-                      relAvailByBuf[bid] = false;
-                      worstRelByBuf[bid] = null;
+            if (cert.isPtr && pass === 0) {
+              // Seed single-base `ptr` loop-header invariant from certified wrap-safe guards;
+              // Narrowing Round 1 will verify EVERY back-edge state against this invariant!
+              const startLo = evAsc !== undefined && evAsc.kind === "ptr" ? evAsc.lo : 0;
+              const seeded: LoopEntryRef = {
+                width: vWidth,
+                lo: startLo,
+                hi: worstHi,
+                maxMinusLen: ptrRelAvail ? ptrWorstRel : null,
+                sign: cert.sign,
+                isPtr: true,
+                bufId: ascPtrBufId,
+              };
+              refMap.set(v, seeded);
+              anyPtrSeeded = true;
+            } else {
+              // Verify that the derived loop-entry bound actually covers EVERY live back-edge state
+              // of the certified induction variable `v`; reject any entry bound that omits a back-edge state.
+              let coversAllBackStates = true;
+              let refinedLo = worstLo === null ? 0 : worstLo;
+              const wantKind = cert.isPtr ? "ptr" : "int";
+              for (let bi = 0; bi < loop.backEdges.length; bi++) {
+                const be = loop.backEdges[bi]!;
+                const beState = be.backEdgeLocals[v];
+                if (beState === undefined) {
+                  coversAllBackStates = false;
+                  break;
+                }
+                if (cert.isPtr && (beState.kind !== "ptr" || (beState.bufId ?? 0) !== ascPtrBufId)) {
+                  coversAllBackStates = false;
+                  break;
+                }
+                if (beState.kind === wantKind && beState.lo < refinedLo) {
+                  refinedLo = beState.lo;
+                }
+                if (beState.kind === wantKind && beState.hi > worstHi) {
+                  coversAllBackStates = false;
+                  break;
+                }
+                if (beState.kind === wantKind) {
+                  if (cert.isPtr) {
+                    if (ptrRelAvail && ptrWorstRel !== null) {
+                      if (beState.maxMinusLen === null || beState.maxMinusLen > ptrWorstRel) {
+                        ptrRelAvail = false;
+                        ptrWorstRel = null;
+                      }
+                    }
+                  } else {
+                    for (let bid = 0; bid < bufCount; bid++) {
+                      const wr = worstRelByBuf[bid] ?? null;
+                      if (relAvailByBuf[bid] && wr !== null) {
+                        const bRel = getMaxMinusLenForBuf(beState, bid);
+                        if (bRel === null || bRel > wr) {
+                          relAvailByBuf[bid] = false;
+                          worstRelByBuf[bid] = null;
+                        }
+                      }
                     }
                   }
                 }
               }
-            }
-            let finalRelMap: (number | null)[] | undefined = undefined;
-            let anyFinalRel = false;
-            for (let bid = 0; bid < bufCount; bid++) {
-              if (relAvailByBuf[bid] && worstRelByBuf[bid] !== null) {
-                anyFinalRel = true;
+              if (cert.isPtr) {
+                if (coversAllBackStates && (worstHi < vMaxBound || (ptrRelAvail && ptrWorstRel !== null))) {
+                  const ptrRef: LoopEntryRef = {
+                    width: vWidth,
+                    lo: refinedLo,
+                    hi: worstHi,
+                    maxMinusLen: ptrRelAvail ? ptrWorstRel : null,
+                    sign: cert.sign,
+                    isPtr: true,
+                    bufId: ascPtrBufId,
+                  };
+                  refMap.set(v, ptrRef);
+                }
               } else {
-                worstRelByBuf[bid] = null;
+                let finalRelMap: (number | null)[] | undefined = undefined;
+                let anyFinalRel = false;
+                for (let bid = 0; bid < bufCount; bid++) {
+                  if (relAvailByBuf[bid] && worstRelByBuf[bid] !== null) {
+                    anyFinalRel = true;
+                  } else {
+                    worstRelByBuf[bid] = null;
+                  }
+                }
+                if (anyFinalRel && bufCount > 1) {
+                  finalRelMap = worstRelByBuf.slice();
+                }
+                const finalRel0 = relAvailByBuf[0] ? (worstRelByBuf[0] ?? null) : null;
+                if (coversAllBackStates && (worstHi < vMaxBound || anyFinalRel)) {
+                  const intRef: LoopEntryRef = {
+                    width: vWidth,
+                    lo: refinedLo,
+                    hi: worstHi,
+                    maxMinusLen: finalRel0,
+                    sign: cert.sign,
+                  };
+                  if (finalRelMap !== undefined) intRef.maxMinusLenByBuf = finalRelMap;
+                  refMap.set(v, intRef);
+                }
               }
-            }
-            if (anyFinalRel && bufCount > 1) {
-              finalRelMap = worstRelByBuf.slice();
-            }
-            const finalRel0 = relAvailByBuf[0] ? (worstRelByBuf[0] ?? null) : null;
-            if (coversAllBackStates && (worstHi < vMaxBound || anyFinalRel)) {
-              refMap.set(v, {
-                width: vWidth,
-                lo: refinedLo,
-                hi: worstHi,
-                maxMinusLen: finalRel0,
-                ...(finalRelMap !== undefined ? { maxMinusLenByBuf: finalRelMap } : {}),
-                sign: cert.sign,
-              });
             }
           }
         }
         if (finalFailure !== null) break;
 
+        // Check whether `refMap` changed relative to `prevRefMap`.
+        const prevSize = prevRefMap !== undefined ? prevRefMap.size : 0;
+        if (refMap.size !== prevSize) {
+          refinementsChanged = true;
+        } else {
+          refMap.forEach((rv, k) => {
+            if (!refEqual(rv, prevRefMap?.get(k))) refinementsChanged = true;
+          });
+        }
         if (refMap.size > 0) {
           loopEntryRefinements.set(li, refMap);
+        } else {
+          loopEntryRefinements.delete(li);
         }
         if (descMap.size > 0) {
           loopCertifiedDescending.set(li, descMap);
+        } else {
+          loopCertifiedDescending.delete(li);
         }
         // Drop per-loop snapshots immediately once loop `li` is refined so heap stays bounded.
         const doneSnap = loopEntrySnapshots.get(li);
@@ -8142,8 +9804,20 @@ const MAX_LOOP_BACK_EDGES = 1024;
           }
         }
       }
+      // Release any leftover entry snapshots (for loops without certified IVs).
+      loopEntrySnapshots.forEach((snap) => {
+        releaseSnapshotSlots(snap.length);
+      });
       loopEntrySnapshots.clear();
       if (finalFailure !== null) break;
+
+      const shouldNarrowAgain =
+        pass === 0
+          ? anyPtrSeeded || hasNestedActiveLoops || anyLoopHasMultiCursor
+          : refinementsChanged && pass < MAX_NARROWING_ROUNDS;
+      if (!shouldNarrowAgain) {
+        isFinalPass = true;
+      }
     } else {
       finalFacts = {
         bytes: rawBytesLength,
@@ -8162,6 +9836,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         ...(totalGrownPagesByMem.size > 0 ? { maxGrowPagesByMem: totalGrownPagesByMem } : {}),
         ...(usesTailCalls ? { usesTailCalls: true as const } : {}),
       };
+      break;
     }
   }
 

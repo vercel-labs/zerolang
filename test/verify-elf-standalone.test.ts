@@ -244,8 +244,8 @@ test("standalone verify-elf fails closed on undeclared syscalls, forbidden sysca
     assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", "socket"]).status, 2);
     assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", "clone"]).status, 2);
 
-    // 8. Security hardening: oversized --allow-syscalls list (> 128 entries) -> exit 2
-    const hugeList = new Array<string>(130).fill("exit_group").join(",");
+    // 8. Security hardening: oversized --allow-syscalls list (> 256 entries) -> exit 2
+    const hugeList = new Array<string>(258).fill("exit_group").join(",");
     assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", hugeList]).status, 2);
 
     // 9. Security hardening: symlink passed to --file is refused via O_NOFOLLOW -> exit 2

@@ -1416,7 +1416,7 @@ export function transferTablesSha256(): string {
     "flags:arith=63,logic=31/u32,incdec=62/p1,shift0=p63,shift1=31/u32,shiftgt1=23/u40,shiftcl=u63,rot1=9/p54,rotgt1=1/u8/p54,mul=9/u54,div=u63,bitscan=2/u61,cf=1/p62",
     "implicit:mul8=al->ax,mul16=ax->dx:ax,mul32=eax->edx:eax(z),mul64=rax->rdx:rax,div8=ax->ax,div16=dx:ax->dx:ax,div32=edx:eax->edx:eax(z),div64=rdx:rax->rdx:rax,cdq=eax->edx(z),cqo=rax->rdx,vzeroupper=0..15",
     "selfclear:exact-dstReg-eq-srcReg,and-imm0,mov-imm,vec-exact-self,kxor-exact-self",
-    "partial-vec:movss-reg,movsd-reg,movlps,movhps,movlpd,movhpd,cvtsi2ss,cvtsi2sd,cvtsd2ss,cvtss2sd",
+    "partial-vec:movss-reg,movsd-reg,movlps,movhps,movlpd,movhpd,cvtsi2ss,cvtsi2sd,cvtsd2ss,cvtss2sd,pinsrw",
   ].join("\n");
   return sha256Text(canonical);
 }
