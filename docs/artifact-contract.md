@@ -1616,12 +1616,29 @@ refused as `cov-empty-target`.
     parameter with alignment `>= state_align` (`8 | 16`) and constant `span_bytes` `>= state_bytes`
     (`16..65536`, multiple of `state_align`), `state_version` must lie in `1..65535`,
     `memory.side_effect_class` cannot be `"pure"`, and `termination.kind` cannot be `"os_blocking"`.
-- Audited OS host runtime templates for opt-in `host-abi-app-v1` (slots `33..46`) and opt-in
-  `host-abi-gpu-v1` (slots `47..50`):
+- Audited OS host runtime templates for opt-in `host-abi-app-v1` (slots `33..46`), opt-in
+  `host-abi-app-v2` (parameterized multi-window and multi-audio caps keeping all `app-v1` wire
+  offsets and slots `33..46` unchanged), and opt-in `host-abi-gpu-v1` (slots `47..50`):
   - Native templates live in `native/app-template-linux.c` (`linux-x86_64`, ELF64),
     `native/app-template-win32.c` (`win32-x86_64`, PE32+), and `native/app-template-macos.m`
     (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` and additive `ZLGPU2`
     validator and deterministic built-in renderer in `native/zl-gpu-v1.h`.
+  - Opt-in `host-abi-app-v2` (`"host-abi-app-v2"` / `"app-v2"`) keeps base `host-abi-v1` and
+    `host-abi-app-v1` digests bit-identical and preserves all `xplat-gui-v1`, `HostAppInfo`
+    (`+64..+127`), and slot `33..46` wire offsets unchanged. It parameterizes concurrent window
+    (`maxWindows`, `1..16`, default `4`) and concurrent audio stream (`maxAudioStreams`, `1..16`,
+    default `4`) caps via `resolveAppV2Caps` (`app-v2-invalid-caps` on out-of-range values;
+    `app-v2-profile-required` when caps are passed without `app-v2`; `host-slot-profile-conflict`
+    and `subject-v2-duplicate-profile` when `app-v1` and `app-v2` are combined).
+  - Inside the 72-byte `ZLAPPV1` header (`src/xplat/app-payload.ts`), `app-v2` sets flag bit 3
+    (`APP_PAYLOAD_FLAGS.APP_V2 = 1 << 3`) and packs `maxWindows` (`bits 0..7`) and
+    `maxAudioStreams` (`bits 8..15`) into header offset `+36` (`bits 16..31` must be zero;
+    `app-v1` payloads keep bit 3 clear and offset `+36` strictly zero). Host runtimes and
+    Headless Replay v2 populate `HostAppInfo` with `app_abi_version = 2` (`+64`),
+    `max_windows` (`+68`), and `max_audio_streams` (`+72`), and return `-EMFILE` once concurrent
+    open windows or audio streams reach their configured cap.
+  - `zero xplat-app-pack`, `zero xplat-app-verify-image`, and `zero xplat-app-run` accept
+    `--app-v2`, `--max-windows <n>`, and `--max-audio-streams <n>`.
   - Opt-in additive `ZLGPU2` command streams (`"ZLGPU2\0\0"` header, `src/xplat/gpu-v1.ts` and
     `native/zl-gpu-v1.h`) keep `ZLGPU1` (`"ZLGPU1\0\0"`, opcodes `1..11`, fixed `16,777,216`
     pixel-work budget, and `computeGpuV1ExtensionDigest()`) unchanged while adding opcodes

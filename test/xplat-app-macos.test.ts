@@ -231,7 +231,7 @@ test("native/app-template-macos.m enforces pinned embedded payload, safe stack r
   assert.ok(src.includes("zl_guest_range_readable"), "must bounds-check readable guest pointers before dereference");
   assert.ok(src.includes("zl_guest_range_writable"), "must bounds-check writable guest pointers before dereference");
   assert.ok(src.includes("ZL_PRESENT_SCALE_INTEGER"), "must implement SCALE_INTEGER/NEAREST/LINEAR Metal scaling");
-  assert.ok(src.includes("while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ)"), "slot 44 must re-check predicates in a loop");
+  assert.ok(src.includes("while (!(ws->state_flags & ZL_STATE_CLOSE_REQ)"), "slot 44 must re-check predicates in a loop");
   assert.ok(src.includes("case 7:"), "must dispatch slot 7 host_clock_wall_ns");
   assert.ok(src.includes("S_ISREG(lst.st_mode)"), "must verify lstat regular file on dialog open/save");
   assert.ok(src.includes("dev_mask = 0x0002u"), "flagsChanged must distinguish left/right modifiers via device-dependent masks");

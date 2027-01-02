@@ -71,7 +71,10 @@ import {
 } from "./app-payload.ts";
 import {
   APP_V1_PROFILE_ID,
+  APP_V2_CAP_LIMITS,
+  APP_V2_PROFILE_ID,
   HOST_APP_SUB_OP_NAMES,
+  resolveAppV2Caps,
   resolveHostSlotsWithProfiles,
 } from "./app-v1.ts";
 import { GPU_V1_PROFILE_ID } from "./gpu-v1.ts";
@@ -197,6 +200,7 @@ const XPLAT_BOOL_FLAGS: ReadonlySet<string> = new Set([
   "--strict-reads",
   "--json",
   "--ftz-daz",
+  "--app-v2",
   "--gpu",
   "--allow-unverified-shaders",
   "--verify-image",
@@ -2153,15 +2157,63 @@ function parseAppSubOpsMask(
   return { ok: true, mask, names };
 }
 
+function parseAppV2Flags(
+  parsed: ParsedXplatFlags,
+):
+  | {
+      readonly ok: true;
+      readonly enableAppV2: boolean;
+      readonly maxWindows: number | undefined;
+      readonly maxAudioStreams: number | undefined;
+    }
+  | { readonly ok: false; readonly message: string } {
+  const enableAppV2 = parsed.booleans.has("--app-v2");
+  const maxWinRaw = lastFlag(parsed, "--max-windows");
+  const maxAudRaw = lastFlag(parsed, "--max-audio-streams");
+  if (!enableAppV2) {
+    if (maxWinRaw !== null) return { ok: false, message: "--max-windows requires --app-v2" };
+    if (maxAudRaw !== null) return { ok: false, message: "--max-audio-streams requires --app-v2" };
+    return { ok: true, enableAppV2: false, maxWindows: undefined, maxAudioStreams: undefined };
+  }
+  let maxWindows: number | undefined = undefined;
+  if (maxWinRaw !== null) {
+    const trimmed = maxWinRaw.trim();
+    if (!/^[0-9]+$/.test(trimmed)) {
+      return { ok: false, message: `invalid --max-windows '${maxWinRaw}'` };
+    }
+    maxWindows = Number.parseInt(trimmed, 10);
+  }
+  let maxAudioStreams: number | undefined = undefined;
+  if (maxAudRaw !== null) {
+    const trimmed = maxAudRaw.trim();
+    if (!/^[0-9]+$/.test(trimmed)) {
+      return { ok: false, message: `invalid --max-audio-streams '${maxAudRaw}'` };
+    }
+    maxAudioStreams = Number.parseInt(trimmed, 10);
+  }
+  const capsRes = resolveAppV2Caps({ maxWindows, maxAudioStreams });
+  if (!capsRes.ok) {
+    return { ok: false, message: capsRes.message };
+  }
+  return {
+    ok: true,
+    enableAppV2: true,
+    maxWindows: capsRes.caps.maxWindows,
+    maxAudioStreams: capsRes.caps.maxAudioStreams,
+  };
+}
+
 function parseAppSlots(
   raw: string | null,
   enableGpuV1: boolean = false,
+  enableAppV2: boolean = false,
 ):
   | { readonly ok: true; readonly names: readonly string[]; readonly indices: readonly number[] }
   | { readonly ok: false; readonly code: string; readonly message: string } {
   const defaultNames = ["host_exit", "host_read", "host_write"];
   const requested = raw === null || raw.trim().length === 0 ? defaultNames : parseSlotsList(raw);
-  const profiles = enableGpuV1 ? [APP_V1_PROFILE_ID, GPU_V1_PROFILE_ID] : [APP_V1_PROFILE_ID];
+  const appProfileId = enableAppV2 ? APP_V2_PROFILE_ID : APP_V1_PROFILE_ID;
+  const profiles = enableGpuV1 ? [appProfileId, GPU_V1_PROFILE_ID] : [appProfileId];
   const res = resolveHostSlotsWithProfiles(requested, profiles);
   if (!res.ok) {
     return { ok: false, code: res.code, message: res.message };
@@ -2509,6 +2561,9 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
         "--rodata-hex <hex>        Optional inline hex rodata bytes",
         "--sub-ops <mask|csv>      Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
         "--ftz-daz                 Set FTZ/DAZ deterministic floating-point flag in payload header",
+        `--app-v2                  Opt into host-abi-app-v2 profile (multi-window & multi-audio, default ${String(APP_V2_CAP_LIMITS.DEFAULT_MAX_WINDOWS)}/${String(APP_V2_CAP_LIMITS.DEFAULT_MAX_AUDIO_STREAMS)})`,
+        `--max-windows <n>         Concurrent window cap (${String(APP_V2_CAP_LIMITS.MIN_WINDOWS)}..${String(APP_V2_CAP_LIMITS.MAX_WINDOWS_CEILING)}, requires --app-v2)`,
+        `--max-audio-streams <n>   Concurrent audio stream cap (${String(APP_V2_CAP_LIMITS.MIN_AUDIO_STREAMS)}..${String(APP_V2_CAP_LIMITS.MAX_AUDIO_STREAMS_CEILING)}, requires --app-v2)`,
         "--gpu                     Opt into host-abi-gpu-v1 profile (slots 47..50)",
         "--allow-unverified-shaders Opt into custom unverified GPU shaders (requires --gpu)",
         "--strict-reads            Enable Phase 3 strict full read safety (proves every read & stack init)",
@@ -2532,6 +2587,9 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     "--rodata-hex",
     "--sub-ops",
     "--ftz-daz",
+    "--app-v2",
+    "--max-windows",
+    "--max-audio-streams",
     "--gpu",
     "--allow-unverified-shaders",
     "--strict-reads",
@@ -2580,13 +2638,17 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     }
   }
 
+  const appV2Res = parseAppV2Flags(p.parsed);
+  if (!appV2Res.ok) return usageErr(appV2Res.message);
+  const enableAppV2 = appV2Res.enableAppV2;
+
   const enableGpuV1 = p.parsed.booleans.has("--gpu");
   const allowUnverifiedShaders = p.parsed.booleans.has("--allow-unverified-shaders");
   if (allowUnverifiedShaders && !enableGpuV1) {
     return usageErr("--allow-unverified-shaders requires --gpu");
   }
 
-  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"), enableGpuV1);
+  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"), enableGpuV1, enableAppV2);
   if (!slotsRes.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
@@ -2630,6 +2692,9 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
     strictReadSafety: strictReads,
+    enableAppV2,
+    maxWindows: appV2Res.maxWindows,
+    maxAudioStreams: appV2Res.maxAudioStreams,
     enableGpuV1,
     allowUnverifiedShaders,
   });
@@ -2654,15 +2719,21 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     if (expectedTplPin !== null) return usageErr("--expected-template-sha256 requires --template or --bundled-template");
     writeAtomicFile(outPath, packed.payload, false);
     if (receiptPath !== null) {
+      const receiptProfile = enableAppV2
+        ? (enableGpuV1 ? "app-v2+gpu-v1" : "app-v2")
+        : (enableGpuV1 ? "app-v1+gpu-v1" : "app-v1");
       const receipt = JSON.stringify({
         schema: "zerolang-app-receipt-v1",
-        profile: enableGpuV1 ? "app-v1+gpu-v1" : "app-v1",
+        profile: receiptProfile,
         target: spec.target,
         isa: spec.isa,
         mode: "payload",
         format: "zlappv1",
         strict_reads: strictReads,
         ftz_daz: ftzDaz,
+        app_v2: enableAppV2,
+        max_windows: packed.maxWindows,
+        max_audio_streams: packed.maxAudioStreams,
         gpu_v1: enableGpuV1,
         gpu_shader_unverified: allowUnverifiedShaders,
         slots: slotsRes.names,
@@ -2711,6 +2782,9 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
       slots: slotsRes.names,
       sub_ops_mask: subOpsRes.mask,
       ftz_daz: ftzDaz,
+      app_v2: enableAppV2,
+      max_windows: packed.maxWindows,
+      max_audio_streams: packed.maxAudioStreams,
       gpu_v1: enableGpuV1,
       gpu_shader_unverified: allowUnverifiedShaders,
       strict_reads: strictReads,
@@ -2771,15 +2845,21 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
 
   writeAtomicFile(outPath, patched.image, true);
   if (receiptPath !== null) {
+    const receiptProfile = enableAppV2
+      ? (enableGpuV1 ? "app-v2+gpu-v1" : "app-v2")
+      : (enableGpuV1 ? "app-v1+gpu-v1" : "app-v1");
     const receipt = JSON.stringify({
       schema: "zerolang-app-receipt-v1",
-      profile: enableGpuV1 ? "app-v1+gpu-v1" : "app-v1",
+      profile: receiptProfile,
       target: spec.target,
       isa: spec.isa,
       mode: "pinned-image",
       format: patched.format,
       strict_reads: strictReads,
       ftz_daz: ftzDaz,
+      app_v2: enableAppV2,
+      max_windows: packed.maxWindows,
+      max_audio_streams: packed.maxAudioStreams,
       gpu_v1: enableGpuV1,
       gpu_shader_unverified: allowUnverifiedShaders,
       slots: slotsRes.names,
@@ -2830,6 +2910,9 @@ export function runXplatAppPackCommand(args: readonly string[]): XplatCliOutcome
     slots: slotsRes.names,
     sub_ops_mask: subOpsRes.mask,
     ftz_daz: ftzDaz,
+    app_v2: enableAppV2,
+    max_windows: packed.maxWindows,
+    max_audio_streams: packed.maxAudioStreams,
     gpu_v1: enableGpuV1,
     gpu_shader_unverified: allowUnverifiedShaders,
     strict_reads: strictReads,
@@ -2860,6 +2943,9 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
         "--rodata-hex <hex>                    Optional inline hex rodata bytes",
         "--sub-ops <mask|csv>                  Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
         "--ftz-daz                             Expect FTZ/DAZ deterministic floating-point flag in payload header",
+        `--app-v2                              Expect host-abi-app-v2 profile (multi-window & multi-audio, default ${String(APP_V2_CAP_LIMITS.DEFAULT_MAX_WINDOWS)}/${String(APP_V2_CAP_LIMITS.DEFAULT_MAX_AUDIO_STREAMS)})`,
+        `--max-windows <n>                     Expect concurrent window cap (${String(APP_V2_CAP_LIMITS.MIN_WINDOWS)}..${String(APP_V2_CAP_LIMITS.MAX_WINDOWS_CEILING)}, requires --app-v2)`,
+        `--max-audio-streams <n>               Expect concurrent audio stream cap (${String(APP_V2_CAP_LIMITS.MIN_AUDIO_STREAMS)}..${String(APP_V2_CAP_LIMITS.MAX_AUDIO_STREAMS_CEILING)}, requires --app-v2)`,
         "--gpu                                 Expect host-abi-gpu-v1 profile (slots 47..50)",
         "--allow-unverified-shaders            Expect custom unverified GPU shaders opt-in (requires --gpu)",
         "--strict-reads                        Enable Phase 3 strict full read safety",
@@ -2881,6 +2967,9 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     "--rodata-hex",
     "--sub-ops",
     "--ftz-daz",
+    "--app-v2",
+    "--max-windows",
+    "--max-audio-streams",
     "--gpu",
     "--allow-unverified-shaders",
     "--strict-reads",
@@ -2911,13 +3000,17 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     return usageErr(`invalid --expected-template-sha256 '${expectedTplPin}' (expected sha256:<64 lowercase hex>)`);
   }
 
+  const appV2Res = parseAppV2Flags(p.parsed);
+  if (!appV2Res.ok) return usageErr(appV2Res.message);
+  const enableAppV2 = appV2Res.enableAppV2;
+
   const enableGpuV1 = p.parsed.booleans.has("--gpu");
   const allowUnverifiedShaders = p.parsed.booleans.has("--allow-unverified-shaders");
   if (allowUnverifiedShaders && !enableGpuV1) {
     return usageErr("--allow-unverified-shaders requires --gpu");
   }
 
-  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"), enableGpuV1);
+  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"), enableGpuV1, enableAppV2);
   if (!slotsRes.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
@@ -2988,6 +3081,9 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
     strictReadSafety: strictReads,
+    enableAppV2,
+    maxWindows: appV2Res.maxWindows,
+    maxAudioStreams: appV2Res.maxAudioStreams,
     enableGpuV1,
     allowUnverifiedShaders,
   });
@@ -3050,6 +3146,9 @@ export function runXplatAppVerifyImageCommand(args: readonly string[]): XplatCli
     slots: slotsRes.names,
     sub_ops_mask: subOpsRes.mask,
     ftz_daz: ftzDaz,
+    app_v2: enableAppV2,
+    max_windows: packed.maxWindows,
+    max_audio_streams: packed.maxAudioStreams,
     gpu_v1: enableGpuV1,
     gpu_shader_unverified: allowUnverifiedShaders,
     strict_reads: strictReads,
@@ -3084,6 +3183,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
         "--stdin-hex <hex>         Hex stdin payload",
         "--sub-ops <mask|csv>      Optional app-v1 window sub-op mask (0..0x0f or comma-separated names)",
         "--ftz-daz                 Enable FTZ/DAZ deterministic floating-point mode",
+        `--app-v2                  Opt into host-abi-app-v2 profile (multi-window & multi-audio, default ${String(APP_V2_CAP_LIMITS.DEFAULT_MAX_WINDOWS)}/${String(APP_V2_CAP_LIMITS.DEFAULT_MAX_AUDIO_STREAMS)})`,
+        `--max-windows <n>         Concurrent window cap (${String(APP_V2_CAP_LIMITS.MIN_WINDOWS)}..${String(APP_V2_CAP_LIMITS.MAX_WINDOWS_CEILING)}, requires --app-v2)`,
+        `--max-audio-streams <n>   Concurrent audio stream cap (${String(APP_V2_CAP_LIMITS.MIN_AUDIO_STREAMS)}..${String(APP_V2_CAP_LIMITS.MAX_AUDIO_STREAMS_CEILING)}, requires --app-v2)`,
         "--gpu                     Opt into host-abi-gpu-v1 profile (slots 47..50)",
         "--allow-unverified-shaders Opt into custom unverified GPU shaders (requires --gpu)",
         "--strict-reads            Enable Phase 3 strict full read safety (proves every read & stack init)",
@@ -3110,6 +3212,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     "--stdin-hex",
     "--sub-ops",
     "--ftz-daz",
+    "--app-v2",
+    "--max-windows",
+    "--max-audio-streams",
     "--gpu",
     "--allow-unverified-shaders",
     "--strict-reads",
@@ -3162,13 +3267,17 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
   const stdinRes = parseAppStdinBytes(p.parsed);
   if (!stdinRes.ok) return usageErr(stdinRes.message);
 
+  const appV2Res = parseAppV2Flags(p.parsed);
+  if (!appV2Res.ok) return usageErr(appV2Res.message);
+  const enableAppV2 = appV2Res.enableAppV2;
+
   const enableGpuV1 = p.parsed.booleans.has("--gpu");
   const allowUnverifiedShaders = p.parsed.booleans.has("--allow-unverified-shaders");
   if (allowUnverifiedShaders && !enableGpuV1) {
     return usageErr("--allow-unverified-shaders requires --gpu");
   }
 
-  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"), enableGpuV1);
+  const slotsRes = parseAppSlots(lastFlag(p.parsed, "--slots"), enableGpuV1, enableAppV2);
   if (!slotsRes.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
       ok: false,
@@ -3237,6 +3346,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     allowedSubOpMask: subOpsRes.mask,
     ftzDaz,
     strictReadSafety: strictReads,
+    enableAppV2,
+    maxWindows: appV2Res.maxWindows,
+    maxAudioStreams: appV2Res.maxAudioStreams,
     enableGpuV1,
     allowUnverifiedShaders,
   });
@@ -3267,6 +3379,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       allowedSubOps: subOpsRes.names,
       stdin: stdinRes.bytes,
       fpMode: ftzDaz ? "ftz-daz" : "ieee-default",
+      enableAppV2,
+      maxWindows: appV2Res.maxWindows,
+      maxAudioStreams: appV2Res.maxAudioStreams,
       enableGpuV1,
       allowUnverifiedShaders,
       maxSteps,
@@ -3303,6 +3418,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       target: spec.target,
       mode: "headless",
       strict_reads: strictReads,
+      app_v2: enableAppV2,
+      max_windows: packed.maxWindows,
+      max_audio_streams: packed.maxAudioStreams,
       gpu_v1: enableGpuV1,
       gpu_shader_unverified: allowUnverifiedShaders,
       outcome: hRun.outcome,
@@ -3464,6 +3582,9 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
       target: spec.target,
       mode: "native",
       strict_reads: strictReads,
+      app_v2: enableAppV2,
+      max_windows: packed.maxWindows,
+      max_audio_streams: packed.maxAudioStreams,
       verified_prebuilt_image: imagePath !== null,
       outcome,
       exit: execRes.status,

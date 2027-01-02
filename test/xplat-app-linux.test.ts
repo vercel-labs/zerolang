@@ -436,16 +436,16 @@ test("native/app-template-linux.c implements interactive host-abi-app-v1 GUI run
   const srcText = readFileSync(resolve(ROOT, "native/app-template-linux.c"), "utf8");
   assert.ok(srcText.includes('dlopen("libX11.so.6"'), "must load libX11.so.6 dynamically with zero build-time X11 link deps");
   assert.ok(srcText.includes("x11_keysym_to_hid"), "must translate X11 KeySyms to USB HID Usage Page 0x07");
-  assert.ok(srcText.includes("memset(g_key_bitmap, 0, sizeof(g_key_bitmap));"), "must clear held keys on FocusOut");
+  assert.ok(srcText.includes("memset(ws->key_bitmap, 0, sizeof(ws->key_bitmap));"), "must clear held keys on FocusOut");
   assert.ok(srcText.includes("x11_send_fullscreen"), "must apply _NET_WM_STATE_FULLSCREEN on create and set_mode");
   assert.ok(srcText.includes("x11_apply_cursor_shape"), "must implement CURSOR_SHAPE in slot 38");
   assert.ok(srcText.includes("x11_apply_cursor_lock"), "must implement CURSOR_LOCK + relative motion in slot 38");
-  assert.ok(srcText.includes("g_cursor_warp_pending"), "cursor lock must compute incremental deltas while recenter warp is pending");
+  assert.ok(srcText.includes("cursor_warp_pending"), "cursor lock must compute incremental deltas while recenter warp is pending");
   assert.ok(srcText.includes("ZL_PRESENT_SCALE_INTEGER"), "must implement SCALE_INTEGER/NEAREST/LINEAR resampling");
   assert.ok(srcText.includes("next_vblank"), "must pace WAIT_VSYNC presentations to advertised refresh period");
   assert.ok(srcText.includes("ZL_AUDIO_FLAG_WAKE_WATERMARK"), "host_audio_open must accept WAKE_ON_WATERMARK flag");
   assert.ok(srcText.includes("if (!guest_range_readable(a1, 32ULL)) return -EFAULT;"), "dialog slots must validate 32-byte desc without inspecting unspecified a2");
-  assert.ok(srcText.includes("while (!(g_win_state_flags & ZL_STATE_CLOSE_REQ)"), "slot 44 must re-check conditions in a loop");
+  assert.ok(srcText.includes("while (!(ws && (ws->state_flags & ZL_STATE_CLOSE_REQ))"), "slot 44 must re-check conditions in a loop");
   for (const slot of [7, 8, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]) {
     assert.ok(srcText.includes(`case ${String(slot)}:`), `must dispatch host slot ${String(slot)}`);
   }
@@ -704,10 +704,14 @@ int main(int argc, char **argv) {
     /* 1. Cursor lock: lock -> FocusOut -> lock again must NOT re-grab! */
     static int dummy_dpy = 1;
     g_x_dpy = &dummy_dpy;
-    g_x_win = 0x1234UL;
-    g_win_fb_w = 320U;
-    g_win_fb_h = 240U;
-    g_win_state_flags = ZL_STATE_FOCUSED;
+    ZLWinSlot *ws = &g_windows[0];
+    memset(ws, 0, sizeof(*ws));
+    ws->active = 1;
+    ws->x_win = 0x1234UL;
+    ws->fb_w = 320U;
+    ws->fb_h = 240U;
+    ws->state_flags = ZL_STATE_FOCUSED;
+    g_win_open_count = 1U;
     g_x11.XPending = mock_pending;
     g_x11.XNextEvent = mock_next_event;
     g_x11.XGrabPointer = mock_grab;
@@ -721,22 +725,35 @@ int main(int argc, char **argv) {
     g_x11.XCreatePixmapCursor = mock_create_pm_cur;
     g_x11.XFreePixmap = mock_free_pm;
 
-    if (x11_apply_cursor_lock(1) != 0 || g_mock_grab_calls != 1 || !g_cursor_locked) return 20;
+    if (x11_apply_cursor_lock(ws, 1) != 0 || g_mock_grab_calls != 1 || !ws->cursor_locked) return 20;
+
+    /* Disabling CURSOR_LOCK on an unlocked second window must NOT ungrab ws's active pointer grab! */
+    ZLWinSlot *ws2 = &g_windows[1];
+    memset(ws2, 0, sizeof(*ws2));
+    ws2->active = 1;
+    ws2->x_win = 0x5678UL;
+    ws2->fb_w = 320U;
+    ws2->fb_h = 240U;
+    g_win_open_count = 2U;
+    if (x11_apply_cursor_lock(ws2, 0) != 0 || g_mock_ungrab_calls != 0 || !ws->cursor_locked || ws2->cursor_locked) return 24;
+    ws2->active = 0;
+    g_win_open_count = 1U;
 
     /* Deliver FocusOut -> releases grab and clears ZL_STATE_FOCUSED */
     memset(&g_mock_ev, 0, sizeof(g_mock_ev));
     g_mock_ev.type = ZL_X_FocusOut;
+    g_mock_ev.xkey.window = 0x1234UL;
     g_mock_pending = 1;
     g_mock_focus_win = 0x9999UL;
     pump_x11_events();
-    if (g_cursor_locked != 0 || g_mock_ungrab_calls != 1 || (g_win_state_flags & ZL_STATE_FOCUSED) != 0) return 21;
+    if (ws->cursor_locked != 0 || g_mock_ungrab_calls != 1 || (ws->state_flags & ZL_STATE_FOCUSED) != 0) return 21;
 
     /* Attempt to lock again while unfocused -> MUST fail with -EPERM and ZERO additional grab! */
-    if (x11_apply_cursor_lock(1) != -EPERM || g_mock_grab_calls != 1 || g_cursor_locked != 0) return 22;
+    if (x11_apply_cursor_lock(ws, 1) != -EPERM || g_mock_grab_calls != 1 || ws->cursor_locked != 0) return 22;
 
     /* Even with stale ZL_STATE_FOCUSED bit, XGetInputFocus mismatch MUST refuse grab! */
-    g_win_state_flags |= ZL_STATE_FOCUSED;
-    if (x11_apply_cursor_lock(1) != -EPERM || g_mock_grab_calls != 1 || g_cursor_locked != 0) return 23;
+    ws->state_flags |= ZL_STATE_FOCUSED;
+    if (x11_apply_cursor_lock(ws, 1) != -EPERM || g_mock_grab_calls != 1 || ws->cursor_locked != 0) return 23;
 
     /* 2. Dialog output trimming: decoy 'secret\\n' & 'secret\\r' next to 'secret' must NEVER alias 'secret'! */
     char p_lf[512];
@@ -776,54 +793,59 @@ int main(int argc, char **argv) {
     /* 3. Cursor lock serial tracking: real motion through window center (160, 120) BEFORE warp
      *    serial MUST emit real relative displacement, and actual warp reply MUST be suppressed! */
     g_mock_focus_win = 0x1234UL;
-    g_win_state_flags = ZL_STATE_FOCUSED;
-    g_input_head = 0;
-    g_input_count = 0;
+    ws->state_flags = ZL_STATE_FOCUSED;
+    ws->input_head = 0;
+    ws->input_count = 0;
     g_mock_q_head = 0;
     g_mock_q_count = 0;
     g_mock_next_serial = 200UL;
-    if (x11_apply_cursor_lock(1) != 0) return 40; /* warp serial = 200, next_serial = 201 */
+    if (x11_apply_cursor_lock(ws, 1) != 0) return 40; /* warp serial = 200, next_serial = 201 */
     /* First, acknowledge initial lock warp at serial 200. */
     memset(&g_mock_queue[0], 0, sizeof(ZL_XEvent));
     g_mock_queue[0].type = ZL_X_MotionNotify;
+    g_mock_queue[0].xmotion.window = 0x1234UL;
     g_mock_queue[0].xmotion.serial = 200UL;
     g_mock_queue[0].xmotion.x = 160;
     g_mock_queue[0].xmotion.y = 120;
     /* Real move to (170, 120) -> emits dx=+10, triggers warp with serial 201. */
     memset(&g_mock_queue[1], 0, sizeof(ZL_XEvent));
     g_mock_queue[1].type = ZL_X_MotionNotify;
+    g_mock_queue[1].xmotion.window = 0x1234UL;
     g_mock_queue[1].xmotion.serial = 200UL;
     g_mock_queue[1].xmotion.x = 170;
     g_mock_queue[1].xmotion.y = 120;
     /* Real move back through center (160, 120) STILL at serial 200 (< 201) -> MUST emit dx=-10! */
     memset(&g_mock_queue[2], 0, sizeof(ZL_XEvent));
     g_mock_queue[2].type = ZL_X_MotionNotify;
+    g_mock_queue[2].xmotion.window = 0x1234UL;
     g_mock_queue[2].xmotion.serial = 200UL;
     g_mock_queue[2].xmotion.x = 160;
     g_mock_queue[2].xmotion.y = 120;
     /* Real move to (155, 120) at serial 200 -> MUST emit dx=-5! */
     memset(&g_mock_queue[3], 0, sizeof(ZL_XEvent));
     g_mock_queue[3].type = ZL_X_MotionNotify;
+    g_mock_queue[3].xmotion.window = 0x1234UL;
     g_mock_queue[3].xmotion.serial = 200UL;
     g_mock_queue[3].xmotion.x = 155;
     g_mock_queue[3].xmotion.y = 120;
     /* Actual warp reply at (160, 120) with serial 201 -> MUST be suppressed (no fake dx=+5)! */
     memset(&g_mock_queue[4], 0, sizeof(ZL_XEvent));
     g_mock_queue[4].type = ZL_X_MotionNotify;
+    g_mock_queue[4].xmotion.window = 0x1234UL;
     g_mock_queue[4].xmotion.serial = 201UL;
     g_mock_queue[4].xmotion.x = 160;
     g_mock_queue[4].xmotion.y = 120;
     g_mock_q_head = 0;
     g_mock_q_count = 5;
     pump_x11_events();
-    if (g_input_count != 3U) return 41;
+    if (ws->input_count != 3U) return 41;
     int32_t d0[2] = {0, 0}, d1[2] = {0, 0}, d2[2] = {0, 0};
-    memcpy(d0, g_input_ring[0].payload, sizeof(d0));
-    memcpy(d1, g_input_ring[1].payload, sizeof(d1));
-    memcpy(d2, g_input_ring[2].payload, sizeof(d2));
+    memcpy(d0, ws->input_ring[0].payload, sizeof(d0));
+    memcpy(d1, ws->input_ring[1].payload, sizeof(d1));
+    memcpy(d2, ws->input_ring[2].payload, sizeof(d2));
     if (d0[0] != 10 || d1[0] != -10 || d2[0] != -5) return 42;
-    if (g_cursor_warp_pending != 0) return 43;
-    (void)x11_apply_cursor_lock(0);
+    if (ws->cursor_warp_pending != 0) return 43;
+    (void)x11_apply_cursor_lock(ws, 0);
 
     /* 4. Traversal '..' rejected in dialog parser; 512-byte output ending in '\\n' does not double-strip. */
     char p_dotdot[512];

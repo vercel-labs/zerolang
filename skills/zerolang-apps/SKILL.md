@@ -21,7 +21,8 @@ zero xplat-app-pack \
   --file core.hex [--rodata rodata.bin] \
   --slots host_exit,host_write,host_win_create,host_win_destroy,host_win_present,... \
   [--sub-ops gui-fullscreen,gui-cursor-lock,gui-cursor-shape,gui-close-ack] \
-  [--ftz-daz] [--strict-reads] [--gpu] [--allow-unverified-shaders] \
+  [--ftz-daz] [--strict-reads] [--app-v2] [--max-windows 4] [--max-audio-streams 4] \
+  [--gpu] [--allow-unverified-shaders] \
   --template dist/app-template-<target> \
   [--expected-template-sha256 sha256:<64-hex>] \
   --verify-image --receipt app.receipt.json --out prog
@@ -55,8 +56,9 @@ Notes on `--bundled-template`:
    - Guest stack: `192 KiB` RW with guard pages (all host calls switch onto an isolated `1 MiB` host stack inside the audited trampoline).
 3. **Host ABI profiles:**
    - Base `host-abi-v1` (`0..32`, sealed): console, files, directories, clocks (`6`: monotonic ns, `7`: wall ns, `8`: sleep ns), RNG, memory (`4`: `host_mem_alloc`, `5`: `host_mem_free`), TCP/poll.
-   - Opt-in `host-abi-app-v1` (`33..46`, `<= 4` register args each): windowing, framebuffer presentation (`BGRA8` sRGB), HID input ring + 256-bit key bitmap, audio stream / Null Audio Sink, loop-guarded timer/audio/input wait (`44`), brokered open/save file dialogs (`45..46`).
-   - Opt-in `host-abi-gpu-v1` (`47..50`, requires `--gpu` + `app-v1`): atomic `ZLGPU1` command stream submission (`host_gpu_init`, `host_gpu_submit`, `host_gpu_readback`, `host_gpu_destroy`), built-in pipelines (`SOLID_QUAD_2D = 1`, `MESH_LIT_3D = 2`, `OCEAN_WAVE_3D = 3`), and bounded ranged readback. Custom shaders fail closed (`-EPERM`) unless `--allow-unverified-shaders` is explicitly set.
+   - Opt-in `host-abi-app-v1` (`33..46`, `<= 4` register args each): windowing (single window), framebuffer presentation (`BGRA8` sRGB), HID input ring + 256-bit key bitmap, single audio stream / Null Audio Sink, loop-guarded timer/audio/input wait (`44`), brokered open/save file dialogs (`45..46`).
+   - Opt-in `host-abi-app-v2` (`--app-v2`, slots `33..46`, same wire offsets as `app-v1`): parameterized concurrent window cap (`--max-windows 1..16`, default `4`) and concurrent audio stream cap (`--max-audio-streams 1..16`, default `4`), published in `HostAppInfo` (`+64 app_abi_version = 2`, `+68 max_windows`, `+72 max_audio_streams`).
+   - Opt-in `host-abi-gpu-v1` (`47..50`, requires `--gpu` + `app-v1` or `app-v2`): atomic `ZLGPU1` command stream submission (`host_gpu_init`, `host_gpu_submit`, `host_gpu_readback`, `host_gpu_destroy`), built-in pipelines (`SOLID_QUAD_2D = 1`, `MESH_LIT_3D = 2`, `OCEAN_WAVE_3D = 3`), and bounded ranged readback. Custom shaders fail closed (`-EPERM`) unless `--allow-unverified-shaders` is explicitly set.
 
 ## Verified store-loop authoring guide (`verifyWriteSafety` + `--strict-reads`)
 

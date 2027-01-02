@@ -54,7 +54,7 @@ import {
 import {
   HOST_APP_INFO_LAYOUT,
   XPLAT_GUI_V1_LAYOUT,
-  hasAppV1Profile,
+  hasAnyAppProfile,
   resolveHostSlotsWithProfiles,
 } from "./app-v1.ts";
 import type { IsaId } from "./targets.ts";
@@ -2533,7 +2533,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   const isa = opts.isa;
   const strictReadSafety = opts.strictReadSafety === true;
   const spatialReadSafety = true;
-  const isAppV1 = hasAppV1Profile(opts.activeProfiles);
+  const isAppV1 = hasAnyAppProfile(opts.activeProfiles);
   const resolvedLayout = opts.layout !== undefined ? resolvePortableLayout(opts.layout) : null;
   if (resolvedLayout !== null && !resolvedLayout.ok) {
     return fail(resolvedLayout.code, 0, resolvedLayout.message);
