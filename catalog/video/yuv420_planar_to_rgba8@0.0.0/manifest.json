@@ -427,10 +427,13 @@
       "files": {
         "intent.md": "sha256:1da9bb22eac7fbb66ffd85f08bef1aecc6815da02a2a22db535f1f1510d39868",
         "wasm32/code.hex": "sha256:0666c615992b00b36e0a54859a365a92c0f5172ee4f6ef6143338da579d04250",
+        "wasm32/proof.json": "sha256:648ce1b9f55a29e235a4973669975cccdea18ba72a158c54af02e030f4b0cb9f",
+        "wasm32/spec.json": "sha256:95c3d268e0fff68c8e291a3bf1cc7244b2b40f2f1bb79a9e04b6f2dd15b05b43",
         "wasm32/tests/public.json": "sha256:07b6a337662f06eb456f6b6b272a26b31f1c9e26817f42dc86397042bff5f1b6"
       },
-      "bundle_digest": "sha256:60ad4daba0e97561b9e08f7c9bcba9e07c4fb41b78bd3122307b2f3d3874f484",
-      "tests_digest": "sha256:cc5a238c5d9b678ec571157661bda9a46dfcfc5605d3ea739d5478c15dfb724d"
+      "bundle_digest": "sha256:e84aed20816d5e74d38b82dffab3dbf7f8289d2267a336a4d1ceca145a06d7ab",
+      "tests_digest": "sha256:cc5a238c5d9b678ec571157661bda9a46dfcfc5605d3ea739d5478c15dfb724d",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_rgba/yuv): status in {-1, 0..4096}, invalid dims/OOB -> -1 + mem_unchanged_all, exact 2x2 BT.601 neutral-black witness (Y=16, U=V=128 -> RGBA=[0,0,0,255], status=4), and termination of y/x conversion loops; BT.709 and chroma subsampling across 64x64 frames are additionally verified by the concrete test suite."
     }
   }
 }

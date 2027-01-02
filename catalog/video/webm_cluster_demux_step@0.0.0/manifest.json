@@ -381,10 +381,13 @@
       "files": {
         "intent.md": "sha256:22f2dbcb7bf89f4c37aa02eb023c4e88b5ed047a57d1761390a95a528ed1152a",
         "wasm32/code.hex": "sha256:7e47b454977d7c28d1e0abc89e780400db51fc6279887e720349cc791a2c7d80",
+        "wasm32/proof.json": "sha256:d03210ec0ab09ef28c4c847e70ee9bb63a642cc8a1651c0c32d84a4646b69dc1",
+        "wasm32/spec.json": "sha256:d578c36d177dcb2974fb512cf4e5c327bae3ab448c3b4729b9a8120fc0092b9b",
         "wasm32/tests/public.json": "sha256:92aa166a7dc931deb2d97b0544dd7394c628df1e048ed57a5dd32ba8795a9678"
       },
-      "bundle_digest": "sha256:b17cd5d871b892d29e309d640e2de44e06394baf2b85b41c8923df17fe4e9d13",
-      "tests_digest": "sha256:fbdd6dd0b0b5bedae627f27aa7a8ce3b2bb97d9b65de3f89e113f22874cd3bdc"
+      "bundle_digest": "sha256:2d99bd3a6828e1763340e1498988443d760625af54478955bead2599f51f067b",
+      "tests_digest": "sha256:fbdd6dd0b0b5bedae627f27aa7a8ce3b2bb97d9b65de3f89e113f22874cd3bdc",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_ev/buf): status in {-1, 0..buf_len}, invalid bounds -> -1 + mem_unchanged_all, exact 3-byte WebM Cluster Timecode witness ([0xe7, 0x81, 0x2a] -> id=0xe7, kind=2, ts=42, next=3), and termination of EBML ID/size/timecode loops; SimpleBlock/BlockGroup/Cluster headers are additionally verified by the concrete test suite."
     }
   }
 }
