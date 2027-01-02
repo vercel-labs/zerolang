@@ -172,6 +172,23 @@ export type GuestCanaryViolation = {
   actualByte: number;
 };
 
+export const MAX_DEBUG_PEEK_BYTES = 256;
+export const MAX_DEBUG_PEEKS = 16;
+export const MAX_DEBUG_STACK_WORDS = 64;
+export const MIN_DEBUG_STACK_BYTES = 16384;
+export const MAX_DEBUG_STACK_BYTES = 67108864;
+
+export type GuestDebugPeek = {
+  readonly addr: number;
+  readonly len: number;
+};
+
+export type GuestDebugPeekResult = {
+  readonly addr: string;
+  readonly requested: number;
+  readonly bytesHex: string;
+};
+
 export type GuestCoverage = {
   steps: number;
   truncated: boolean;
@@ -246,6 +263,10 @@ export type GuestRun = {
   hwHits: GuestHwHit[];
   /** True when a slot stopped more times than the reply names. */
   hwHitsTruncated: boolean;
+  /** Bounded read-only memory peek results (`--peek <addr:len>`), empty when none requested. */
+  peeks?: GuestDebugPeekResult[];
+  /** 64-bit stack words read from `sp` (`--stack-words <n>`), empty when none requested. */
+  stackWords?: string[];
   isolation: GuestIsolation;
   addresses: GuestAddresses;
   /** The limits the helper actually applied, which may be tighter than the request. */
@@ -322,6 +343,8 @@ export function emptyRun(): GuestRun {
     hwSlots: [],
     hwHits: [],
     hwHitsTruncated: false,
+    peeks: [],
+    stackWords: [],
     isolation: { seccomp: false, namespaces: false, required: false, root: false, fs: false },
     addresses: { code: "", input: "", stackTop: "" },
     limits: { timeoutMs: 0, cpuMs: 0, rssBytes: 0, stdoutCap: 0, stderrCap: 0, maxCodeBytes: 0, maxInputBytes: 0, stackBytes: 0 },
@@ -395,6 +418,28 @@ export function parseGuestRun(text: string): GuestRun | null {
       !Array.isArray(cov.edges)
     ) {
       return null;
+    }
+  }
+  if (raw.peeks !== undefined) {
+    if (!Array.isArray(raw.peeks)) return null;
+    for (let i = 0; i < raw.peeks.length; i++) {
+      const p = raw.peeks[i] as GuestDebugPeekResult;
+      if (
+        p === null ||
+        typeof p !== "object" ||
+        typeof p.addr !== "string" ||
+        typeof p.requested !== "number" ||
+        typeof p.bytesHex !== "string"
+      ) {
+        return null;
+      }
+    }
+  }
+  if (raw.stackWords !== undefined) {
+    if (!Array.isArray(raw.stackWords)) return null;
+    for (let i = 0; i < raw.stackWords.length; i++) {
+      const w = raw.stackWords[i] as string;
+      if (typeof w !== "string" || !/^0x[0-9a-fA-F]{1,16}$/.test(w)) return null;
     }
   }
   return raw;

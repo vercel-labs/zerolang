@@ -49,11 +49,27 @@ import {
   type GuestLimits,
   type Watchpoint,
 } from "./guest-exec.ts";
+import {
+  MAX_DEBUG_PEEKS,
+  MAX_DEBUG_PEEK_BYTES,
+  MAX_DEBUG_STACK_BYTES,
+  MAX_DEBUG_STACK_WORDS,
+  MIN_DEBUG_STACK_BYTES,
+  type GuestDebugPeek,
+  type GuestDebugPeekResult,
+} from "./protocol.ts";
+
+export {
+  MAX_DEBUG_PEEKS,
+  MAX_DEBUG_PEEK_BYTES,
+  MAX_DEBUG_STACK_BYTES,
+  MAX_DEBUG_STACK_WORDS,
+  MIN_DEBUG_STACK_BYTES,
+  type GuestDebugPeek,
+  type GuestDebugPeekResult,
+};
 
 export const MAX_DEBUG_SLOTS = 4;
-export const MAX_DEBUG_PEEK_BYTES = 256;
-export const MAX_DEBUG_PEEKS = 16;
-export const MAX_DEBUG_STACK_WORDS = 64;
 export const MAX_DEBUG_STEPS = 65536;
 export const MAX_BACKTRACE_FRAMES = 32;
 
@@ -61,11 +77,6 @@ export type GuestDebugBreakpoint = {
   readonly kind: "va" | "offset";
   readonly addr: number;
   readonly hit?: number;
-};
-
-export type GuestDebugPeek = {
-  readonly addr: number;
-  readonly len: number;
 };
 
 export type VerifiedRangeFrameInfo = {
@@ -127,12 +138,6 @@ export type GuestDebugEvent = {
   readonly syscallName?: string;
   readonly args?: readonly string[];
   readonly ret?: number;
-};
-
-export type GuestDebugPeekResult = {
-  readonly addr: string;
-  readonly requested: number;
-  readonly bytesHex: string;
 };
 
 export type GuestDebugFullStep = {
@@ -217,6 +222,137 @@ export function resolveGuestDebugPolicy(req: {
   });
 }
 
+function parseUintSpec(raw: string): number | null {
+  const s = raw.trim();
+  if (s.length === 0) return null;
+  if (s.startsWith("0x") || s.startsWith("0X")) {
+    const body = s.slice(2);
+    if (body.length === 0 || !/^[0-9a-fA-F]+$/.test(body)) return null;
+    const n = parseInt(body, 16);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  if (!/^[0-9]+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+/** Parses one `--peek <addr>:<len>` spec with the shared fail-closed 256-byte ceiling. */
+export function parseGuestDebugPeekSpec(
+  raw: string,
+): { readonly ok: true; readonly peek: GuestDebugPeek } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const parts = raw.trim().split(":");
+  if (parts.length !== 2) {
+    return { ok: false, code: "usage", message: `peek spec "${raw}" must have form <addr>:<len>` };
+  }
+  const addr = parseUintSpec(parts[0]!);
+  const len = parseUintSpec(parts[1]!);
+  if (addr === null || len === null || len < 1) {
+    return { ok: false, code: "usage", message: `invalid address or length in peek spec "${raw}"` };
+  }
+  if (len > MAX_DEBUG_PEEK_BYTES) {
+    return {
+      ok: false,
+      code: "peek-too-large",
+      message: `peek length ${String(len)} exceeds ceiling of ${String(MAX_DEBUG_PEEK_BYTES)} bytes`,
+    };
+  }
+  return { ok: true, peek: { addr, len } };
+}
+
+/** Parses `--stack-words <n>` in `[0, MAX_DEBUG_STACK_WORDS]`. */
+export function parseGuestDebugStackWords(
+  raw: string,
+): { readonly ok: true; readonly stackWords: number } | { readonly ok: false; readonly message: string } {
+  if (!/^[0-9]+$/.test(raw)) {
+    return { ok: false, message: `invalid --stack-words value: ${raw}` };
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 0 || n > MAX_DEBUG_STACK_WORDS) {
+    return {
+      ok: false,
+      message: `--stack-words ${raw} must be an integer in [0, ${String(MAX_DEBUG_STACK_WORDS)}]`,
+    };
+  }
+  return { ok: true, stackWords: n };
+}
+
+/** Parses `--stack-bytes <n>` in `[MIN_DEBUG_STACK_BYTES, MAX_DEBUG_STACK_BYTES]`. */
+export function parseGuestDebugStackBytes(
+  raw: string,
+): { readonly ok: true; readonly stackBytes: number } | { readonly ok: false; readonly message: string } {
+  if (!/^[0-9]+$/.test(raw)) {
+    return {
+      ok: false,
+      message: `--stack-bytes must be an integer between ${String(MIN_DEBUG_STACK_BYTES)} and ${String(MAX_DEBUG_STACK_BYTES)}`,
+    };
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < MIN_DEBUG_STACK_BYTES || n > MAX_DEBUG_STACK_BYTES) {
+    return {
+      ok: false,
+      message: `--stack-bytes must be an integer between ${String(MIN_DEBUG_STACK_BYTES)} and ${String(MAX_DEBUG_STACK_BYTES)}`,
+    };
+  }
+  return { ok: true, stackBytes: n };
+}
+
+/** Formats one `--peek` helper argument as `0x<addr>:<len>`. */
+export function formatGuestDebugPeekArg(p: GuestDebugPeek): string {
+  return `0x${p.addr.toString(16)}:${String(p.len)}`;
+}
+
+/** Validates `--peek`, `--stack-words`, and `--stack-bytes` bounds fail-closed across ELF and leaf debug runs. */
+export function validateGuestDebugMemoryOptions(opts: {
+  readonly peeks?: readonly GuestDebugPeek[];
+  readonly stackWords?: number;
+  readonly stackBytes?: number;
+}): { readonly ok: true } | { readonly ok: false; readonly error: string; readonly detail: string } {
+  if (opts.peeks !== undefined) {
+    if (opts.peeks.length > MAX_DEBUG_PEEKS) {
+      return { ok: false, error: "usage", detail: `at most ${String(MAX_DEBUG_PEEKS)} --peek requests are allowed` };
+    }
+    for (let i = 0; i < opts.peeks.length; i++) {
+      const p = opts.peeks[i]!;
+      if (!Number.isSafeInteger(p.addr) || p.addr < 0) {
+        return { ok: false, error: "usage", detail: `invalid peek address ${String(p.addr)}` };
+      }
+      if (!Number.isSafeInteger(p.len) || p.len < 1) {
+        return { ok: false, error: "usage", detail: `invalid peek length ${String(p.len)}` };
+      }
+      if (p.len > MAX_DEBUG_PEEK_BYTES) {
+        return {
+          ok: false,
+          error: "peek-too-large",
+          detail: `peek length ${String(p.len)} exceeds ceiling of ${String(MAX_DEBUG_PEEK_BYTES)} bytes`,
+        };
+      }
+    }
+  }
+  if (
+    opts.stackWords !== undefined &&
+    (!Number.isSafeInteger(opts.stackWords) || opts.stackWords < 0 || opts.stackWords > MAX_DEBUG_STACK_WORDS)
+  ) {
+    return {
+      ok: false,
+      error: "usage",
+      detail: `stackWords ${String(opts.stackWords)} must be in [0, ${String(MAX_DEBUG_STACK_WORDS)}]`,
+    };
+  }
+  if (
+    opts.stackBytes !== undefined &&
+    (!Number.isSafeInteger(opts.stackBytes) ||
+      opts.stackBytes < MIN_DEBUG_STACK_BYTES ||
+      opts.stackBytes > MAX_DEBUG_STACK_BYTES)
+  ) {
+    return {
+      ok: false,
+      error: "usage",
+      detail: `stackBytes ${String(opts.stackBytes)} must be in [${String(MIN_DEBUG_STACK_BYTES)}, ${String(MAX_DEBUG_STACK_BYTES)}]`,
+    };
+  }
+  return { ok: true };
+}
+
 /** Validates debug slot limits, watchpoint alignment, and peek/step bounds fail-closed. */
 export function validateGuestDebugRequest(
   req: GuestDebugRequest,
@@ -247,33 +383,17 @@ export function validateGuestDebugRequest(
       }
     }
   }
-  if (req.peeks !== undefined) {
-    if (req.peeks.length > MAX_DEBUG_PEEKS) {
-      return { ok: false, error: "usage", detail: `at most ${String(MAX_DEBUG_PEEKS)} --peek requests are allowed` };
-    }
-    for (let i = 0; i < req.peeks.length; i++) {
-      const p = req.peeks[i]!;
-      if (p.len < 1 || p.len > MAX_DEBUG_PEEK_BYTES) {
-        return {
-          ok: false,
-          error: "peek-too-large",
-          detail: `peek length ${String(p.len)} exceeds ceiling of ${String(MAX_DEBUG_PEEK_BYTES)} bytes`,
-        };
-      }
-    }
-  }
+  const memCheck = validateGuestDebugMemoryOptions({
+    peeks: req.peeks,
+    stackWords: req.stackWords,
+    stackBytes: req.stackBytes,
+  });
+  if (!memCheck.ok) return memCheck;
   if (req.maxSteps !== undefined && (req.maxSteps < 0 || req.maxSteps > MAX_DEBUG_STEPS)) {
     return {
       ok: false,
       error: "usage",
       detail: `maxSteps ${String(req.maxSteps)} must be in [0, ${String(MAX_DEBUG_STEPS)}]`,
-    };
-  }
-  if (req.stackWords !== undefined && (req.stackWords < 0 || req.stackWords > MAX_DEBUG_STACK_WORDS)) {
-    return {
-      ok: false,
-      error: "usage",
-      detail: `stackWords ${String(req.stackWords)} must be in [0, ${String(MAX_DEBUG_STACK_WORDS)}]`,
     };
   }
   return { ok: true };
@@ -752,8 +872,7 @@ export function guestDebugArguments(
   }
   if (req.peeks !== undefined) {
     for (let i = 0; i < req.peeks.length; i++) {
-      const p = req.peeks[i]!;
-      args.push("--peek", `0x${p.addr.toString(16)}:${String(p.len)}`);
+      args.push("--peek", formatGuestDebugPeekArg(req.peeks[i]!));
     }
   }
   if (req.stackWords !== undefined) {
@@ -810,12 +929,6 @@ function readU64LeSafe(buf: Uint8Array, off: number): number {
   const lo = readU32Le(buf, off);
   const hi = readU32Le(buf, off + 4);
   return hi * 4294967296 + lo;
-}
-
-function bytesToHex(buf: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < buf.length; i++) s += buf[i]!.toString(16).padStart(2, "0");
-  return s;
 }
 
 const ARM64_SYSCALL_NR_TO_NAME: readonly [number, string][] = [
@@ -1087,37 +1200,14 @@ export function runArm64DebugEmu(
     peeksCaptured = true;
     for (let i = 0; i < req.peeks.length; i++) {
       const p = req.peeks[i]!;
-      const bytes: number[] = [];
-      for (let b = 0; b < p.len; b++) {
-        const v = mem.peekByte(p.addr + b);
-        if (v < 0) break;
-        bytes.push(v);
-      }
-      peeksOut.push({ addr: formatHexAddr(p.addr), requested: p.len, bytesHex: bytesToHex(new Uint8Array(bytes)) });
+      peeksOut.push({ addr: formatHexAddr(p.addr), requested: p.len, bytesHex: mem.peekHex(p.addr, p.len) });
     }
   };
 
   const captureStack = (): void => {
     if (stackWords.length > 0 || stackWordsReq === 0) return;
-    const sp = cpu.getRegAddr(31, true);
-    for (let w = 0; w < stackWordsReq; w++) {
-      let lo = 0;
-      let hi = 0;
-      let okWord = true;
-      for (let b = 0; b < 4; b++) {
-        const bv = mem.peekByte(sp + w * 8 + b);
-        if (bv < 0) { okWord = false; break; }
-        lo = (lo | (bv << (b * 8))) >>> 0;
-      }
-      if (!okWord) break;
-      for (let b = 0; b < 4; b++) {
-        const bv = mem.peekByte(sp + w * 8 + 4 + b);
-        if (bv < 0) { okWord = false; break; }
-        hi = (hi | (bv << (b * 8))) >>> 0;
-      }
-      if (!okWord) break;
-      stackWords.push(formatU64WordsHex(lo, hi));
-    }
+    const words = mem.peekU64Words(cpu.getRegAddr(31, true), stackWordsReq);
+    for (let i = 0; i < words.length; i++) stackWords.push(words[i]!);
   };
 
   let outcome: GuestDebugReply["outcome"] = "timeout";

@@ -280,6 +280,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--output-dir` | `run-elf` |
 | `--overrides` | `infer-contract` |
 | `--params` | `verify-wasm-leaf` |
+| `--peek` | `run-leaf`, `trace-leaf`, `trace-elf` |
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
 | `--profile` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf` |
@@ -296,8 +297,9 @@ commands in the first position, not flags that a command takes after its name.
 | `--seed` | `fuzz` |
 | `--show` | `fuzz` |
 | `--source` | `verify`, `audit`, `test`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `trace`, `profile --wasm` |
-| `--stack-bytes` | `run-elf`, `fuzz` |
+| `--stack-bytes` | `run-leaf`, `trace-leaf`, `run-elf`, `trace-elf`, `fuzz` |
 | `--stack-top` | `trace` |
+| `--stack-words` | `run-leaf`, `trace-leaf`, `trace-elf` |
 | `--stdin` | `run-leaf`, `trace-leaf`, `run-elf`, `trace`, `profile --wasm` |
 | `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf`, `trace`, `profile --wasm` |
 | `--stdin-seed` | `fuzz` |

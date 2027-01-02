@@ -2732,7 +2732,7 @@ static void child_run(const guest_plan *plan) {
   add_region(REG_INPUT_GUARD, PERM_NONE, (uint64_t)(uintptr_t)body + input_pages_bytes, PAGE, 0);
 
   uint64_t stack_total = 0;
-  uint64_t stack_bytes = plan->elf != NULL ? plan->stack_bytes : STACK_SIZE;
+  uint64_t stack_bytes = plan->stack_bytes;
   uint8_t *stack = map_guarded(STACK_BASE, stack_bytes, &stack_total);
   if (stack == NULL || mprotect(stack, stack_bytes, PROT_READ | PROT_WRITE) != 0) _exit(123);
   void *stack_top = (void *)(uintptr_t)(((uint64_t)(uintptr_t)(stack + stack_bytes)) & ~(uint64_t)15);
@@ -2982,6 +2982,21 @@ static void drain(int fd, capture *c) {
 #define COV_EDGE_BUCKETS 8192u
 #define COV_MAX_EDGES 4096u
 
+#define MAX_PEEK_BYTES 256
+#define MAX_PEEKS 16
+#define MAX_STACK_WORDS 64
+
+typedef struct {
+  uint64_t addr;
+  size_t len;
+  uint8_t data[MAX_PEEK_BYTES];
+  size_t read_len;
+} peek_req;
+
+static peek_req g_peeks[MAX_PEEKS];
+static int g_peek_count = 0;
+static size_t g_stack_words_req = 0;
+
 typedef struct {
   int slot, kind, hit, has_offset;
   uint64_t rip, addr, image_off;
@@ -3001,6 +3016,9 @@ typedef struct {
   uint64_t advisory_rss_limit;
   int hw_hit_count, hw_hits_truncated, hw_slot_hits[GUEST_HW_SLOTS];
   hw_hit hit[MAX_HW_HITS];
+  int peeks_captured, stack_words_captured;
+  uint64_t stack_words[MAX_STACK_WORDS];
+  size_t stack_words_read;
   uint64_t steps, wall_us, result;
   /* Each call a re-entrant run made, in order, and how many there were. */
   int calls_done;
@@ -3867,6 +3885,75 @@ static void record_hit(run_state *st, int slot, int kind, uint64_t dr6, uint64_t
   }
 }
 
+/* Returns how many contiguous guest-readable bytes begin at `addr` inside a mapped region
+ * with `perms != PERM_NONE`, or 0 when `addr` lies outside all readable guest regions (such as
+ * lower/upper PROT_NONE guard pages or unmapped addresses). PTRACE_PEEKDATA uses FOLL_FORCE on
+ * Linux and would otherwise read zero bytes from unrecorded PROT_NONE guard pages (like the
+ * upper stack guard mapped by `map_guarded`). */
+static size_t readable_bytes_at(uint64_t addr) {
+  if (g_share == NULL) return 0;
+  for (int i = 0; i < g_share->region_count; i++) {
+    const region_rec r = g_share->region[i];
+    if (r.perms == PERM_NONE) continue;
+    uint64_t end = 0;
+    if (add_u64(r.base, r.len, &end) != 0) continue;
+    if (addr >= r.base && addr < end) {
+      uint64_t rem = end - addr;
+      return rem > (uint64_t)MAX_PEEK_BYTES * 8ULL ? (size_t)MAX_PEEK_BYTES * 8ULL : (size_t)rem;
+    }
+  }
+  return 0;
+}
+
+/* Read-only PTRACE_PEEKDATA helper matching native/guest-debug.c (never writes guest memory). */
+static size_t peek_guest_bytes(pid_t pid, uint64_t addr, uint8_t *dst, size_t len) {
+  if (len == 0) return 0;
+  size_t done = 0;
+  while (done < len) {
+    if ((uint64_t)done > UINT64_MAX - addr) break;
+    uint64_t cur = addr + (uint64_t)done;
+    size_t avail = readable_bytes_at(cur);
+    if (avail == 0) break;
+    uint64_t aligned = cur & ~7ULL;
+    size_t off = (size_t)(cur - aligned);
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)aligned, NULL);
+    if (word == -1 && errno != 0) break;
+    uint8_t tmp[8];
+    memcpy(tmp, &word, 8);
+    size_t take = 8 - off;
+    if (take > avail) take = avail;
+    if (take > len - done) take = len - done;
+    memcpy(dst + done, tmp + off, take);
+    done += take;
+  }
+  return done;
+}
+
+static void capture_peeks_and_stack(pid_t pid, uint64_t sp, int at_return, run_state *st) {
+  if (!st->peeks_captured && g_peek_count > 0) {
+    for (int p = 0; p < g_peek_count; p++) {
+      g_peeks[p].read_len = peek_guest_bytes(pid, g_peeks[p].addr, g_peeks[p].data, g_peeks[p].len);
+    }
+    st->peeks_captured = 1;
+  }
+  if (!st->stack_words_captured && g_stack_words_req > 0 && sp != 0) {
+    uint64_t read_sp = sp;
+    size_t count = g_stack_words_req;
+    if (at_return && g_share != NULL && g_share->stack_len >= 8) {
+      uint64_t stack_end = 0;
+      if (add_u64(g_share->stack_base, g_share->stack_len, &stack_end) == 0 && sp == stack_end) {
+        size_t max_words = (size_t)(g_share->stack_len / 8);
+        if (count > max_words) count = max_words;
+        read_sp = stack_end - (uint64_t)count * 8ULL;
+      }
+    }
+    size_t got = peek_guest_bytes(pid, read_sp, (uint8_t *)st->stack_words, count * 8);
+    st->stack_words_read = got / 8;
+    st->stack_words_captured = 1;
+  }
+}
+
 /* Check whether `rip` holds a guest trap instruction in either leaf mode (single code range)
  * or ELF mode (mapped segments backed by the ELF file buffer `code[0..file_len)`). */
 static int guest_image_trap_at(const uint8_t *code, uint64_t file_len, uint64_t base, uint64_t code_len,
@@ -4285,6 +4372,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           else any_watch = 1;
           record_hit(st, i, hw.slot[i].kind, dr6, rip, hw.slot[i].addr);
         }
+        capture_peeks_and_stack(pid, guest_reg_sp(&regs), 0, st);
         int before_execute = guest_hw_is_before_execute(dr6, any_execute);
         if (before_execute) {
           resume_rf = (any_execute ? 1 : 0) | (any_watch ? 2 : 0);
@@ -4386,6 +4474,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
             kill_and_reap_threads(&threads, st);
             return;
           }
+          capture_peeks_and_stack(pid, guest_reg_sp(&regs), 1, st);
           if (guest_advance_past_stub_trap(pid, &regs) != 0) return;
           ptrace(PTRACE_CONT, pid, NULL, NULL);
           continue;
@@ -4399,6 +4488,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           continue;
         }
         if (!single_step || guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program)) {
+          capture_peeks_and_stack(pid, guest_reg_sp(&regs), 0, st);
           fault_from_stop(pid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, code_len, base, rip, &st->fault.rip, &st->offset_known);
           st->have_fault = 1;
@@ -4408,6 +4498,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         }
       }
     } else if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE) {
+      capture_peeks_and_stack(pid, guest_reg_sp(&regs), 0, st);
       fault_from_stop(pid, sig, &st->fault);
       st->have_fault = 1;
       st->offset_known = 1;
@@ -4419,7 +4510,10 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
        * declare, and a reader should not have to rebuild the helper to find out. The stop
        * arrives with the number still in the register the calling convention passes it in. */
       guest_regs_t seccomp_regs;
-      if (guest_get_regs(pid, &seccomp_regs) == 0) st->seccomp_nr = guest_reg_syscall_nr(&seccomp_regs);
+      if (guest_get_regs(pid, &seccomp_regs) == 0) {
+        st->seccomp_nr = guest_reg_syscall_nr(&seccomp_regs);
+        capture_peeks_and_stack(pid, guest_reg_sp(&seccomp_regs), 0, st);
+      }
       st->outcome = OUT_SECCOMP;
       kill_and_reap_threads(&threads, st);
       return;
@@ -4437,6 +4531,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       continue;
     } else {
       /* A signal the guest did not ask for and cannot handle: report it as a fault. */
+      capture_peeks_and_stack(pid, guest_reg_sp(&regs), 0, st);
       fault_from_stop(pid, sig, &st->fault);
       st->have_fault = 1;
       st->offset_known = 1;
@@ -4447,6 +4542,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
 
     if (inside && counts_as_a_step && st->trace != NULL) {
       if (st->steps >= max_steps) {
+        capture_peeks_and_stack(pid, guest_reg_sp(&regs), 0, st);
         st->outcome = OUT_STEP_LIMIT;
         kill_and_reap_threads(&threads, st);
         return;
@@ -4631,6 +4727,23 @@ static int parse_watch(const char *text, hw_slot *slot) {
   slot->kind = kind;
   slot->len = (int)len;
   slot->relative = 0;
+  return 0;
+}
+
+static int parse_peek_spec(const char *v, peek_req *req) {
+  const char *c = strchr(v, ':');
+  if (c == NULL || strchr(c + 1, ':') != NULL) return -1;
+  char a_buf[64];
+  size_t al = (size_t)(c - v);
+  if (al == 0 || al >= sizeof a_buf) return -1;
+  memcpy(a_buf, v, al);
+  a_buf[al] = '\0';
+  uint64_t addr = 0, len = 0;
+  if (parse_u64(a_buf, &addr) != 0 || parse_u64(c + 1, &len) != 0 || len < 1) return -1;
+  if (len > MAX_PEEK_BYTES) return -2;
+  req->addr = addr;
+  req->len = (size_t)len;
+  req->read_len = 0;
   return 0;
 }
 
@@ -7446,6 +7559,16 @@ int main(int argc, char **argv) {
        * refused rather than moved. */
       if (slot->addr % (uint64_t)slot->len != 0) return fail(2, "watch-address-unaligned", v);
       g_hw.count++;
+    } else if (strcmp(a, "--peek") == 0) {
+      if (g_peek_count >= MAX_PEEKS) return fail(2, "usage", "too many --peek specs");
+      int rc = parse_peek_spec(v, &g_peeks[g_peek_count]);
+      if (rc == -2) return fail(2, "peek-too-large", v);
+      if (rc != 0) return fail(2, "usage", v);
+      g_peek_count++;
+    } else if (strcmp(a, "--stack-words") == 0) {
+      uint64_t w = 0;
+      if (parse_u64(v, &w) != 0 || w > MAX_STACK_WORDS) return fail(2, "usage", v);
+      g_stack_words_req = (size_t)w;
     } else if (strcmp(a, "--foreign-abi") == 0) {
       if (strcmp(v, "sysv") == 0) {
         if (GUEST_ELF_MACHINE != 62) return fail(2, "unsupported-foreign-abi", v);
@@ -7772,6 +7895,12 @@ int main(int argc, char **argv) {
         return fail(2, "rss-limit-exceeded", detail);
       }
     }
+  } else if (stack_bytes > eff_mem_span) {
+    char detail[192];
+    snprintf(detail, sizeof detail,
+             "leaf stack requires %llu bytes, which exceeds --rss-bytes %llu; raise --rss-bytes to at least %llu",
+             (unsigned long long)stack_bytes, (unsigned long long)eff_mem_span, (unsigned long long)stack_bytes);
+    return fail(2, "rss-limit-exceeded", detail);
   }
   /* Enforce host CPU ISA + optional feature capability gate. */
   int scanned_level = ISA_LEVEL_V1;
@@ -8667,6 +8796,20 @@ int main(int argc, char **argv) {
     out_addf(&b, ",\"dr6\":\"0x%llx\"}", (unsigned long long)hit->dr6);
   }
   out_addf(&b, "],\"hwHitsTruncated\":%s", st.hw_hits_truncated ? "true" : "false");
+  out_addf(&b, ",\"peeks\":[");
+  for (int i = 0; i < g_peek_count; i++) {
+    out_addf(&b, "%s{\"addr\":\"0x%llx\",\"requested\":%zu,\"bytesHex\":\"",
+             i == 0 ? "" : ",", (unsigned long long)g_peeks[i].addr, g_peeks[i].len);
+    for (size_t j = 0; j < g_peeks[i].read_len; j++) {
+      out_addf(&b, "%02x", g_peeks[i].data[j]);
+    }
+    out_addf(&b, "\"}");
+  }
+  out_addf(&b, "],\"stackWords\":[");
+  for (size_t i = 0; i < st.stack_words_read; i++) {
+    out_addf(&b, "%s\"0x%llx\"", i == 0 ? "" : ",", (unsigned long long)st.stack_words[i]);
+  }
+  out_addf(&b, "]");
   /* The argument vector the guest was given, so a reader can see what it saw. */
   out_addf(&b, ",\"argv\":[");
   if (elf_path != NULL) {
@@ -8758,7 +8901,7 @@ int main(int argc, char **argv) {
            (unsigned long long)timeout_ms, (unsigned long long)cpu_ms, (unsigned long long)rss_bytes,
            (unsigned long long)stdout_cap, (unsigned long long)stderr_cap,
            (unsigned long long)max_code, (unsigned long long)max_input,
-           (unsigned long long)(elf_path != NULL ? stack_bytes : STACK_SIZE));
+           (unsigned long long)stack_bytes);
   if (st.cov_insns != NULL) {
     out_addf(&b, ",\"coverage\":{\"steps\":%llu,\"truncated\":%s,\"saturated\":%s,\"insns\":[",
              (unsigned long long)st.cov_steps,
