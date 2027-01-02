@@ -383,10 +383,13 @@
       "files": {
         "intent.md": "sha256:9db84d1b323b187713eb98ac5d05cc63586030cd6bd475578b456ff17379501b",
         "wasm32/code.hex": "sha256:eaee0b43b7cfc20762b8a91592a0b9e75aef47df8b1c51e4dd105398ce0187dd",
+        "wasm32/proof.json": "sha256:64cca7357270d6d38779246c181c026ef37566693fec088e6b680bd72092641e",
+        "wasm32/spec.json": "sha256:c8485338878a5c8a126a66adfdd57d5f3142d65e770f151289b451a03c11e9a1",
         "wasm32/tests/public.json": "sha256:9128da85f7496ecb94966dde92f88fbdd996e422a0c67e2374d99d33b9b65967"
       },
-      "bundle_digest": "sha256:c4b3a60ab6c260bd25928c875719429f3b747e9d56ca32932f81e25fe28e1c1a",
-      "tests_digest": "sha256:26e2efd82f45b89d4853a53446f0c4687bf6c8f211b46bfefeff73c42c0a6c34"
+      "bundle_digest": "sha256:8059c44b1fa2820dd97e69bc2f0e4894a3ed3878a8aaf2ca7bacd9db839b9465",
+      "tests_digest": "sha256:26e2efd82f45b89d4853a53446f0c4687bf6c8f211b46bfefeff73c42c0a6c34",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): crossings <= count, count==0 mem_unchanged_all, bit-exact 2-sample sign-change witness (+1 -> [-1, +1] => 2 crossings & state'=+1.0), and loop termination."
     }
   }
 }

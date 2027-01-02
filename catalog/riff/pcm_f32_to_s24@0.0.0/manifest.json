@@ -393,10 +393,13 @@
       "files": {
         "intent.md": "sha256:b9a3024263d0ae77a35e3c9e91cb421c76dcc0faaf7a5c405b18edcfc5c1b183",
         "wasm32/code.hex": "sha256:4ac6b685d86267db19b5af68af9c0d878de51150a09eb3757a5a0b7822ac8e83",
+        "wasm32/proof.json": "sha256:ad955811ac60523aa4a8511b2adbd7f7448b3b5117f348537639aa97e4c0a011",
+        "wasm32/spec.json": "sha256:f1dbab511f0dd68504ef452f14b3b821043e89dbc5b37a6099053647e6cf0567",
         "wasm32/tests/public.json": "sha256:d7402788e5839028d624d89f5d910475cb1860e628c7cfadaa479c433f13a4b1"
       },
-      "bundle_digest": "sha256:587230e42da35217a91496420125920089bb1703e2102b6f531236f89561f8ae",
-      "tests_digest": "sha256:538d55e326c8a109a0027b1e068684a408ad44c2f3139bfd7de4877a7e13f89b"
+      "bundle_digest": "sha256:5570d45bf80c521500fd846849c021c8a88014beaed8e03e890cc8c28dd046fc",
+      "tests_digest": "sha256:538d55e326c8a109a0027b1e068684a408ad44c2f3139bfd7de4877a7e13f89b",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): frames_out==frames, frames==0 mem_unchanged_all, bit-exact 2-frame f32->s24 LE witness ([0.5, -1.0] -> [0x400000, -0x800000]), and loop termination."
     }
   }
 }
