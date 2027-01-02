@@ -1550,6 +1550,17 @@ test("x86_64-doitm-v2 proves bswap constant-time while doitm-v1 stays frozen and
   assert.equal(lookupX64Latency(mk("crypto", "aesenc"), "x86_64-doitm-v2"), "fixed_all");
   assert.equal(lookupX64Latency(mk("crypto", "pclmulqdq"), "x86_64-doitm-v2"), "fixed_all");
   assert.equal(lookupX64Latency(mk("crypto", "sha256rnds2"), "x86_64-doitm-v2"), "fixed_all");
+  // Intel DOIT (Document ID 768547, rev 2026-02-23) does NOT list bitscan/popcnt; they stay variable in both v1 and v2.
+  for (const [cls, op] of [
+    ["bitscan", "bsf"],
+    ["bitscan", "bsr"],
+    ["bitscan", "lzcnt"],
+    ["bitscan", "tzcnt"],
+    ["popcnt", "popcnt"],
+  ] as const) {
+    assert.equal(lookupX64Latency(mk(cls, op), "x86_64-doitm-v1"), "variable", `${op} must stay variable under x86_64-doitm-v1`);
+    assert.equal(lookupX64Latency(mk(cls, op), "x86_64-doitm-v2"), "variable", `${op} must stay variable under x86_64-doitm-v2`);
+  }
 
   // Exhaustive dispatch fails closed on wrong-arch or unknown models (no silent fallback to no-mul).
   const badModel = "aarch64-dit-v1" as CtModelId;
