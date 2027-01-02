@@ -551,6 +551,22 @@ export function activeFrameOffset(frame: FrameState): number {
   return frame.dynamicAlign !== undefined ? frame.dynamicAlign.alignedLocalOffset : frame.rspOffset;
 }
 
+/** Worst-case live SP depth below `entry_sp`, including `slackBytes` when dynamic alignment is active. */
+export function frameMaxSpDepth(frame: FrameState): number {
+  if (frame.dynamicAlign !== undefined) {
+    return frame.dynamicAlign.preAlignRspOffset + frame.dynamicAlign.slackBytes + frame.dynamicAlign.alignedLocalOffset;
+  }
+  return frame.rspOffset;
+}
+
+/** Minimum guaranteed live SP depth below `entry_sp` (assuming zero alignment slack when dynamically aligned). */
+export function frameMinSpDepth(frame: FrameState): number {
+  if (frame.dynamicAlign !== undefined) {
+    return frame.dynamicAlign.preAlignRspOffset + frame.dynamicAlign.alignedLocalOffset;
+  }
+  return frame.rspOffset;
+}
+
 /** Live slot map for `[sp + disp]` spills and `savedSimd` slots. */
 export function activeFrameSlots(frame: FrameState): Map<number, FrameSlot> {
   return frame.dynamicAlign !== undefined ? frame.dynamicAlign.slots : frame.slots;
@@ -970,6 +986,13 @@ export function pruneAndCapSyntheticRoRegions(next: FlowState): void {
       markPtr(slot.value);
     }
   }
+  if (next.frame.dynamicAlign !== undefined) {
+    for (const slot of next.frame.dynamicAlign.slots.values()) {
+      if (slot.kind === "spill") {
+        markPtr(slot.value);
+      }
+    }
+  }
   if (next.frame.callerSlots !== undefined) {
     for (const cs of next.frame.callerSlots.values()) {
       if (cs.initialized) {
@@ -1020,6 +1043,13 @@ export function pruneAndCapSyntheticRoRegions(next: FlowState): void {
     for (const [depth, slot] of next.frame.slots) {
       if (slot.kind === "spill" && hasEvicted(slot.value)) {
         next.frame.slots.delete(depth);
+      }
+    }
+    if (next.frame.dynamicAlign !== undefined) {
+      for (const [depth, slot] of next.frame.dynamicAlign.slots) {
+        if (slot.kind === "spill" && hasEvicted(slot.value)) {
+          next.frame.dynamicAlign.slots.delete(depth);
+        }
       }
     }
   }

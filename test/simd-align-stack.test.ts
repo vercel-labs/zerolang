@@ -17,7 +17,7 @@ import { isPtr, ptrAbsAlign } from "../src/verify/domain.ts";
 import { leafFlow } from "../src/verify/flow.ts";
 import { verifyLeaf, verifyLeafWithStates } from "../src/verify/index.ts";
 import { NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
-import { AVX2_PROFILE, AVX512_PROFILE, SIMD_PROFILE } from "../src/verify/isa-profile.ts";
+import { AVX2_PROFILE, AVX512_PROFILE, AVX512_V2_PROFILE, SIMD_PROFILE } from "../src/verify/isa-profile.ts";
 import { verifyLeafShadow } from "../src/verify/shadow-ir.ts";
 
 function hexBytes(hex: string): number[] {
@@ -528,4 +528,72 @@ test("disconnected pure nop padding before a loop header verifies natively while
   assert.equal(badRes.diff, null, JSON.stringify(badRes.diff));
   assert.equal(badRes.oldResult.ok, false);
   assert.equal(badRes.oldResult.code, "unreachable-instruction");
+});
+
+test("syncWalks invalidates stale pointer/counter walks in dynamically aligned spill slots", () => {
+  // Negative: spill `rdi` (holding entry walk `off + rsi == len`) into an aligned frame,
+  // reassign counter `rsi` (`mov esi, 1`), reload `rdi` into `rcx`, and dereference `[rcx]`
+  // with NO length guard (OOB when len == 0!). Must fail closed in both direct and IR verifiers.
+  // push rbp (55); mov rbp, rsp (48 89 e5); and rsp, -32 (48 83 e4 e0); sub rsp, 32 (48 83 ec 20);
+  // mov [rsp], rdi (48 89 3c 24); mov esi, 1 (be 01 00 00 00); mov rcx, [rsp] (48 8b 0c 24);
+  // movzx eax, byte [rcx] (0f b6 01); mov rsp, rbp (48 89 ec); pop rbp (5d); ret (c3)
+  const staleWalkHex =
+    "55 48 89 e5 48 83 e4 e0 48 83 ec 20 48 89 3c 24 be 01 00 00 00 48 8b 0c 24 0f b6 01 48 89 ec 5d c3";
+  const staleRes = verifyLeafShadow("x64-aligned-spill-stale-walk-fail", hexBytes(staleWalkHex), AVX2_PROFILE);
+  assert.equal(staleRes.diff, null, JSON.stringify(staleRes.diff));
+  assert.equal(staleRes.oldResult.ok, false);
+  assert.equal(staleRes.oldResult.code, "illegal-memory-access");
+
+  // Positive: properly guarded (`test rsi, rsi; jz done`) without corrupting `rsi`, reloading
+  // the spilled pointer from the aligned frame keeps the live walk and proves `byte [rcx]` safe.
+  // test rsi, rsi (48 85 f6); jz done (+28 = 1c);
+  // push rbp (55); mov rbp, rsp (48 89 e5); and rsp, -32 (48 83 e4 e0); sub rsp, 32 (48 83 ec 20);
+  // mov [rsp], rdi (48 89 3c 24); mov rcx, [rsp] (48 8b 0c 24); movzx eax, byte [rcx] (0f b6 01);
+  // mov rsp, rbp (48 89 ec); pop rbp (5d); ret (c3);
+  // done: xor eax, eax (31 c0); ret (c3)
+  const validWalkHex =
+    "48 85 f6 74 1c 55 48 89 e5 48 83 e4 e0 48 83 ec 20 48 89 3c 24 48 8b 0c 24 0f b6 01 48 89 ec 5d c3 31 c0 c3";
+  const validRes = verifyLeafShadow("x64-aligned-spill-valid-walk-ok", hexBytes(validWalkHex), AVX2_PROFILE);
+  assert.equal(validRes.diff, null, JSON.stringify(validRes.diff));
+  assert.equal(validRes.oldResult.ok, true, `${validRes.oldResult.code}: ${validRes.oldResult.message}`);
+});
+
+test("checkStackProbes includes dynamic alignment slack and aligned-frame allocation in guard-page probe depth", () => {
+  const largeAvx512 = {
+    ...AVX512_V2_PROFILE,
+    maxStackBytes: 8192,
+    maxFrameBytes: 8192,
+    maxLocalBytes: 8192,
+  };
+
+  // Negative 1: `push rbp` (8B probed) + `and rsp, -64` (56B slack -> 64B) + `sub rsp, 4048`
+  // reaches worst-case depth 4112B (4112 - 8 = 4104 > 4096 guard page!) even though 4048 < 4096.
+  // Touching `[rsp]` without an intermediate guard-page probe MUST fail closed.
+  // push rbp (55); mov rbp, rsp (48 89 e5); and rsp, -64 (48 83 e4 c0);
+  // sub rsp, 4048 (48 81 ec d0 0f 00 00); mov [rsp], rax (48 89 04 24);
+  // mov rsp, rbp (48 89 ec); pop rbp (5d); ret (c3)
+  const slackSkipHex = "55 48 89 e5 48 83 e4 c0 48 81 ec d0 0f 00 00 48 89 04 24 48 89 ec 5d c3";
+  const slackSkipRes = verifyLeafShadow("x64-aligned-guard-page-slack-fail", hexBytes(slackSkipHex), largeAvx512);
+  assert.equal(slackSkipRes.diff, null, JSON.stringify(slackSkipRes.diff));
+  assert.equal(slackSkipRes.oldResult.ok, false);
+  assert.equal(slackSkipRes.oldResult.code, "stack-imbalance");
+  assert.match(slackSkipRes.oldResult.message, /guard page/);
+
+  // Negative 2: `and rsp, -32; sub rsp, 4096; mov [rsp], rax` skips guard page (4128 - 8 = 4120 > 4096).
+  const pageSkipHex = "55 48 89 e5 48 83 e4 e0 48 81 ec 00 10 00 00 48 89 04 24 48 89 ec 5d c3";
+  const pageSkipRes = verifyLeafShadow("x64-aligned-guard-page-4096-fail", hexBytes(pageSkipHex), largeAvx512);
+  assert.equal(pageSkipRes.diff, null, JSON.stringify(pageSkipRes.diff));
+  assert.equal(pageSkipRes.oldResult.ok, false);
+  assert.equal(pageSkipRes.oldResult.code, "stack-imbalance");
+  assert.match(pageSkipRes.oldResult.message, /guard page/);
+
+  // Positive: sequential intermediate probe at `[rsp + 128]` (maxDeepest = 4160 - 128 = 4032,
+  // 4032 - 8 = 4024 <= 4096; advances curProbed to minDeepest = 4104 - 128 = 3976) before
+  // touching `[rsp]` (maxDeepest = 4160, 4160 - 3976 = 184 <= 4096) verifies cleanly!
+  // mov [rsp + 128], rax = 48 89 84 24 80 00 00 00
+  const probedHex =
+    "55 48 89 e5 48 83 e4 c0 48 81 ec 00 10 00 00 48 89 84 24 80 00 00 00 48 89 04 24 48 89 ec 5d c3";
+  const probedRes = verifyLeafShadow("x64-aligned-guard-page-probed-ok", hexBytes(probedHex), largeAvx512);
+  assert.equal(probedRes.diff, null, JSON.stringify(probedRes.diff));
+  assert.equal(probedRes.oldResult.ok, true, `${probedRes.oldResult.code}: ${probedRes.oldResult.message}`);
 });

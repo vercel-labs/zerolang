@@ -410,6 +410,9 @@ function stepDelta(
 ): DeltaState {
   const next = copyDelta(s);
   const op = insn.opName;
+  if (flowState.frame.dynamicAlign !== undefined) {
+    next.slots.clear();
+  }
   const rspDepth = flowState.frame.rspOffset;
 
   // Structural invariant: no tracked slot may ever lie below current live `rsp`/`sp`.
@@ -1074,6 +1077,9 @@ function stepIntervalState(
   const s = observeIntervalGuards(rawState, flowState);
   const next = copyIntervalState(s);
   const op = insn.opName;
+  if (flowState.frame.dynamicAlign !== undefined) {
+    next.slots.clear();
+  }
   const rspDepth = flowState.frame.rspOffset;
 
   invalidateSlotsBelowRsp(next.slots, -rspDepth);

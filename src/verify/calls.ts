@@ -2015,12 +2015,7 @@ function applyContractCall(
     }
   }
   const fpRegName = arch.id === "linux-aarch64" ? "x29" : "rbp";
-  const preservedSimd =
-    profile.calleeSavedSimd !== undefined
-      ? profile.calleeSavedSimd
-      : arch.id === "linux-aarch64"
-        ? ARM64_CALLEE_SAVED_SIMD
-        : [];
+  const preservedSimd = profile.calleeSavedSimd;
   for (const reg of contract.abi.clobbers) {
     const idx = archGprIndex(arch, reg);
     if (idx >= 0) {
@@ -2259,6 +2254,11 @@ function collectLiveRegionIds(state: FlowState): Set<string> {
   for (let i = 0; i < state.regs.length; i++) addVal(state.regs[i]);
   for (const slot of state.frame.slots.values()) {
     if (slot.kind === "spill") addVal(slot.value);
+  }
+  if (state.frame.dynamicAlign !== undefined) {
+    for (const slot of state.frame.dynamicAlign.slots.values()) {
+      if (slot.kind === "spill") addVal(slot.value);
+    }
   }
   if (state.frame.callerSlots !== undefined) {
     for (const cs of state.frame.callerSlots.values()) {

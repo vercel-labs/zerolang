@@ -118,6 +118,7 @@ import {
   type CmpOperand,
   type FlagFact,
   type FlowState,
+  type FrameSlot,
   type FrameState,
   type RegCap,
   type RegVal,
@@ -1325,10 +1326,9 @@ export function updateFpAnchorForInsn(
 /** Effective callee-saved SIMD register list for `(profile, arch)`. */
 export function effectiveCalleeSavedSimd(
   profile: LeafProfile,
-  arch: ArchDescriptor,
+  _arch: ArchDescriptor,
 ): readonly string[] {
-  if (profile.calleeSavedSimd !== undefined) return profile.calleeSavedSimd;
-  return arch.id === "linux-aarch64" ? ARM64_CALLEE_SAVED_SIMD : [];
+  return profile.calleeSavedSimd;
 }
 
 /** Canonicalizes a SIMD register name (`b/h/s/d/q/vN` -> `vN` on AArch64; `xmm/ymm/zmmN` -> `xmmN` on x86-64). */
@@ -3315,15 +3315,16 @@ export function syncWalks(
   }
   // A spilled pointer keeps the same relations, so a counter the instruction moves has
   // to move them in the slot too. The slot holds the value the store left, not a fresh
-  // copy of the register.
-  if (after.frame.slots.size > 0) {
-    for (const [depth, slot] of after.frame.slots.entries()) {
+  // copy of the register. Sync both static frame slots and dynamically aligned frame slots.
+  const syncSlotMap = (slots: Map<number, FrameSlot>): void => {
+    if (slots.size === 0) return;
+    for (const [depth, slot] of slots.entries()) {
       if (slot.kind !== "spill") {
         continue;
       }
       const synced = syncValueWalks(before, after, insn, writtenMask, slot.value, arch);
       if (synced !== slot.value) {
-        after.frame.slots.set(
+        slots.set(
           depth,
           slot.width === undefined
             ? { kind: "spill", value: synced }
@@ -3331,6 +3332,10 @@ export function syncWalks(
         );
       }
     }
+  };
+  syncSlotMap(after.frame.slots);
+  if (after.frame.dynamicAlign !== undefined) {
+    syncSlotMap(after.frame.dynamicAlign.slots);
   }
   if (after.frame.callerSlots !== undefined && after.frame.callerSlots.size > 0) {
     for (const [off, cs] of after.frame.callerSlots.entries()) {
