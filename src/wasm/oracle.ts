@@ -747,20 +747,45 @@ function stepMemoryLimitsText(
   return err(bytes, "oracle-bad-limits", pos, `bad limits flag 0x${hexByte(fl.value)} at ${String(pos)}`);
 }
 
-function stepMemArgText(bytes: readonly number[], pos: number, end: number, isMemory64: boolean): Step<string> {
+function stepMemArgText(
+  bytes: readonly number[],
+  pos: number,
+  end: number,
+  isMemory64: boolean,
+  memoryIs64: readonly boolean[] | null = null,
+): Step<string> {
   const al = stepVarU32(bytes, pos, end);
   if (al.ok === false) return al;
-  if (al.value >= 64) {
+  // W3C WebAssembly Core 3.0 §5.4.7 (Multi-Memory):
+  //   0 <= n < 64   => align = n, memIdx = 0
+  //   64 <= n < 128 => align = n - 64, followed by memIdx:u32
+  //   n >= 128      => invalid (fail closed)
+  if (al.value >= 128) {
     return err(bytes, "oracle-bad-memarg", pos, `memarg align ${String(al.value)} invalid at ${String(pos)}`, al.next - pos);
   }
-  if (isMemory64) {
-    const off = stepVarU64Text(bytes, al.next, end);
-    if (off.ok === false) return off;
-    return { ok: true, value: `align=${String(al.value)} offset=${off.value}`, next: off.next };
+  let realAlign = al.value;
+  let memIdx = 0;
+  let offPos = al.next;
+  if ((al.value & 0x40) !== 0) {
+    realAlign = al.value & 0x3f;
+    const mi = stepVarU32(bytes, al.next, end);
+    if (mi.ok === false) return mi;
+    memIdx = mi.value;
+    offPos = mi.next;
   }
-  const off = stepVarU32(bytes, al.next, end);
+  const useMem64 =
+    memoryIs64 !== null && memIdx < memoryIs64.length
+      ? (memoryIs64[memIdx] === true)
+      : isMemory64;
+  const prefix = memIdx === 0 ? "" : `mem=${String(memIdx)} `;
+  if (useMem64) {
+    const off = stepVarU64Text(bytes, offPos, end);
+    if (off.ok === false) return off;
+    return { ok: true, value: `${prefix}align=${String(realAlign)} offset=${off.value}`, next: off.next };
+  }
+  const off = stepVarU32(bytes, offPos, end);
   if (off.ok === false) return off;
-  return { ok: true, value: `align=${String(al.value)} offset=${String(off.value)}`, next: off.next };
+  return { ok: true, value: `${prefix}align=${String(realAlign)} offset=${String(off.value)}`, next: off.next };
 }
 
 function stepBlockTypeText(bytes: readonly number[], pos: number, end: number): Step<string> {
@@ -790,7 +815,14 @@ function stepBlockTypeText(bytes: readonly number[], pos: number, end: number): 
   return err(bytes, "oracle-bad-blocktype", pos, `bad blocktype at ${String(pos)}`, 5);
 }
 
-function stepImm(bytes: readonly number[], pos: number, end: number, tag: ImmTag, isMemory64: boolean): Step<string> {
+function stepImm(
+  bytes: readonly number[],
+  pos: number,
+  end: number,
+  tag: ImmTag,
+  isMemory64: boolean,
+  memoryIs64: readonly boolean[] | null = null,
+): Step<string> {
   if (tag === "none") return { ok: true, value: "", next: pos };
   if (tag === "z0") {
     const b = stepU8(bytes, pos, end);
@@ -846,30 +878,25 @@ function stepImm(bytes: readonly number[], pos: number, end: number, tag: ImmTag
     }
     return { ok: true, value: `types=[${types.join(",")}]`, next: cur };
   }
-  if (tag === "ma") return stepMemArgText(bytes, pos, end, isMemory64);
+  if (tag === "ma") return stepMemArgText(bytes, pos, end, isMemory64, memoryIs64);
   if (tag === "mz") {
-    const b = stepU8(bytes, pos, end);
-    if (b.ok === false) return b;
-    if (b.value !== 0x00) return err(bytes, "oracle-bad-reserved", pos, `expected 0x00 at ${String(pos)}`);
-    return { ok: true, value: "mem=0", next: b.next };
+    const m = stepVarU32(bytes, pos, end);
+    if (m.ok === false) return m;
+    return { ok: true, value: `mem=${String(m.value)}`, next: m.next };
   }
   if (tag === "mc") {
-    const b0 = stepU8(bytes, pos, end);
-    if (b0.ok === false) return b0;
-    const b1 = stepU8(bytes, b0.next, end);
-    if (b1.ok === false) return b1;
-    if (b0.value !== 0x00 || b1.value !== 0x00) {
-      return err(bytes, "oracle-bad-reserved", pos, `memory.copy expects 00 00 at ${String(pos)}`, 2);
-    }
-    return { ok: true, value: "dst=0 src=0", next: b1.next };
+    const dst = stepVarU32(bytes, pos, end);
+    if (dst.ok === false) return dst;
+    const src = stepVarU32(bytes, dst.next, end);
+    if (src.ok === false) return src;
+    return { ok: true, value: `dst=${String(dst.value)} src=${String(src.value)}`, next: src.next };
   }
   if (tag === "mi") {
     const d = stepVarU32(bytes, pos, end);
     if (d.ok === false) return d;
-    const z = stepU8(bytes, d.next, end);
-    if (z.ok === false) return z;
-    if (z.value !== 0x00) return err(bytes, "oracle-bad-reserved", d.next, `memory.init expects mem 0 at ${String(d.next)}`);
-    return { ok: true, value: `data=${String(d.value)} mem=0`, next: z.next };
+    const m = stepVarU32(bytes, d.next, end);
+    if (m.ok === false) return m;
+    return { ok: true, value: `data=${String(d.value)} mem=${String(m.value)}`, next: m.next };
   }
   if (tag === "u2") {
     const a = stepVarU32(bytes, pos, end);
@@ -944,7 +971,7 @@ function stepImm(bytes: readonly number[], pos: number, end: number, tag: ImmTag
   }
   // mal16 / mal8 / mal4 / mal2
   const max = tag === "mal16" ? 16 : tag === "mal8" ? 8 : tag === "mal4" ? 4 : 2;
-  const ma = stepMemArgText(bytes, pos, end, isMemory64);
+  const ma = stepMemArgText(bytes, pos, end, isMemory64, memoryIs64);
   if (ma.ok === false) return ma;
   const lane = stepU8(bytes, ma.next, end);
   if (lane.ok === false) return lane;
@@ -964,6 +991,7 @@ function stepOneInsn(
   allowTailCall: boolean = false,
   allowRelaxedSimd: boolean = false,
   allowWideArithmetic: boolean = false,
+  memoryIs64: readonly boolean[] | null = null,
 ): Step<WasmOracleInsn> {
   const opStep = stepU8(bytes, pos, end);
   if (opStep.ok === false) return opStep;
@@ -1021,7 +1049,7 @@ function stepOneInsn(
     }
   }
 
-  const imm = stepImm(bytes, immStart, end, spec.imm, isMemory64);
+  const imm = stepImm(bytes, immStart, end, spec.imm, isMemory64, memoryIs64);
   if (imm.ok === false) return imm;
 
   return {
@@ -1047,12 +1075,13 @@ function stepExpr(
   allowTailCall: boolean = false,
   allowRelaxedSimd: boolean = false,
   allowWideArithmetic: boolean = false,
+  memoryIs64: readonly boolean[] | null = null,
 ): Step<WasmOracleInsn[]> {
   const insns: WasmOracleInsn[] = [];
   const stack: string[] = [];
   let cur = pos;
   while (cur < end) {
-    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64, allowThreads, allowTailCall, allowRelaxedSimd, allowWideArithmetic);
+    const one = stepOneInsn(bytes, cur, end, allowSimd, isMemory64, allowThreads, allowTailCall, allowRelaxedSimd, allowWideArithmetic, memoryIs64);
     if (one.ok === false) return one;
     const insn = one.value;
     insns.push(insn);
@@ -1175,6 +1204,7 @@ export function decodeWasmModuleWithOracle(
   let prevRank = 0;
   let mem0Resolved = false;
   let mem0Is64 = false;
+  const memoryIs64: boolean[] = [];
 
   while (pos < bytes.length) {
     const secStart = pos;
@@ -1274,6 +1304,7 @@ export function decodeWasmModuleWithOracle(
           const lim = stepMemoryLimitsText(bytes, s, payloadEnd, allowMemory64, allowThreads);
           if (lim.ok === false) return lim;
           s = lim.next;
+          memoryIs64.push(lim.value.memory64);
           if (!mem0Resolved) {
             mem0Resolved = true;
             mem0Is64 = lim.value.memory64;
@@ -1324,6 +1355,7 @@ export function decodeWasmModuleWithOracle(
       for (let i = 0; i < cnt.value; i++) {
         const lim = stepMemoryLimitsText(bytes, s, payloadEnd, allowMemory64, allowThreads);
         if (lim.ok === false) return lim;
+        memoryIs64.push(lim.value.memory64);
         if (!mem0Resolved) {
           mem0Resolved = true;
           mem0Is64 = lim.value.memory64;
@@ -1474,7 +1506,7 @@ export function decodeWasmModuleWithOracle(
           bCur = vtB.next;
         }
         const insnsStart = bCur;
-        const expr = stepExpr(bytes, insnsStart, bodyEnd, allowSimd, mem0Is64, allowThreads, allowTailCall, allowRelaxedSimd, allowWideArithmetic);
+        const expr = stepExpr(bytes, insnsStart, bodyEnd, allowSimd, mem0Is64, allowThreads, allowTailCall, allowRelaxedSimd, allowWideArithmetic, memoryIs64);
         if (expr.ok === false) return expr;
         if (expr.next !== bodyEnd) {
           return err(bytes, "oracle-trailing", expr.next, `trailing bytes in func ${String(i)}`);

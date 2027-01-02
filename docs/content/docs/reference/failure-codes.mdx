@@ -313,6 +313,16 @@ inside the result, as `ok` false with `code`, `message`, and `offset`, and again
 | `negative-length` | The span cannot shrink to the length the request asks for |
 | `unaligned-offset`, `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`, `disp32-overflow`, `span-splits-instruction`, `relocation-unsupported` | The conditions `zero offset propose` refuses, checked the same way |
 
+## WebAssembly multi-memory and read-only memory
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `memory-multiple-disallowed` | <Num>1</Num> | A WebAssembly module declares more linear memories than the active profile (`maxMemories`) or unprofiled ceiling allows |
+| `wasm-unknown-memory` | <Num>1</Num> | A memory instruction, bulk memory op, host import span, or active data segment references an undeclared linear memory index |
+| `wasm-invalid-memarg` | <Num>1</Num> | A `memarg` alignment-flags field sets an invalid bit (`>= 128`) outside the WebAssembly 3.0 multi-memory encoding |
+| `wasm-rodata-mem1-missing`, `wasm-rodata-mem1-imported`, `wasm-rodata-mem1-exported`, `wasm-rodata-mem1-invalid-flags`, `wasm-rodata-mem1-limit` | <Num>1</Num> | Read-only memory `#1` proof refused because memory `#1` is absent, imported without immutability attestation, exported without read-only attestation, shared or disallowed address width, or lacks a bounded `max` within the page cap |
+| `wasm-rodata-mem1-store`, `wasm-rodata-mem1-grow`, `wasm-rodata-mem1-bulk-write`, `wasm-rodata-mem1-atomic-write`, `wasm-rodata-mem1-host-write`, `wasm-rodata-mem-oob`, `wasm-rodata-unsupported-op` | <Num>1</Num> | Read-only memory `#1` proof found a scalar/SIMD store, `memory.grow`, bulk write (`memory.fill`/`memory.init`/`memory.copy` destination), atomic write/wait/notify, host or imported-table write path, out-of-range memory index, or unmodeled memory op |
+
 ## Experimental prove
 
 `zero prove` and the related proof commands report their verdict codes, exit codes, and the refusals of each

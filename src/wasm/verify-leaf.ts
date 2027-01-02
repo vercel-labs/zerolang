@@ -54,7 +54,7 @@ import {
   type WasmLifecyclePolicy,
 } from "./lifecycle-gate.ts";
 import {
-  verifyWasmReadOnlyMemory1,
+  verifyDecodedWasmReadOnlyMemory1,
   type WasmRoMem1ProofOk,
 } from "./rodata-memory.ts";
 import { decodeU32Leb } from "./slot.ts";
@@ -313,6 +313,8 @@ export type WasmCalleeSpec = {
   browserHostImport?: BrowserHostImportSpec;
   /** Statically proved worst-case cumulative `memory.grow` pages across this callee and its callees. */
   maxGrowPages?: number;
+  /** Per-memory worst-case cumulative `memory.grow` pages keyed by memory index (multi-memory). */
+  maxGrowPagesByMem?: ReadonlyMap<number, number>;
   /** True when this callee is a foreign host import explicitly allowlisted in patch mode. */
   allowedForeignImport?: boolean;
 };
@@ -331,6 +333,8 @@ export type WasmMemorySubRegion = {
   base: number;
   size: number;
   access: WasmMemorySubRegionAccess;
+  /** Linear memory index this sub-region belongs to (defaults to `0`). */
+  memIdx?: number;
 };
 
 
@@ -450,6 +454,8 @@ export type WasmLeafFacts = {
   memoryBytes: number;
   /** Statically proved upper bound on cumulative `memory.grow` pages performed by this function/module. */
   maxGrowPages?: number;
+  /** Per-memory worst-case cumulative `memory.grow` pages keyed by memory index (multi-memory). */
+  maxGrowPagesByMem?: ReadonlyMap<number, number>;
   /** Emitted only when `return_call` or `return_call_indirect` is verified. */
   usesTailCalls?: true;
 };
@@ -1115,7 +1121,12 @@ export function validateSubRegionsStructure(
       };
     }
     seenNames.add(r.name);
+    const memIdx = r.memIdx ?? 0;
     if (
+      typeof memIdx !== "number" ||
+      !Number.isSafeInteger(memIdx) ||
+      memIdx < 0 ||
+      memIdx >= 100 ||
       typeof r.base !== "number" ||
       typeof r.size !== "number" ||
       !Number.isSafeInteger(r.base) ||
@@ -1131,13 +1142,20 @@ export function validateSubRegionsStructure(
         message: `invalid linear-memory sub-region "${r.name}" [${String(r.base)}, +${String(r.size)}) access="${String(r.access)}"`,
       };
     }
-    sorted.push({ name: r.name, base: r.base, size: r.size, access: r.access });
+    sorted.push(
+      memIdx === 0
+        ? { name: r.name, base: r.base, size: r.size, access: r.access }
+        : { name: r.name, base: r.base, size: r.size, access: r.access, memIdx },
+    );
   }
-  sorted.sort((a, b) => a.base - b.base);
+  sorted.sort((a, b) => {
+    const dm = (a.memIdx ?? 0) - (b.memIdx ?? 0);
+    return dm !== 0 ? dm : a.base - b.base;
+  });
   for (let i = 1; i < sorted.length; i++) {
     const prev = sorted[i - 1]!;
     const cur = sorted[i]!;
-    if (prev.base + prev.size > cur.base) {
+    if ((prev.memIdx ?? 0) === (cur.memIdx ?? 0) && prev.base + prev.size > cur.base) {
       return {
         ok: false,
         message: `linear-memory sub-regions "${prev.name}" and "${cur.name}" overlap`,
@@ -1555,7 +1573,7 @@ export function parseWasmStructBoundsJson(
 
 function validateSubRegions(
   regions: readonly WasmMemorySubRegion[] | undefined,
-  memBytes: number,
+  memBytesOrList: number | readonly WasmMemoryBound[],
   allow64: boolean = false,
 ): { ok: true; regions: readonly WasmMemorySubRegion[] } | { ok: false; code: string; message: string } {
   if (regions === undefined || regions.length === 0) {
@@ -1568,11 +1586,33 @@ function validateSubRegions(
   const sorted = structural.regions;
   for (let i = 0; i < sorted.length; i++) {
     const r = sorted[i]!;
+    const mi = r.memIdx ?? 0;
+    let memBytes: number;
+    if (typeof memBytesOrList === "number") {
+      if (mi !== 0) {
+        return {
+          ok: false,
+          code: "invalid-memory-region",
+          message: `linear-memory sub-region "${r.name}" targets memory ${String(mi)}, which is not declared`,
+        };
+      }
+      memBytes = memBytesOrList;
+    } else {
+      const m = memBytesOrList[mi];
+      if (m === undefined) {
+        return {
+          ok: false,
+          code: "invalid-memory-region",
+          message: `linear-memory sub-region "${r.name}" targets memory ${String(mi)}, which is not declared`,
+        };
+      }
+      memBytes = m.minBytes;
+    }
     if (r.size > memBytes || r.base > memBytes - r.size) {
       return {
         ok: false,
         code: "invalid-memory-region",
-        message: `invalid linear-memory sub-region "${r.name}" [${String(r.base)}, +${String(r.size)}) for ${String(memBytes)}-byte memory`,
+        message: `invalid linear-memory sub-region "${r.name}" [${String(r.base)}, +${String(r.size)}) for ${String(memBytes)}-byte memory ${String(mi)}`,
       };
     }
   }
@@ -1585,6 +1625,8 @@ function checkSubRegionRange(
   accessKind: WasmMemoryAccessKind,
   subRegions: readonly WasmMemorySubRegion[],
   insn: WasmInsn,
+  memIdx: number = 0,
+  allowReadOnlyMem1: boolean = false,
 ): Failure | null {
   if (subRegions.length === 0) return null;
   const isAtomic =
@@ -1593,8 +1635,11 @@ function checkSubRegionRange(
     accessKind === "atomic_rmw" ||
     accessKind === "atomic_wait_notify";
   const isWrite = accessKind === "write" || accessKind === "atomic_write" || accessKind === "atomic_rmw";
+  let hasAnyForMem = false;
   for (let i = 0; i < subRegions.length; i++) {
     const r = subRegions[i]!;
+    if ((r.memIdx ?? 0) !== memIdx) continue;
+    hasAnyForMem = true;
     if (lo >= r.base && lo < r.base + r.size && hi <= r.base + r.size) {
       if (r.access === "atomic_only" && !isAtomic) {
         return {
@@ -1617,9 +1662,12 @@ function checkSubRegionRange(
       return null;
     }
   }
+  if (!hasAnyForMem && memIdx === 1 && allowReadOnlyMem1 && (accessKind === "read" || accessKind === "atomic_read")) {
+    return null;
+  }
   return {
     code: "memory-region-violation",
-    message: `${insn.mnemonic} access [${String(lo)}, ${String(hi)}) is outside all declared linear-memory sub-regions`,
+    message: `${insn.mnemonic} access [${String(lo)}, ${String(hi)}) on memory ${String(memIdx)} is outside all declared linear-memory sub-regions`,
     offset: insn.offset,
     bytesHex: insn.bytesHex,
     invariant: "memory-regions",
@@ -1737,6 +1785,8 @@ function checkMemoryAccess(
   isMemory64: boolean = false,
   lenLo: number = 0,
   subRegionMemBytes: number = memBytes,
+  memIdx: number = 0,
+  allowReadOnlyMem1: boolean = false,
 ): Failure | null {
   if (addr.kind === "ref") {
     return {
@@ -1794,6 +1844,15 @@ function checkMemoryAccess(
   const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
 
   if (addr.kind === "struct_ptr") {
+    if (memIdx !== 0) {
+      return {
+        code: "memory-out-of-bounds",
+        message: `${insn.mnemonic} cannot dereference memory-0 struct pointer "${addr.structName ?? "<unknown>"}" on memory ${String(memIdx)}`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
     const structSize = addr.structSize ?? 0;
     const structName = addr.structName ?? "<unknown>";
     const structAccess = addr.structAccess ?? "read";
@@ -1829,7 +1888,7 @@ function checkMemoryAccess(
       addr.hi <= maxAddrBound - memOffset - width
     ) {
       if (subRegions.length > 0) {
-        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
+        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
       }
       return null;
     }
@@ -1843,6 +1902,15 @@ function checkMemoryAccess(
   }
 
   if (addr.kind === "ptr") {
+    if (memIdx !== 0) {
+      return {
+        code: "memory-out-of-bounds",
+        message: `${insn.mnemonic} cannot use memory-0 entry ABI pointer on memory ${String(memIdx)}`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
     const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen + memOffset + width <= 0;
     const withinByLenLo = lenLo >= memOffset + width && addr.hi <= lenLo - memOffset - width;
     if (withinByRel || withinByLenLo) {
@@ -1850,7 +1918,7 @@ function checkMemoryAccess(
         if (subRegions.length > 0) {
           // An unpinned `(ptr, len)` parameter can start anywhere in `[0, subRegionMemBytes)`, so it is
           // only contained in a declared sub-region when one sub-region covers all of `[0, subRegionMemBytes)`.
-          return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
+          return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
         }
         return null;
       }
@@ -1877,11 +1945,11 @@ function checkMemoryAccess(
     if (addr.hi <= addrRoom) {
       const startAddr = addr.lo + memOffset;
       const endAddr = addr.hi + memOffset + width;
-      return checkSubRegionRange(startAddr, endAddr, accessKind, subRegions, insn);
+      return checkSubRegionRange(startAddr, endAddr, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
     }
     return {
       code: "memory-out-of-bounds",
-      message: `memory access ${insn.mnemonic} upper bound ${String(addr.hi + memOffset + width)} exceeds linear memory (${String(memBytes)} bytes)`,
+      message: `memory access ${insn.mnemonic} upper bound ${String(addr.hi + memOffset + width)} exceeds linear memory ${String(memIdx)} (${String(memBytes)} bytes)`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -1907,6 +1975,8 @@ function checkBulkMemoryRange(
   subRegions: readonly WasmMemorySubRegion[] = [],
   isMemory64: boolean = false,
   subRegionMemBytes: number = memBytes,
+  memIdx: number = 0,
+  allowReadOnlyMem1: boolean = false,
 ): Failure | null {
   if (base.kind === "ref" || count.kind === "ref") {
     return {
@@ -1938,6 +2008,15 @@ function checkBulkMemoryRange(
   const maxEnd32 = U32_MAX + 1;
   const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
   if (base.kind === "struct_ptr") {
+    if (memIdx !== 0) {
+      return {
+        code: "memory-out-of-bounds",
+        message: `${insn.mnemonic} cannot use memory-0 struct pointer "${base.structName ?? "<unknown>"}" on memory ${String(memIdx)}`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
     const structSize = base.structSize ?? 0;
     const structName = base.structName ?? "<unknown>";
     const structAccess = base.structAccess ?? "read";
@@ -1961,7 +2040,7 @@ function checkBulkMemoryRange(
     }
     if (count.hi <= structSize && base.hi <= structSize - count.hi && count.hi <= maxAddrBound - base.hi) {
       if (subRegions.length > 0) {
-        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
+        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
       }
       return null;
     }
@@ -1974,9 +2053,18 @@ function checkBulkMemoryRange(
     };
   }
   if (base.kind === "ptr") {
+    if (memIdx !== 0) {
+      return {
+        code: "memory-out-of-bounds",
+        message: `${insn.mnemonic} cannot use memory-0 entry ABI pointer on memory ${String(memIdx)}`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
     if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
       if (subRegions.length > 0) {
-        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
+        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
       }
       return null;
     }
@@ -2002,7 +2090,7 @@ function checkBulkMemoryRange(
       maxInputBytes <= memBytes
     ) {
       if (subRegions.length > 0) {
-        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn);
+        return checkSubRegionRange(0, subRegionMemBytes, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
       }
       return null;
     }
@@ -2036,12 +2124,12 @@ function checkBulkMemoryRange(
     if (count.hi <= memBytes && base.hi <= memBytes - count.hi) {
       const startAddr = base.lo;
       const endAddr = base.hi + count.hi;
-      return checkSubRegionRange(startAddr, endAddr, accessKind, subRegions, insn);
+      return checkSubRegionRange(startAddr, endAddr, accessKind, subRegions, insn, memIdx, allowReadOnlyMem1);
     }
   }
   return {
     code: "memory-out-of-bounds",
-    message: `${insn.mnemonic} range is not proven within linear memory (${String(memBytes)} bytes)`,
+    message: `${insn.mnemonic} range is not proven within linear memory ${String(memIdx)} (${String(memBytes)} bytes)`,
     offset: insn.offset,
     bytesHex: insn.bytesHex,
     invariant: "memory-bounds",
@@ -2227,27 +2315,31 @@ function checkWasiMemoryAccess(
 function checkBrowserHostImportMemory(
   spec: BrowserHostImportSpec,
   args: readonly AbsVal[],
-  mem0: WasmMemoryBound | undefined,
+  memories: readonly WasmMemoryBound[],
   maxInputBytes: number,
   allowMemoryGrow: boolean,
   insn: WasmInsn,
   subRegions: readonly WasmMemorySubRegion[],
   isMemory64: boolean = false,
+  allowReadOnlyMem1: boolean = false,
 ): Failure | null {
   if (spec.memoryEffect === "none") return null;
-  if (mem0 === undefined) {
-    return {
-      code: "wasm-unknown-memory",
-      message: `host import ${spec.module}.${spec.name} declares memory spans but linear memory 0 is absent`,
-      offset: insn.offset,
-      bytesHex: insn.bytesHex,
-      invariant: "memory-bounds",
-    };
-  }
-  const memBytes = mem0.minBytes;
-  const maxMemBytes = maxPossibleMemBytes(mem0, allowMemoryGrow);
   for (let i = 0; i < spec.declaredSpans.length; i++) {
     const sp = spec.declaredSpans[i]!;
+    const memIdx = sp.memIdx ?? 0;
+    const mem = memories[memIdx];
+    if (mem === undefined) {
+      return {
+        code: "wasm-unknown-memory",
+        message: `host import ${spec.module}.${spec.name} declares span on memory ${String(memIdx)}, which is absent`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    const memBytes = mem.minBytes;
+    const maxMemBytes = maxPossibleMemBytes(mem, allowMemoryGrow);
+    const spanIs64 = mem.isMemory64 ?? isMemory64;
     const ptr = args[sp.ptrParam] ?? makeTop();
     const len = args[sp.lenParam] ?? makeTop();
     const err = checkBulkMemoryRange(
@@ -2258,8 +2350,10 @@ function checkBrowserHostImportMemory(
       insn,
       sp.access === "write" ? "write" : "read",
       subRegions,
-      isMemory64,
+      spanIs64,
       maxMemBytes,
+      memIdx,
+      allowReadOnlyMem1,
     );
     if (err !== null) return err;
   }
@@ -2269,24 +2363,26 @@ function checkBrowserHostImportMemory(
 function checkImportedCalleeMemory(
   callee: WasmCalleeSpec,
   args: readonly AbsVal[],
-  mem0: WasmMemoryBound | undefined,
+  memories: readonly WasmMemoryBound[],
   maxInputBytes: number,
   allowMemoryGrow: boolean,
   insn: WasmInsn,
   subRegions: readonly WasmMemorySubRegion[],
   isMemory64: boolean = false,
+  allowReadOnlyMem1: boolean = false,
 ): Failure | null {
   if (callee.isImport !== true) return null;
   if (callee.browserHostImport !== undefined) {
     return checkBrowserHostImportMemory(
       callee.browserHostImport,
       args,
-      mem0,
+      memories,
       maxInputBytes,
       allowMemoryGrow,
       insn,
       subRegions,
       isMemory64,
+      allowReadOnlyMem1,
     );
   }
   if (subRegions.length === 0) return null;
@@ -2302,7 +2398,7 @@ function checkImportedCalleeMemory(
   return checkWasiMemoryAccess(
     callee.wasiImport,
     args,
-    mem0,
+    memories[0],
     maxInputBytes,
     allowMemoryGrow,
     insn,
@@ -3031,6 +3127,8 @@ type WasmMemoryBound = {
   isShared?: boolean;
   /** True when the linear memory is imported rather than locally defined. */
   isImported?: boolean;
+  /** True when this specific linear memory uses 64-bit addressing (`memory64`). */
+  isMemory64?: boolean;
 };
 
 function funcTypesEqual(a: WasmFuncType, b: WasmFuncType): boolean {
@@ -3109,6 +3207,7 @@ function verifyFunctionBody(
   allowWideArithmetic: boolean = false,
   structBounds: WasmStructBoundsSpec | null = null,
   forbidMemoryGrow: boolean = false,
+  allowReadOnlyMem1: boolean = false,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
@@ -3944,6 +4043,7 @@ function verifyFunctionBody(
     let usesTailCalls = false;
     let writesMemory = false;
     let totalGrownPages = 0;
+    const totalGrownPagesByMem = new Map<number, number>();
     let failure: Failure | null = null;
 
     const fail = (code: string, message: string, insn: WasmInsn | null, invariant: string): void => {
@@ -3956,6 +4056,65 @@ function verifyFunctionBody(
           invariant,
         };
       }
+    };
+
+    const chargeCalleeGrow = (
+      growMap: ReadonlyMap<number, number>,
+      insn: WasmInsn,
+      label: string,
+    ): boolean => {
+      let inLoop = false;
+      for (let ci = 0; ci < ctrlStack.length; ci++) {
+        if (ctrlStack[ci]!.opcode === 0x03) {
+          inLoop = true;
+          break;
+        }
+      }
+      for (const [mIdx, delta] of growMap.entries()) {
+        if (delta <= 0) continue;
+        const m = memories[mIdx];
+        if (!allowMemoryGrow || m === undefined || m.isShared === true) {
+          fail(
+            "memory-grow-disallowed",
+            `${label} grows linear memory ${String(mIdx)}, which is disallowed by profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          return false;
+        }
+        if (!m.hasExplicitMax || m.maxPages > profile.memory.maxPages) {
+          fail(
+            "memory-grow-unbounded",
+            `${label} grows linear memory ${String(mIdx)} without an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
+            insn,
+            "memory-bounds",
+          );
+          return false;
+        }
+        if (inLoop) {
+          fail(
+            "memory-grow-unbounded",
+            `calling memory-growing ${label} inside a loop is disallowed`,
+            insn,
+            "memory-bounds",
+          );
+          return false;
+        }
+        const growRoom = m.maxPages - Math.floor(m.minBytes / WASM_PAGE_BYTES);
+        const nextTotal = (totalGrownPagesByMem.get(mIdx) ?? 0) + delta;
+        totalGrownPagesByMem.set(mIdx, nextTotal);
+        totalGrownPages += delta;
+        if (nextTotal > growRoom) {
+          fail(
+            "memory-grow-unbounded",
+            `cumulative memory.grow on memory ${String(mIdx)} across callees (${String(nextTotal)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
+            insn,
+            "memory-bounds",
+          );
+          return false;
+        }
+      }
+      return true;
     };
 
     const topCtrl = (): FrameEntry => ctrlStack[ctrlStack.length - 1] as FrameEntry;
@@ -5018,70 +5177,31 @@ const MAX_LOOP_BACK_EDGES = 256;
           const impErr = checkImportedCalleeMemory(
             callee,
             argVals,
-            memories[0],
+            memories,
             effectiveMaxInputBytes,
             allowMemoryGrow,
             insn,
             subRegions,
             isMemory64,
+            allowReadOnlyMem1,
           );
           if (impErr !== null) {
             failure = impErr;
             break;
           }
         }
-        const calleeGrow = callee.maxGrowPages ?? 0;
-        if (calleeGrow > 0) {
+        const calleeGrowMap: ReadonlyMap<number, number> | null =
+          callee.maxGrowPagesByMem !== undefined && callee.maxGrowPagesByMem.size > 0
+            ? callee.maxGrowPagesByMem
+            : (callee.maxGrowPages ?? 0) > 0
+              ? new Map<number, number>([[0, callee.maxGrowPages ?? 0]])
+              : null;
+        if (calleeGrowMap !== null) {
           writesMemory = true;
           invalidateAllStructs();
           dropAllStructPtrs();
-          if (pass === 1) {
-            const mem0 = memories[0];
-            if (!allowMemoryGrow || mem0 === undefined || mem0.isShared === true) {
-              fail(
-                "memory-grow-disallowed",
-                `callee ${String(calleeIdx)} grows linear memory, which is disallowed by profile ${profile.id}`,
-                insn,
-                "allowlist",
-              );
-              break;
-            }
-            if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
-              fail(
-                "memory-grow-unbounded",
-                `callee ${String(calleeIdx)} grows linear memory without an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
-                insn,
-                "memory-bounds",
-              );
-              break;
-            }
-            let inLoop = false;
-            for (let ci = 0; ci < ctrlStack.length; ci++) {
-              if (ctrlStack[ci]!.opcode === 0x03) {
-                inLoop = true;
-                break;
-              }
-            }
-            if (inLoop) {
-              fail(
-                "memory-grow-unbounded",
-                `calling memory-growing callee ${String(calleeIdx)} inside a loop is disallowed`,
-                insn,
-                "memory-bounds",
-              );
-              break;
-            }
-            const growRoom = mem0.maxPages - Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-            totalGrownPages += calleeGrow;
-            if (totalGrownPages > growRoom) {
-              fail(
-                "memory-grow-unbounded",
-                `cumulative memory.grow across callees (${String(totalGrownPages)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
-                insn,
-                "memory-bounds",
-              );
-              break;
-            }
+          if (pass === 1 && !chargeCalleeGrow(calleeGrowMap, insn, `callee ${String(calleeIdx)}`)) {
+            break;
           }
         }
         if (isTail) {
@@ -5152,7 +5272,21 @@ const MAX_LOOP_BACK_EDGES = 256;
         // an already-verified callee in `calleeMap`, acyclic, and side-effect compatible!
         const wantSigId = moduleTypeSigIds !== null ? moduleTypeSigIds[typeIdx] : undefined;
         let matchedTargets = 0;
-        let maxIndirectGrow = 0;
+        const maxIndirectGrowByMem = new Map<number, number>();
+        const recordIndirectGrow = (c: WasmCalleeSpec): void => {
+          if (c.maxGrowPagesByMem !== undefined && c.maxGrowPagesByMem.size > 0) {
+            for (const [mIdx, delta] of c.maxGrowPagesByMem.entries()) {
+              if (delta > (maxIndirectGrowByMem.get(mIdx) ?? 0)) {
+                maxIndirectGrowByMem.set(mIdx, delta);
+              }
+            }
+          } else if ((c.maxGrowPages ?? 0) > 0) {
+            const delta = c.maxGrowPages ?? 0;
+            if (delta > (maxIndirectGrowByMem.get(0) ?? 0)) {
+              maxIndirectGrowByMem.set(0, delta);
+            }
+          }
+        };
         const isConstSlot = idxVal.kind === "int" && idxVal.lo === idxVal.hi;
         if (isConstSlot) {
           const s = idxVal.lo;
@@ -5249,20 +5383,20 @@ const MAX_LOOP_BACK_EDGES = 256;
             const impErr = checkImportedCalleeMemory(
               callee,
               argVals,
-              memories[0],
+              memories,
               effectiveMaxInputBytes,
               allowMemoryGrow,
               insn,
               subRegions,
               isMemory64,
+              allowReadOnlyMem1,
             );
             if (impErr !== null) {
               failure = impErr;
               break;
             }
           }
-          const cgConst = callee.maxGrowPages ?? 0;
-          if (cgConst > maxIndirectGrow) maxIndirectGrow = cgConst;
+          recordIndirectGrow(callee);
           matchedTargets = 1;
           if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
         } else {
@@ -5343,20 +5477,20 @@ const MAX_LOOP_BACK_EDGES = 256;
                 const impErr = checkImportedCalleeMemory(
                   callee,
                   argVals,
-                  memories[0],
+                  memories,
                   effectiveMaxInputBytes,
                   allowMemoryGrow,
                   insn,
                   subRegions,
                   isMemory64,
+                  allowReadOnlyMem1,
                 );
                 if (impErr !== null) {
                   failure = impErr;
                   break;
                 }
               }
-              const cgDyn = callee.maxGrowPages ?? 0;
-              if (cgDyn > maxIndirectGrow) maxIndirectGrow = cgDyn;
+              recordIndirectGrow(callee);
               matchedTargets += 1;
               if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
             }
@@ -5372,57 +5506,12 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        if (maxIndirectGrow > 0) {
+        if (maxIndirectGrowByMem.size > 0) {
           writesMemory = true;
           invalidateAllStructs();
           dropAllStructPtrs();
-          if (pass === 1) {
-            const mem0 = memories[0];
-            if (!allowMemoryGrow || mem0 === undefined || mem0.isShared === true) {
-              fail(
-                "memory-grow-disallowed",
-                `call_indirect target grows linear memory, which is disallowed by profile ${profile.id}`,
-                insn,
-                "allowlist",
-              );
-              break;
-            }
-            if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
-              fail(
-                "memory-grow-unbounded",
-                `call_indirect target grows linear memory without an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
-                insn,
-                "memory-bounds",
-              );
-              break;
-            }
-            let inLoop = false;
-            for (let ci = 0; ci < ctrlStack.length; ci++) {
-              if (ctrlStack[ci]!.opcode === 0x03) {
-                inLoop = true;
-                break;
-              }
-            }
-            if (inLoop) {
-              fail(
-                "memory-grow-unbounded",
-                "call_indirect to a memory-growing callee inside a loop is disallowed",
-                insn,
-                "memory-bounds",
-              );
-              break;
-            }
-            const growRoom = mem0.maxPages - Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-            totalGrownPages += maxIndirectGrow;
-            if (totalGrownPages > growRoom) {
-              fail(
-                "memory-grow-unbounded",
-                `cumulative memory.grow across indirect callees (${String(totalGrownPages)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
-                insn,
-                "memory-bounds",
-              );
-              break;
-            }
+          if (pass === 1 && !chargeCalleeGrow(maxIndirectGrowByMem, insn, "call_indirect target")) {
+            break;
           }
         }
         if (isTailIndirect) {
@@ -5648,49 +5737,55 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-alignment-exceeded", `alignment ${String(insn.imm.align)} exceeds natural alignment ${String(spec.maxAlign)}`, insn, "type-safety");
           break;
         }
+        const memIdx = insn.imm.memIdx;
+        const mem = memories[memIdx];
+        if (mem === undefined) {
+          fail("wasm-unknown-memory", `memory index ${String(memIdx)} is not declared`, insn, "memory-bounds");
+          break;
+        }
+        const thisMemIs64 = mem.isMemory64 ?? isMemory64;
+        const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
         let addrVal: AbsVal;
         if (spec.isStore) {
           writesMemory = true;
           popExpect(spec.valType, insn);
-          addrVal = popExpect(memAddrType, insn);
+          addrVal = popExpect(thisMemAddrType, insn);
         } else {
-          addrVal = popExpect(memAddrType, insn);
+          addrVal = popExpect(thisMemAddrType, insn);
         }
         if (failure !== null) break;
-        const mem0 = memories[0];
-        if (mem0 === undefined) {
-          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
-          break;
-        }
         const curLenLo =
-          !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+          memIdx === 0 && !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
             ? locals[lenLocalIdx]!.lo
             : 0;
         const memErr = checkMemoryAccess(
           addrVal,
           insn.imm.offset,
           spec.width,
-          mem0.minBytes,
+          mem.minBytes,
           effectiveMaxInputBytes,
           insn,
           spec.isStore ? "write" : "read",
           subRegions,
           insn.imm.offsetHi,
-          isMemory64,
+          thisMemIs64,
           curLenLo,
-          maxPossibleMemBytes(mem0, allowMemoryGrow),
+          maxPossibleMemBytes(mem, allowMemoryGrow),
+          memIdx,
+          allowReadOnlyMem1,
         );
         if (memErr !== null && pass === 1) {
           failure = memErr;
           break;
         }
         memOpCount += 1;
-        if (spec.isStore) {
+        if (spec.isStore && memIdx === 0) {
           recordStructStore(addrVal, insn.imm.offset, insn.imm.offsetHi, spec.width);
         }
         if (!spec.isStore) {
           let loaded: AbsVal | null = null;
           if (
+            memIdx === 0 &&
             addrVal.kind === "struct_ptr" &&
             addrVal.lo === addrVal.hi &&
             insn.imm.offsetHi === 0 &&
@@ -5746,36 +5841,40 @@ const MAX_LOOP_BACK_EDGES = 256;
           push(spec.valType, loaded, insn);
         }
       } else if (op === 0x3f) {
-        const mem0 = memories[0];
-        if (mem0 === undefined) {
-          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+        const memIdx = insn.imm.kind === "mem_zero" ? insn.imm.memIdx : 0;
+        const mem = memories[memIdx];
+        if (mem === undefined) {
+          fail("wasm-unknown-memory", `memory index ${String(memIdx)} is not declared`, insn, "memory-bounds");
           break;
         }
-        const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-        if (!mem0.hasExplicitMax) {
+        const thisMemIs64 = mem.isMemory64 ?? isMemory64;
+        const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
+        const thisMemAddrWidth: 32 | 64 = thisMemIs64 ? 64 : 32;
+        const minPages = Math.floor(mem.minBytes / WASM_PAGE_BYTES);
+        if (!mem.hasExplicitMax) {
           // A memory without an explicit declared maximum can be grown by the host up to the
           // architectural WebAssembly limit (65536 pages on wasm32, unbounded on wasm64).
           push(
-            memAddrType,
-            isMemory64 ? makeTop(64) : makeInt(minPages, 65536),
+            thisMemAddrType,
+            thisMemIs64 ? makeTop(64) : makeInt(minPages, 65536),
             insn,
           );
-        } else if (allowMemoryGrow || mem0.canGrowExternally === true) {
-          const maxPages = mem0.maxPages > minPages ? mem0.maxPages : minPages;
+        } else if (allowMemoryGrow || mem.canGrowExternally === true) {
+          const maxPages = mem.maxPages > minPages ? mem.maxPages : minPages;
           push(
-            memAddrType,
+            thisMemAddrType,
             maxPages === minPages
-              ? isMemory64
+              ? thisMemIs64
                 ? makeConst64(minPages)
                 : makeConst(minPages)
-              : makeIntW(memAddrWidth, minPages, maxPages),
+              : makeIntW(thisMemAddrWidth, minPages, maxPages),
             insn,
           );
         } else {
-          push(memAddrType, isMemory64 ? makeConst64(minPages) : makeConst(minPages), insn);
+          push(thisMemAddrType, thisMemIs64 ? makeConst64(minPages) : makeConst(minPages), insn);
         }
       } else if (op === 0x40) {
-        const memIdx = insn.imm.kind === "u32" ? insn.imm.value : 0;
+        const memIdx = insn.imm.kind === "mem_zero" ? insn.imm.memIdx : insn.imm.kind === "u32" ? insn.imm.value : 0;
         const mem = memories[memIdx];
         if (!allowMemoryGrow || (mem !== undefined && mem.isShared === true)) {
           fail("memory-grow-disallowed", `profile ${profile.id} forbids memory.grow`, insn, "allowlist");
@@ -5785,16 +5884,21 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-unknown-memory", `memory index ${String(memIdx)} is not declared`, insn, "memory-bounds");
           break;
         }
+        const thisMemIs64 = mem.isMemory64 ?? isMemory64;
+        const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
+        const thisMemAddrWidth: 32 | 64 = thisMemIs64 ? 64 : 32;
         writesMemory = true;
-        invalidateAllStructs();
-        dropAllStructPtrs();
-        const deltaVal = popExpect(memAddrType, insn);
+        if (memIdx === 0) {
+          invalidateAllStructs();
+          dropAllStructPtrs();
+        }
+        const deltaVal = popExpect(thisMemAddrType, insn);
         if (failure !== null) break;
         if (pass === 1) {
           if (!mem.hasExplicitMax || mem.maxPages > profile.memory.maxPages) {
             fail(
               "memory-grow-unbounded",
-              `memory.grow requires an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
+              `memory.grow on memory ${String(memIdx)} requires an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
               insn,
               "memory-bounds",
             );
@@ -5821,17 +5925,19 @@ const MAX_LOOP_BACK_EDGES = 256;
           if ((deltaVal.kind !== "int" && deltaVal.kind !== "len") || deltaVal.hi < 0 || deltaVal.hi > growRoom) {
             fail(
               "memory-grow-unbounded",
-              `memory.grow delta is not proven <= remaining memory capacity (${String(growRoom)} pages)`,
+              `memory.grow delta on memory ${String(memIdx)} is not proven <= remaining memory capacity (${String(growRoom)} pages)`,
               insn,
               "memory-bounds",
             );
             break;
           }
+          const nextTotal = (totalGrownPagesByMem.get(memIdx) ?? 0) + deltaVal.hi;
+          totalGrownPagesByMem.set(memIdx, nextTotal);
           totalGrownPages += deltaVal.hi;
-          if (totalGrownPages > growRoom) {
+          if (nextTotal > growRoom) {
             fail(
               "memory-grow-unbounded",
-              `cumulative memory.grow (${String(totalGrownPages)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
+              `cumulative memory.grow on memory ${String(memIdx)} (${String(nextTotal)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
               insn,
               "memory-bounds",
             );
@@ -5839,7 +5945,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           }
         }
         // Width-exact result: i32 (-1 = 0xffffffff) for memory32, i64 (-1 = 0xffffffffffffffff) for memory64.
-        if (failure === null) push(memAddrType, makeTop(memAddrWidth), insn);
+        if (failure === null) push(thisMemAddrType, makeTop(thisMemAddrWidth), insn);
       } else if (op === 0x41) {
         const c = insn.imm.kind === "i32" ? (insn.imm.value >>> 0) : 0;
         push(VAL_I32, makeConst(c), insn);
@@ -6351,26 +6457,39 @@ const MAX_LOOP_BACK_EDGES = 256;
             fail("side-effect-disallowed", `pure profile ${profile.id} forbids memory.copy`, insn, "allowlist");
             break;
           }
-          const nVal = popExpect(memAddrType, insn);
-          const srcVal = popExpect(memAddrType, insn);
-          const dstVal = popExpect(memAddrType, insn);
-          if (failure !== null) break;
-          writesMemory = true;
-          invalidateAllWritableStructs();
-          memOpCount += 1;
-          const mem0 = memories[0];
-          if (mem0 === undefined) {
-            fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+          const dstMemIdx = insn.imm.kind === "mem_copy" ? insn.imm.dstMemIdx : 0;
+          const srcMemIdx = insn.imm.kind === "mem_copy" ? insn.imm.srcMemIdx : 0;
+          const dstMem = memories[dstMemIdx];
+          if (dstMem === undefined) {
+            fail("wasm-unknown-memory", `memory index ${String(dstMemIdx)} is not declared`, insn, "memory-bounds");
             break;
           }
+          const srcMem = memories[srcMemIdx];
+          if (srcMem === undefined) {
+            fail("wasm-unknown-memory", `memory index ${String(srcMemIdx)} is not declared`, insn, "memory-bounds");
+            break;
+          }
+          const dstIs64 = dstMem.isMemory64 ?? isMemory64;
+          const srcIs64 = srcMem.isMemory64 ?? isMemory64;
+          const nType = dstIs64 && srcIs64 ? VAL_I64 : VAL_I32;
+          const nVal = popExpect(nType, insn);
+          const srcVal = popExpect(srcIs64 ? VAL_I64 : VAL_I32, insn);
+          const dstVal = popExpect(dstIs64 ? VAL_I64 : VAL_I32, insn);
+          if (failure !== null) break;
+          writesMemory = true;
+          if (dstMemIdx === 0) {
+            invalidateAllWritableStructs();
+          }
+          memOpCount += 1;
           if (pass === 1) {
-            const subSpan = maxPossibleMemBytes(mem0, allowMemoryGrow);
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, isMemory64, subSpan);
+            const dstSubSpan = maxPossibleMemBytes(dstMem, allowMemoryGrow);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, dstMem.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, dstIs64, dstSubSpan, dstMemIdx, allowReadOnlyMem1);
             if (e1 !== null) {
               failure = e1;
               break;
             }
-            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "read", subRegions, isMemory64, subSpan);
+            const srcSubSpan = maxPossibleMemBytes(srcMem, allowMemoryGrow);
+            const e2 = checkBulkMemoryRange(srcVal, nVal, srcMem.minBytes, effectiveMaxInputBytes, insn, "read", subRegions, srcIs64, srcSubSpan, srcMemIdx, allowReadOnlyMem1);
             if (e2 !== null) {
               failure = e2;
               break;
@@ -6381,20 +6500,25 @@ const MAX_LOOP_BACK_EDGES = 256;
             fail("side-effect-disallowed", `pure profile ${profile.id} forbids memory.fill`, insn, "allowlist");
             break;
           }
-          const nVal = popExpect(memAddrType, insn);
-          popExpect(VAL_I32, insn);
-          const dstVal = popExpect(memAddrType, insn);
-          if (failure !== null) break;
-          writesMemory = true;
-          invalidateAllWritableStructs();
-          memOpCount += 1;
-          const mem0 = memories[0];
-          if (mem0 === undefined) {
-            fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+          const memIdx = insn.imm.kind === "mem_zero" ? insn.imm.memIdx : 0;
+          const mem = memories[memIdx];
+          if (mem === undefined) {
+            fail("wasm-unknown-memory", `memory index ${String(memIdx)} is not declared`, insn, "memory-bounds");
             break;
           }
+          const thisMemIs64 = mem.isMemory64 ?? isMemory64;
+          const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
+          const nVal = popExpect(thisMemAddrType, insn);
+          popExpect(VAL_I32, insn);
+          const dstVal = popExpect(thisMemAddrType, insn);
+          if (failure !== null) break;
+          writesMemory = true;
+          if (memIdx === 0) {
+            invalidateAllWritableStructs();
+          }
+          memOpCount += 1;
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, isMemory64, maxPossibleMemBytes(mem0, allowMemoryGrow));
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem.minBytes, effectiveMaxInputBytes, insn, "write", subRegions, thisMemIs64, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
             if (e1 !== null) {
               failure = e1;
               break;
@@ -6465,44 +6589,49 @@ const MAX_LOOP_BACK_EDGES = 256;
           const align = insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane" ? insn.imm.align : 99;
           const memOffset = insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane" ? insn.imm.offset : -1;
           const memOffsetHi = insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane" ? insn.imm.offsetHi : 0;
+          const memIdx = insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane" ? insn.imm.memIdx : 0;
           if (align > memInfo.maxAlign) {
             fail("wasm-alignment-exceeded", `alignment ${String(align)} exceeds natural alignment ${String(memInfo.maxAlign)}`, insn, "type-safety");
             break;
           }
+          const mem = memories[memIdx];
+          if (mem === undefined) {
+            fail("wasm-unknown-memory", `memory index ${String(memIdx)} is not declared`, insn, "memory-bounds");
+            break;
+          }
+          const thisMemIs64 = mem.isMemory64 ?? isMemory64;
+          const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
           let addrVal: AbsVal;
           if (memInfo.isStore || memInfo.isLane) {
             if (memInfo.isStore) writesMemory = true;
             popExpect(VAL_V128, insn);
-            addrVal = popExpect(memAddrType, insn);
-            if (memInfo.isStore && failure === null) {
+            addrVal = popExpect(thisMemAddrType, insn);
+            if (memInfo.isStore && memIdx === 0 && failure === null) {
               recordStructStore(addrVal, memOffset, memOffsetHi, memInfo.width);
             }
           } else {
-            addrVal = popExpect(memAddrType, insn);
+            addrVal = popExpect(thisMemAddrType, insn);
           }
           if (failure !== null) break;
-          const mem0 = memories[0];
-          if (mem0 === undefined) {
-            fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
-            break;
-          }
           const curLenLo =
-            !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+            memIdx === 0 && !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
               ? locals[lenLocalIdx]!.lo
               : 0;
           const memErr = checkMemoryAccess(
             addrVal,
             memOffset,
             memInfo.width,
-            mem0.minBytes,
+            mem.minBytes,
             effectiveMaxInputBytes,
             insn,
             memInfo.isStore ? "write" : "read",
             subRegions,
             memOffsetHi,
-            isMemory64,
+            thisMemIs64,
             curLenLo,
-            maxPossibleMemBytes(mem0, allowMemoryGrow),
+            maxPossibleMemBytes(mem, allowMemoryGrow),
+            memIdx,
+            allowReadOnlyMem1,
           );
           if (memErr !== null && pass === 1) {
             failure = memErr;
@@ -6623,13 +6752,16 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-invalid-immediate", `expected memarg immediate for ${insn.mnemonic}`, insn, "decoding");
           break;
         }
-        const mem0 = memories[0];
-        if (mem0 === undefined) {
-          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+        const memIdx = insn.imm.memIdx;
+        const mem = memories[memIdx];
+        if (mem === undefined) {
+          fail("wasm-unknown-memory", `memory index ${String(memIdx)} is not declared`, insn, "memory-bounds");
           break;
         }
+        const thisMemIs64 = mem.isMemory64 ?? isMemory64;
+        const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
         const curLenLo =
-          !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+          memIdx === 0 && !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
             ? locals[lenLocalIdx]!.lo
             : 0;
         const memOffset = insn.imm.offset;
@@ -6669,10 +6801,10 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
           const countVal = popExpect(VAL_I32, insn);
-          const addrVal = popExpect(memAddrType, insn);
+          const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
           if (pass === 1) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem0.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo, maxPossibleMemBytes(mem0, allowMemoryGrow));
+            const memErr = checkMemoryAccess(addrVal, memOffset, 4, mem.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -6696,11 +6828,11 @@ const MAX_LOOP_BACK_EDGES = 256;
           }
           const timeoutVal = popExpect(VAL_I64, insn);
           popExpect(isWait64 ? VAL_I64 : VAL_I32, insn);
-          const addrVal = popExpect(memAddrType, insn);
+          const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
           if (pass === 1) {
-            if (mem0.isShared !== true) {
-              fail("unshared-atomic-wait", `${insn.mnemonic} traps unconditionally on unshared linear memory 0`, insn, "atomic-wait");
+            if (mem.isShared !== true) {
+              fail("unshared-atomic-wait", `${insn.mnemonic} traps unconditionally on unshared linear memory ${String(memIdx)}`, insn, "atomic-wait");
               break;
             }
             if (
@@ -6729,7 +6861,7 @@ const MAX_LOOP_BACK_EDGES = 256;
               );
               break;
             }
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, isMemory64, curLenLo, maxPossibleMemBytes(mem0, allowMemoryGrow));
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem.minBytes, effectiveMaxInputBytes, insn, "atomic_wait_notify", subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -6767,7 +6899,9 @@ const MAX_LOOP_BACK_EDGES = 256;
           }
           if (!isLoad) {
             writesMemory = true;
-            invalidateAllStructs();
+            if (memIdx === 0) {
+              invalidateAllStructs();
+            }
           }
           if (isCmpxchg) {
             popExpect(valType, insn); // replacement
@@ -6775,10 +6909,10 @@ const MAX_LOOP_BACK_EDGES = 256;
           } else if (!isLoad) {
             popExpect(valType, insn); // value
           }
-          const addrVal = popExpect(memAddrType, insn);
+          const addrVal = popExpect(thisMemAddrType, insn);
           if (failure !== null) break;
           if (pass === 1) {
-            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem0.minBytes, effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, isMemory64, curLenLo, maxPossibleMemBytes(mem0, allowMemoryGrow));
+            const memErr = checkMemoryAccess(addrVal, memOffset, width, mem.minBytes, effectiveMaxInputBytes, insn, accessKind, subRegions, memOffsetHi, thisMemIs64, curLenLo, maxPossibleMemBytes(mem, allowMemoryGrow), memIdx, allowReadOnlyMem1);
             if (memErr !== null) {
               failure = memErr;
               break;
@@ -7241,6 +7375,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         writesMemory,
         memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
         maxGrowPages: totalGrownPages,
+        ...(totalGrownPagesByMem.size > 0 ? { maxGrowPagesByMem: totalGrownPagesByMem } : {}),
         ...(usesTailCalls ? { usesTailCalls: true as const } : {}),
       };
     }
@@ -8027,7 +8162,7 @@ export function verifyWasmModuleLeaf(
       });
     } else if (imp.desc.kind === "memory") {
       const lim = imp.desc.memoryType.limits;
-      const memCheck = validateWasmMemoryLimits(lim, profile);
+      const memCheck = validateWasmMemoryLimits(lim, profile, false, memories.length);
       if (memCheck.ok === false) {
         const allowHostUnbounded =
           (patchMode || (allowUnboundedMemory && profile.threads !== true && options.allowBoundedMemoryGrow !== true)) &&
@@ -8050,11 +8185,12 @@ export function verifyWasmModuleLeaf(
       }
       memories.push({
         minBytes: lim.min * WASM_PAGE_BYTES,
-        maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
+        maxPages: lim.max !== null ? lim.max : (lim.memory64 === true ? SAFE_U64_MAX : 65536),
         hasExplicitMax: lim.max !== null,
         canGrowExternally: true,
         isShared: lim.shared === true,
         isImported: true,
+        isMemory64: lim.memory64 === true,
       });
     } else if (imp.desc.kind === "global") {
       importedGlobals.push(imp.desc.globalType);
@@ -8064,7 +8200,7 @@ export function verifyWasmModuleLeaf(
 
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = mod.memories[i]!.limits;
-    const memCheck = validateWasmMemoryLimits(lim, profile);
+    const memCheck = validateWasmMemoryLimits(lim, profile, false, memories.length);
     if (memCheck.ok === false) {
       const allowHostUnbounded =
         (patchMode || (allowUnboundedMemory && profile.threads !== true && options.allowBoundedMemoryGrow !== true)) &&
@@ -8087,17 +8223,28 @@ export function verifyWasmModuleLeaf(
     }
     memories.push({
       minBytes: lim.min * WASM_PAGE_BYTES,
-      maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
+      maxPages: lim.max !== null ? lim.max : (lim.memory64 === true ? SAFE_U64_MAX : 65536),
       hasExplicitMax: lim.max !== null,
       canGrowExternally: lim.shared === true || lim.max === null || patchMode,
       isShared: lim.shared === true,
       isImported: false,
+      isMemory64: lim.memory64 === true,
     });
+  }
+
+  if (memories.length > profile.memory.maxMemories) {
+    return {
+      ...base,
+      code: "memory-multiple-disallowed",
+      message: `module declares ${String(memories.length)} memories, exceeding profile ${profile.id} limit of ${String(profile.memory.maxMemories)}`,
+      violatedInvariant: "memory-bounds",
+      oracle: oracleInfo,
+    };
   }
 
   const subRegionCheck = validateSubRegions(
     options.memorySubRegions,
-    memories.length > 0 ? memories[0]!.minBytes : 0,
+    memories,
     isMemory64,
   );
   if (subRegionCheck.ok === false) {
@@ -8446,7 +8593,9 @@ export function verifyWasmModuleLeaf(
     if (workBudget.remaining < 0) {
       return budgetExceeded(null);
     }
-    const offType = isMemory64 ? VAL_I64 : VAL_I32;
+    const segMem = memories[seg.memoryIndex]!;
+    const segMemIs64 = segMem.isMemory64 ?? isMemory64;
+    const offType = segMemIs64 ? VAL_I64 : VAL_I32;
     const offErr = validateLeafConstExpr(
       seg.offsetExpr,
       offType,
@@ -8466,7 +8615,6 @@ export function verifyWasmModuleLeaf(
         oracle: oracleInfo,
       };
     }
-    const mem0 = memories[seg.memoryIndex]!;
     if (isStrictKernel) {
       return {
         ...base,
@@ -8478,11 +8626,11 @@ export function verifyWasmModuleLeaf(
         oracle: oracleInfo,
       };
     }
-    if (mem0.isImported === true && mem0.isShared === true) {
+    if (segMem.isImported === true && segMem.isShared === true) {
       return {
         ...base,
         code: "wasm-shared-active-data",
-        message: `data ${String(i)}: active data segments on imported shared linear memory race with running workers on re-instantiation`,
+        message: `data ${String(i)}: active data segments on imported shared linear memory ${String(seg.memoryIndex)} race with running workers on re-instantiation`,
         offset: seg.offsetExpr[0]?.offset ?? null,
         bytesHex: seg.offsetExpr[0]?.bytesHex ?? null,
         violatedInvariant: "shared-instantiation",
@@ -8490,12 +8638,12 @@ export function verifyWasmModuleLeaf(
       };
     }
     const offInsn = seg.offsetExpr[0]!;
-    if (isMemory64) {
+    if (segMemIs64) {
       if (offInsn.opcode !== 0x42 || offInsn.imm.kind !== "i64") {
         return {
           ...base,
           code: "memory-out-of-bounds",
-          message: `data ${String(i)}: active data offset must be a constant i64 within linear memory`,
+          message: `data ${String(i)}: active data offset must be a constant i64 within linear memory ${String(seg.memoryIndex)}`,
           offset: offInsn.offset,
           bytesHex: offInsn.bytesHex,
           violatedInvariant: "memory-bounds",
@@ -8504,11 +8652,11 @@ export function verifyWasmModuleLeaf(
       }
       const offHi = offInsn.imm.hi >>> 0;
       const offLo = offInsn.imm.lo >>> 0;
-      if (offHi !== 0 || seg.dataLength > mem0.minBytes || offLo > mem0.minBytes - seg.dataLength) {
+      if (offHi !== 0 || seg.dataLength > segMem.minBytes || offLo > segMem.minBytes - seg.dataLength) {
         return {
           ...base,
           code: "memory-out-of-bounds",
-          message: `data ${String(i)}: active data segment [${String(offLo)}, +${String(seg.dataLength)}) exceeds linear memory (${String(mem0.minBytes)} bytes)`,
+          message: `data ${String(i)}: active data segment [${String(offLo)}, +${String(seg.dataLength)}) exceeds linear memory ${String(seg.memoryIndex)} (${String(segMem.minBytes)} bytes)`,
           offset: offInsn.offset,
           bytesHex: offInsn.bytesHex,
           violatedInvariant: "memory-bounds",
@@ -8517,11 +8665,11 @@ export function verifyWasmModuleLeaf(
       }
     } else if (offInsn.opcode === 0x41 && offInsn.imm.kind === "i32") {
       const off = offInsn.imm.value >>> 0;
-      if (seg.dataLength > mem0.minBytes || off > mem0.minBytes - seg.dataLength) {
+      if (seg.dataLength > segMem.minBytes || off > segMem.minBytes - seg.dataLength) {
         return {
           ...base,
           code: "memory-out-of-bounds",
-          message: `data ${String(i)}: active data segment [${String(off)}, +${String(seg.dataLength)}) exceeds linear memory (${String(mem0.minBytes)} bytes)`,
+          message: `data ${String(i)}: active data segment [${String(off)}, +${String(seg.dataLength)}) exceeds linear memory ${String(seg.memoryIndex)} (${String(segMem.minBytes)} bytes)`,
           offset: offInsn.offset,
           bytesHex: offInsn.bytesHex,
           violatedInvariant: "memory-bounds",
@@ -8795,6 +8943,7 @@ export function verifyWasmModuleLeaf(
       features.wideArithmetic,
       structBounds,
       allowUnboundedMemory,
+      options.requireReadOnlyMemory1 === true,
     );
     if (res.ok === false) {
       return {
@@ -8855,7 +9004,10 @@ export function verifyWasmModuleLeaf(
 
     let patchRoMem1Field: WasmRoMem1ProofOk | undefined = undefined;
     if (options.requireReadOnlyMemory1 === true) {
-      const roRes = verifyWasmReadOnlyMemory1(moduleBytes);
+      const roRes = verifyDecodedWasmReadOnlyMemory1(mod, {
+        memory64: isMemory64,
+        hostImports,
+      });
       if (!roRes.ok) {
         return {
           ...base,
@@ -9402,7 +9554,14 @@ export function verifyWasmModuleLeaf(
 
   // Seed verified callee map with imported functions ONLY; defined helpers are added ONLY
   // after their own body verifies cleanly (callee-first post-order).
-  if (mod.start !== null && memories.length > 0 && memories[0]!.isImported === true && memories[0]!.isShared === true) {
+  let hasImportedSharedMemory = false;
+  for (let mi = 0; mi < memories.length; mi++) {
+    if (memories[mi]!.isImported === true && memories[mi]!.isShared === true) {
+      hasImportedSharedMemory = true;
+      break;
+    }
+  }
+  if (mod.start !== null && hasImportedSharedMemory) {
     const startSeen = new Set<number>();
     const startQueue: number[] = [mod.start];
     while (startQueue.length > 0) {
@@ -9530,6 +9689,9 @@ export function verifyWasmModuleLeaf(
   let startGrowPages = 0;
   let maxEntryGrowPages = 0;
   let maxAnyGrowPages = 0;
+  const startGrowPagesByMem = new Map<number, number>();
+  const maxEntryGrowPagesByMem = new Map<number, number>();
+  const maxAnyGrowPagesByMem = new Map<number, number>();
 
   let explicitEntryFuncIndex: number | null = null;
   if (entryAbiPrecondition !== null && entryAbiPrecondition.kind === "ptr_len") {
@@ -9722,6 +9884,7 @@ export function verifyWasmModuleLeaf(
       features.wideArithmetic,
       applyStructBounds,
       allowUnboundedMemory,
+      options.requireReadOnlyMemory1 === true,
     );
     if (res.ok === false) {
       return {
@@ -9738,6 +9901,12 @@ export function verifyWasmModuleLeaf(
     }
     // Helper verified cleanly: propagate its proved worst-case growth summary to callers.
     const fnGrow = res.facts.maxGrowPages ?? 0;
+    const fnGrowByMem: ReadonlyMap<number, number> =
+      res.facts.maxGrowPagesByMem !== undefined && res.facts.maxGrowPagesByMem.size > 0
+        ? res.facts.maxGrowPagesByMem
+        : fnGrow > 0
+          ? new Map<number, number>([[0, fnGrow]])
+          : new Map<number, number>();
     const baseSpec = calleesByIndex.get(fnIdx)!;
     verifiedCalleeMap.set(fnIdx, {
       index: baseSpec.index,
@@ -9750,9 +9919,13 @@ export function verifyWasmModuleLeaf(
       wasiImport: baseSpec.wasiImport,
       browserHostImport: baseSpec.browserHostImport,
       maxGrowPages: fnGrow,
+      ...(fnGrowByMem.size > 0 ? { maxGrowPagesByMem: fnGrowByMem } : {}),
     });
     if (mod.start !== null && fnIdx === mod.start) {
       startGrowPages = fnGrow;
+      for (const [mIdx, delta] of fnGrowByMem.entries()) {
+        startGrowPagesByMem.set(mIdx, delta);
+      }
     }
     const isHostFuncrefEntry =
       hasHostFuncrefEscape &&
@@ -9761,11 +9934,21 @@ export function verifyWasmModuleLeaf(
       selectedFuncIndex !== null
         ? fnIdx === selectedFuncIndex
         : exportedFuncIndices.has(fnIdx) || isHostFuncrefEntry;
-    if (isEntryFunc && fnGrow > maxEntryGrowPages) {
-      maxEntryGrowPages = fnGrow;
+    if (isEntryFunc) {
+      if (fnGrow > maxEntryGrowPages) maxEntryGrowPages = fnGrow;
+      for (const [mIdx, delta] of fnGrowByMem.entries()) {
+        if (delta > (maxEntryGrowPagesByMem.get(mIdx) ?? 0)) {
+          maxEntryGrowPagesByMem.set(mIdx, delta);
+        }
+      }
     }
     if (fnGrow > maxAnyGrowPages) {
       maxAnyGrowPages = fnGrow;
+    }
+    for (const [mIdx, delta] of fnGrowByMem.entries()) {
+      if (delta > (maxAnyGrowPagesByMem.get(mIdx) ?? 0)) {
+        maxAnyGrowPagesByMem.set(mIdx, delta);
+      }
     }
     combined.bytes += res.facts.bytes;
     combined.instructions += res.facts.instructions;
@@ -9787,22 +9970,22 @@ export function verifyWasmModuleLeaf(
     hasHostFuncrefEscape ||
     mod.start !== null;
   const totalModuleGrowPages = hasEntryOrStart ? startGrowPages + maxEntryGrowPages : maxAnyGrowPages;
-  if (
-    startGrowPages > 0 &&
-    maxEntryGrowPages > 0 &&
-    memories.length > 0
-  ) {
-    const mem0 = memories[0]!;
-    const growRoom = mem0.maxPages - Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-    if (totalModuleGrowPages > growRoom) {
-      return {
-        ...base,
-        leaf: { ...base.leaf, funcIndex: mod.start },
-        code: "memory-grow-unbounded",
-        message: `combined start (${String(startGrowPages)} pages) + entry (${String(maxEntryGrowPages)} pages) memory.grow exceeds remaining capacity (${String(growRoom)} pages)`,
-        violatedInvariant: "memory-bounds",
-        oracle: oracleInfo,
-      };
+  for (let mIdx = 0; mIdx < memories.length; mIdx++) {
+    const sg = startGrowPagesByMem.get(mIdx) ?? 0;
+    const eg = maxEntryGrowPagesByMem.get(mIdx) ?? 0;
+    if (sg > 0 && eg > 0) {
+      const m = memories[mIdx]!;
+      const growRoom = m.maxPages - Math.floor(m.minBytes / WASM_PAGE_BYTES);
+      if (sg + eg > growRoom) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: mod.start },
+          code: "memory-grow-unbounded",
+          message: `combined start (${String(sg)} pages) + entry (${String(eg)} pages) memory.grow on memory ${String(mIdx)} exceeds remaining capacity (${String(growRoom)} pages)`,
+          violatedInvariant: "memory-bounds",
+          oracle: oracleInfo,
+        };
+      }
     }
   }
   combined.maxGrowPages = totalModuleGrowPages;
@@ -9894,7 +10077,10 @@ export function verifyWasmModuleLeaf(
 
   let roMem1Field: WasmRoMem1ProofOk | undefined = undefined;
   if (options.requireReadOnlyMemory1 === true) {
-    const roRes = verifyWasmReadOnlyMemory1(moduleBytes);
+    const roRes = verifyDecodedWasmReadOnlyMemory1(mod, {
+      memory64: isMemory64,
+      hostImports,
+    });
     if (!roRes.ok) {
       return {
         ...base,

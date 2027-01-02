@@ -310,8 +310,11 @@ as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
   `--target wasm32-threads`, and `--target wasm64-threads` ([Proving routines](/docs/prove)).
   `wasm*-threads` proving and constant-time checks (`wasm32-threads-ct-v1`, `wasm64-threads-ct-v1`)
   cover unshared linear memory only and unconditionally refuse shared-memory modules.
-- `wasm64-wasi`, `wasi-threads`, `table64`, shared tables, multi-memory, unbounded memories,
-  `memory.grow` on `wasm64-*`, and `zero coverage` on threads targets are refused.
+- `wasm64-wasi`, `wasi-threads`, `table64`, shared tables, unbounded memories,
+  `memory.grow` on `wasm64-*`, and `zero coverage` on threads targets are refused. WebAssembly 3.0
+  multi-memory is decoded, validated, and statically verified (`validate-wasm`, `verify-wasm-leaf`,
+  and read-only memory `#1` proofs); the built-in interpreter and `zero prove` remain single-memory
+  (`memory 0` only) and fail closed on non-zero memory indices.
 - The project commands (`new`, `create`, `write`, `edit`, `verify --project`, `test`, `receipt`,
   `rollback`) do not work on `wasm32-*` or `wasm64-*` targets. `zero new --template wasm32-core`,
   `zero create --target wasm32-core`, and `zero create --target wasm64-core` refuse with exit code 1

@@ -2500,21 +2500,23 @@ function formatWasmImmediate(imm: WasmImmediate): string {
         imm.offsetHi === 0
           ? String(imm.offset >>> 0)
           : "0x" + ((imm.offsetHi >>> 0).toString(16) + (imm.offset >>> 0).toString(16).padStart(8, "0"));
-      return `align=${String(imm.align)} offset=${offStr}`;
+      const memPrefix = imm.memIdx === 0 ? "" : `mem=${String(imm.memIdx)} `;
+      return `${memPrefix}align=${String(imm.align)} offset=${offStr}`;
     }
     case "memarg_lane": {
       const offStr =
         imm.offsetHi === 0
           ? String(imm.offset >>> 0)
           : "0x" + ((imm.offsetHi >>> 0).toString(16) + (imm.offset >>> 0).toString(16).padStart(8, "0"));
-      return `align=${String(imm.align)} offset=${offStr} lane=${String(imm.lane)}`;
+      const memPrefix = imm.memIdx === 0 ? "" : `mem=${String(imm.memIdx)} `;
+      return `${memPrefix}align=${String(imm.align)} offset=${offStr} lane=${String(imm.lane)}`;
     }
     case "mem_zero":
-      return "0";
+      return String(imm.memIdx);
     case "mem_copy":
-      return "0 0";
+      return `${String(imm.dstMemIdx)} ${String(imm.srcMemIdx)}`;
     case "mem_init":
-      return `${String(imm.dataIndex)} 0`;
+      return `${String(imm.dataIndex)} ${String(imm.memIdx)}`;
     case "u32_pair":
       return `${String(imm.first)} ${String(imm.second)}`;
     case "reftype":

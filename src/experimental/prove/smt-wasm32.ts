@@ -1573,6 +1573,19 @@ function stepWasmInsn(
     return { ok: true, next: [s] };
   }
 
+  // Fail closed on multi-memory index != 0 until SMT models separate linear memory arrays.
+  if (
+    ((ins.imm.kind === "memarg" || ins.imm.kind === "memarg_lane" || ins.imm.kind === "mem_zero" || ins.imm.kind === "mem_init") &&
+      ins.imm.memIdx !== 0) ||
+    (ins.imm.kind === "mem_copy" && (ins.imm.dstMemIdx !== 0 || ins.imm.srcMemIdx !== 0))
+  ) {
+    return {
+      ok: false,
+      code: "prove-unsupported-insn",
+      message: `${m} targets non-zero memory index, which is not yet modeled in wasm SMT prover`,
+    };
+  }
+
   // Memory loads
   if (
     (m === "i32.load" || m === "i32.load8_u" || m === "i32.load8_s" || m === "i32.load16_u" || m === "i32.load16_s" ||

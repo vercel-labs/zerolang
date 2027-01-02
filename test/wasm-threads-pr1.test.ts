@@ -260,13 +260,14 @@ test("dual decoders decode and cross-check all 67 0xfe opcodes, 0x03/0x07 limits
     if (!r.ok) assert.equal(r.code, "wasm-invalid-limits");
   }
 
-  // Negative instruction fixtures: unallocated 0xfe gaps, non-zero fence reserved byte, align>=64, truncated LEB
+  // Negative instruction fixtures: unallocated 0xfe gaps, non-zero fence reserved byte, align>=128, truncated multi-memory memarg, truncated LEB
   for (const badSpan of [
     { bytes: [0xfe, 0x04, 0x02, 0x00], code: "wasm-unknown-opcode" },
     { bytes: [0xfe, 0x0f, 0x02, 0x00], code: "wasm-unknown-opcode" },
     { bytes: [0xfe, 0x4f, 0x02, 0x00], code: "wasm-unknown-opcode" },
     { bytes: [0xfe, 0x03, 0x01], code: "wasm-invalid-reserved" },
-    { bytes: [0xfe, 0x10, 0x42, 0x00], code: "wasm-invalid-memarg" },
+    { bytes: [0xfe, 0x10, 0x82, 0x01, 0x00, 0x00], code: "wasm-invalid-memarg" },
+    { bytes: [0xfe, 0x10, 0x42, 0x00], code: "leb128-truncated" },
     { bytes: [0xfe, 0x80], code: "leb128-truncated" },
   ]) {
     const r = decodeWasmInstructions(badSpan.bytes, { threads: true });

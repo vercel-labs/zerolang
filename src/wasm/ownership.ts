@@ -1329,9 +1329,20 @@ export function verifyWasmThreadsOwnership(
         checkedMemOps += 1;
         let memOff = 0;
         let memOffHi = 0;
+        let memIdx = 0;
         if (insn.imm.kind === "memarg" || insn.imm.kind === "memarg_lane") {
           memOff = insn.imm.offset;
           memOffHi = insn.imm.offsetHi;
+          memIdx = insn.imm.memIdx;
+        }
+        if (memIdx !== 0) {
+          return {
+            ok: false,
+            code: "ownership-violation",
+            funcIndex: body.funcIndex,
+            offset: insn.offset,
+            message: `${insn.mnemonic} accesses memory ${String(memIdx)}; ownership partition models shared memory 0 only`,
+          };
         }
         // Pop value operands above the base address:
         let addrVal: OwnershipVal;

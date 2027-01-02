@@ -14,7 +14,7 @@
  * Plain erasable TypeScript for `scriptc --strict`.
  */
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
-import type { WasmFuncType, WasmValType } from "./types.ts";
+import { WASM_DEFAULT_MAX_MEMORIES, type WasmFuncType, type WasmValType } from "./types.ts";
 import { isWasiModuleName } from "./wasi.ts";
 import {
   VAL_F32,
@@ -40,6 +40,8 @@ export type BrowserHostMemorySpan = {
   readonly ptrParam: number;
   readonly lenParam: number;
   readonly access: HostSpanAccess;
+  /** Target linear memory index (defaults to `0`). */
+  readonly memIdx?: number;
 };
 
 export type BrowserHostImportSpec = {
@@ -285,7 +287,20 @@ export function parseBrowserHostImportsJson(
             message: `${mod}.${name}: write span requires memory_effect === "write_declared"`,
           };
         }
-        spans.push({ ptrParam: ptrP, lenParam: lenP, access: acc });
+        const rawMemIdx = objGet(spObj, "mem_idx");
+        let memIdx = 0;
+        if (rawMemIdx !== undefined && rawMemIdx !== null) {
+          const parsedMemIdx = asSafeInt(rawMemIdx);
+          if (parsedMemIdx === null || parsedMemIdx < 0 || parsedMemIdx >= WASM_DEFAULT_MAX_MEMORIES) {
+            return {
+              ok: false,
+              code: "host-imports-invalid",
+              message: `${mod}.${name}: declared_spans[${String(si)}].mem_idx must be an integer in [0, ${String(WASM_DEFAULT_MAX_MEMORIES - 1)}]`,
+            };
+          }
+          memIdx = parsedMemIdx;
+        }
+        spans.push(memIdx === 0 ? { ptrParam: ptrP, lenParam: lenP, access: acc } : { ptrParam: ptrP, lenParam: lenP, access: acc, memIdx });
       }
     }
 
@@ -447,6 +462,13 @@ export function wrapBoundedBrowserHostCallback(
         }
         for (let si = 0; si < spec.declaredSpans.length; si++) {
           const sp = spec.declaredSpans[si]!;
+          if ((sp.memIdx ?? 0) !== 0) {
+            return {
+              ok: false,
+              trap: "host-trap",
+              detail: `host import ${spec.module}.${spec.name}: declared span targets memory ${String(sp.memIdx)} but runtime adapter binds memory 0 only`,
+            };
+          }
           const ptr = readAddrFromArg(args[sp.ptrParam]!, isMemory64);
           const len = readAddrFromArg(args[sp.lenParam]!, isMemory64);
           if (ptr === null || len === null || ptr < 0 || len < 0 || ptr + len > mem0.length) {

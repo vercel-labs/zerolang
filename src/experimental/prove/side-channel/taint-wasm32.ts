@@ -3290,6 +3290,21 @@ function stepWasmInsn(
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
 
+  // Fail closed on multi-memory index != 0 until side-channel verifier tracks per-memory taint.
+  if (
+    ((ins.imm.kind === "memarg" || ins.imm.kind === "memarg_lane" || ins.imm.kind === "mem_zero" || ins.imm.kind === "mem_init") &&
+      ins.imm.memIdx !== 0) ||
+    (ins.imm.kind === "mem_copy" && (ins.imm.dstMemIdx !== 0 || ins.imm.srcMemIdx !== 0))
+  ) {
+    return fail(
+      "ct-unmodeled-insn",
+      ins,
+      "taint-transfer",
+      m,
+      `multi-memory access in '${m}' is not modeled in side-channel verifier at offset 0x${ins.offset.toString(16)}`,
+    );
+  }
+
   // WebAssembly Threads & Atomics (0xfe) on unshared memory
   if (ins.opcode === 0xfe) {
     const sub = ins.subOpcode;

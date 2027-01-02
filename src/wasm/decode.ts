@@ -9,7 +9,7 @@
  * Decoding is independent of profile policy: every recognized Core and SIMD instruction
  * yields structured facts (`WasmInsn`), while unrecognized opcodes, reserved holes, invalid
  * LEB128 encodings, malformed UTF-8 names, truncated immediates, out-of-range lane indices,
- * multi-memory flags, and out-of-order or trailing section bytes fail closed.
+ * invalid memarg flags (`>= 128`), and out-of-order or trailing section bytes fail closed.
  *
  * Nothing in this module assembles, synthesizes, or rewrites WebAssembly bytes.
  */
@@ -54,11 +54,11 @@ export type WasmImmediate =
   | { kind: "br_table"; targets: number[]; defaultTarget: number }
   | { kind: "call_indirect"; typeIndex: number; tableIndex: number }
   | { kind: "select_typed"; valTypes: WasmValType[] }
-  | { kind: "memarg"; align: number; offset: number; offsetHi: number }
-  | { kind: "memarg_lane"; align: number; offset: number; offsetHi: number; lane: number }
-  | { kind: "mem_zero" }
-  | { kind: "mem_copy" }
-  | { kind: "mem_init"; dataIndex: number }
+  | { kind: "memarg"; align: number; offset: number; offsetHi: number; memIdx: number }
+  | { kind: "memarg_lane"; align: number; offset: number; offsetHi: number; lane: number; memIdx: number }
+  | { kind: "mem_zero"; memIdx: number }
+  | { kind: "mem_copy"; dstMemIdx: number; srcMemIdx: number }
+  | { kind: "mem_init"; dataIndex: number; memIdx: number }
   | { kind: "u32_pair"; first: number; second: number }
   | { kind: "i32"; value: number }
   | { kind: "i64"; lo: number; hi: number }
@@ -313,6 +313,7 @@ type Cursor = {
   end: number;
   skipBytesHex: boolean;
   memory64: boolean;
+  memoryIs64: readonly boolean[] | null;
   threads: boolean;
   features: WasmFeatureSet;
   budget: DecodeBudget;
@@ -682,22 +683,43 @@ function readMemoryLimits(cur: Cursor, allowMemory64: boolean, allowThreads: boo
   return fail(cur.bytes, "wasm-invalid-limits", start, `unsupported limits flags 0x${fl.toString(16)} at offset ${String(start)}`);
 }
 
-function readMemArg(cur: Cursor): ReadVal<{ align: number; offset: number; offsetHi: number }> {
+function readMemArg(cur: Cursor): ReadVal<{ align: number; offset: number; offsetHi: number; memIdx: number }> {
   const start = cur.pos;
   const align = readU32(cur);
   if (align.ok === false) return align;
-  // Bit 6 (0x40) selects multi-memory in Wasm 2.0+; contract allows single memory 0 only.
-  if (align.value >= 64) {
-    return fail(cur.bytes, "wasm-invalid-memarg", start, `memarg align ${String(align.value)} sets multi-memory or invalid bit at offset ${String(start)}`, cur.pos - start);
+  // W3C WebAssembly Core 3.0 §5.4.7 (Multi-Memory):
+  //   0 <= n < 64   => align = n, memIdx = 0
+  //   64 <= n < 128 => align = n - 64, followed by memIdx:u32
+  //   n >= 128      => invalid (fail closed)
+  if (align.value >= 128) {
+    return fail(
+      cur.bytes,
+      "wasm-invalid-memarg",
+      start,
+      `memarg align ${String(align.value)} sets invalid bit >= 7 at offset ${String(start)}`,
+      cur.pos - start,
+    );
   }
-  if (cur.memory64) {
+  let realAlign = align.value;
+  let memIdx = 0;
+  if ((align.value & 0x40) !== 0) {
+    realAlign = align.value & 0x3f;
+    const mi = readU32(cur);
+    if (mi.ok === false) return mi;
+    memIdx = mi.value;
+  }
+  const useMem64 =
+    cur.memoryIs64 !== null && memIdx < cur.memoryIs64.length
+      ? (cur.memoryIs64[memIdx] === true)
+      : cur.memory64;
+  if (useMem64) {
     const offset = readU64(cur);
     if (offset.ok === false) return offset;
-    return { ok: true, value: { align: align.value, offset: offset.value.lo, offsetHi: offset.value.hi } };
+    return { ok: true, value: { align: realAlign, offset: offset.value.lo, offsetHi: offset.value.hi, memIdx } };
   }
   const offset = readU32(cur);
   if (offset.ok === false) return offset;
-  return { ok: true, value: { align: align.value, offset: offset.value, offsetHi: 0 } };
+  return { ok: true, value: { align: realAlign, offset: offset.value, offsetHi: 0, memIdx } };
 }
 
 function readZeroByte(cur: Cursor, context: string): ReadVal<0> {
@@ -985,9 +1007,9 @@ function decodeFcPrefix(cur: Cursor, start: number): ReadVal<WasmInsn> {
     case 8: {
       const dataIdx = readU32(cur);
       if (dataIdx.ok === false) return dataIdx;
-      const z = readZeroByte(cur, "memory.init");
-      if (z.ok === false) return z;
-      return { ok: true, value: makeInsn(cur, start, 0xfc, op, "memory.init", "bulk", false, { kind: "mem_init", dataIndex: dataIdx.value }) };
+      const memIdx = readU32(cur);
+      if (memIdx.ok === false) return memIdx;
+      return { ok: true, value: makeInsn(cur, start, 0xfc, op, "memory.init", "bulk", false, { kind: "mem_init", dataIndex: dataIdx.value, memIdx: memIdx.value }) };
     }
     case 9: {
       const dataIdx = readU32(cur);
@@ -995,16 +1017,16 @@ function decodeFcPrefix(cur: Cursor, start: number): ReadVal<WasmInsn> {
       return { ok: true, value: makeInsn(cur, start, 0xfc, op, "data.drop", "bulk", false, { kind: "u32", value: dataIdx.value }) };
     }
     case 10: {
-      const z0 = readZeroByte(cur, "memory.copy dst");
-      if (z0.ok === false) return z0;
-      const z1 = readZeroByte(cur, "memory.copy src");
-      if (z1.ok === false) return z1;
-      return { ok: true, value: makeInsn(cur, start, 0xfc, op, "memory.copy", "bulk", false, { kind: "mem_copy" }) };
+      const dstMem = readU32(cur);
+      if (dstMem.ok === false) return dstMem;
+      const srcMem = readU32(cur);
+      if (srcMem.ok === false) return srcMem;
+      return { ok: true, value: makeInsn(cur, start, 0xfc, op, "memory.copy", "bulk", false, { kind: "mem_copy", dstMemIdx: dstMem.value, srcMemIdx: srcMem.value }) };
     }
     case 11: {
-      const z = readZeroByte(cur, "memory.fill");
-      if (z.ok === false) return z;
-      return { ok: true, value: makeInsn(cur, start, 0xfc, op, "memory.fill", "bulk", false, { kind: "mem_zero" }) };
+      const memIdx = readU32(cur);
+      if (memIdx.ok === false) return memIdx;
+      return { ok: true, value: makeInsn(cur, start, 0xfc, op, "memory.fill", "bulk", false, { kind: "mem_zero", memIdx: memIdx.value }) };
     }
     case 12: {
       const elemIdx = readU32(cur);
@@ -1374,6 +1396,7 @@ function decodeFdPrefix(cur: Cursor, start: number, allowSimd: boolean): ReadVal
         align: ma.value.align,
         offset: ma.value.offset,
         offsetHi: ma.value.offsetHi,
+        memIdx: ma.value.memIdx,
       }),
     };
   }
@@ -1430,6 +1453,7 @@ function decodeFdPrefix(cur: Cursor, start: number, allowSimd: boolean): ReadVal
           offset: ma.value.offset,
           offsetHi: ma.value.offsetHi,
           lane: lane.value,
+          memIdx: ma.value.memIdx,
         }),
       };
     }
@@ -1520,6 +1544,7 @@ function decodeFePrefix(cur: Cursor, start: number): ReadVal<WasmInsn> {
         align: ma.value.align,
         offset: ma.value.offset,
         offsetHi: ma.value.offsetHi,
+        memIdx: ma.value.memIdx,
       }),
     };
   }
@@ -1633,13 +1658,14 @@ function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
         align: ma.value.align,
         offset: ma.value.offset,
         offsetHi: ma.value.offsetHi,
+        memIdx: ma.value.memIdx,
       }),
     };
   }
   if (op === 0x3f || op === 0x40) {
-    const z = readZeroByte(cur, op === 0x3f ? "memory.size" : "memory.grow");
-    if (z.ok === false) return z;
-    return { ok: true, value: makeInsn(cur, start, op, null, op === 0x3f ? "memory.size" : "memory.grow", "memory", false, { kind: "mem_zero" }) };
+    const memIdx = readU32(cur);
+    if (memIdx.ok === false) return memIdx;
+    return { ok: true, value: makeInsn(cur, start, op, null, op === 0x3f ? "memory.size" : "memory.grow", "memory", false, { kind: "mem_zero", memIdx: memIdx.value }) };
   }
 
   if (op === 0x41) {
@@ -1798,6 +1824,7 @@ export function decodeWasmInstructions(
     end: endOffset,
     skipBytesHex: false,
     memory64,
+    memoryIs64: null,
     threads,
     features,
     budget: {
@@ -2233,6 +2260,7 @@ function decodeCodeSection(
       end: bodyEnd,
       skipBytesHex: cur.skipBytesHex,
       memory64: cur.memory64,
+      memoryIs64: cur.memoryIs64,
       threads: cur.threads,
       features: cur.features,
       budget: cur.budget,
@@ -2423,7 +2451,7 @@ export function decodeWasmModule(
     remainingBrTableTargets: MAX_SECTION_ITEMS,
     remainingTypeEntries: MAX_SECTION_ITEMS,
   };
-  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, memory64: false, threads: allowThreads, features, budget };
+  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, memory64: false, memoryIs64: null, threads: allowThreads, features, budget };
   const sections: WasmDecodedSection[] = [];
   const customSections: WasmCustomSection[] = [];
   const types: WasmFuncType[] = [];
@@ -2431,6 +2459,7 @@ export function decodeWasmModule(
   const functions: number[] = [];
   const tables: WasmTableType[] = [];
   const memories: WasmMemoryType[] = [];
+  const memoryIs64: boolean[] = [];
   const globals: WasmDecodedGlobal[] = [];
   const exports: WasmExport[] = [];
   let start: number | null = null;
@@ -2482,7 +2511,7 @@ export function decodeWasmModule(
       );
     }
 
-    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, memory64: mem0Is64, threads: allowThreads, features, budget };
+    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, memory64: mem0Is64, memoryIs64, threads: allowThreads, features, budget };
     let problem: WasmDecodeFailure | null = null;
 
     if (id === 0) {
@@ -2506,13 +2535,16 @@ export function decodeWasmModule(
       problem = decodeTypeSection(secCur, types);
     } else if (id === 2) {
       problem = decodeImportSection(secCur, allowMemory64, imports);
-      if (problem === null && !mem0Resolved) {
+      if (problem === null) {
         for (let k = 0; k < imports.length; k++) {
           const imp = imports[k]!;
           if (imp.desc.kind === "memory") {
-            mem0Resolved = true;
-            mem0Is64 = imp.desc.memoryType.limits.memory64 === true;
-            break;
+            const is64 = imp.desc.memoryType.limits.memory64 === true;
+            memoryIs64.push(is64);
+            if (!mem0Resolved) {
+              mem0Resolved = true;
+              mem0Is64 = is64;
+            }
           }
         }
       }
@@ -2522,9 +2554,15 @@ export function decodeWasmModule(
       problem = decodeTableSection(secCur, tables);
     } else if (id === 5) {
       problem = decodeMemorySection(secCur, allowMemory64, memories);
-      if (problem === null && !mem0Resolved && memories.length > 0) {
-        mem0Resolved = true;
-        mem0Is64 = memories[0]!.limits.memory64 === true;
+      if (problem === null) {
+        for (let k = 0; k < memories.length; k++) {
+          const is64 = memories[k]!.limits.memory64 === true;
+          memoryIs64.push(is64);
+          if (!mem0Resolved) {
+            mem0Resolved = true;
+            mem0Is64 = is64;
+          }
+        }
       }
     } else if (id === 6) {
       problem = decodeGlobalSection(secCur, allowSimd, globals);
@@ -2740,6 +2778,7 @@ function scanCodeSectionSizes(
       end: cur.end,
       skipBytesHex: true,
       memory64: cur.memory64,
+      memoryIs64: cur.memoryIs64,
       threads: cur.threads,
       features: cur.features,
       budget: cur.budget,
@@ -2898,13 +2937,14 @@ export function scanWasmModuleSizes(
     remainingBrTableTargets: MAX_SECTION_ITEMS,
     remainingTypeEntries: MAX_SECTION_ITEMS,
   };
-  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex: true, memory64: false, threads: allowThreads, features, budget };
+  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex: true, memory64: false, memoryIs64: null, threads: allowThreads, features, budget };
   const sections: WasmScannedSectionSize[] = [];
   const types: WasmFuncType[] = [];
   const imports: WasmImport[] = [];
   const functions: number[] = [];
   const tables: WasmTableType[] = [];
   const memories: WasmMemoryType[] = [];
+  const memoryIs64: boolean[] = [];
   const globals: WasmDecodedGlobal[] = [];
   const exports: WasmExport[] = [];
   const elements: WasmDecodedElement[] = [];
@@ -2982,7 +3022,7 @@ export function scanWasmModuleSizes(
           `placeholder byte is only allowed in section or function body length fields (offset ${String(badCustomPh)})`,
         );
       }
-      const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, features, budget };
+      const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex: true, memory64: mem0Is64, memoryIs64, threads: allowThreads, features, budget };
       const customName = readUtf8Name(secCur);
       if (customName.ok === false) return customName;
       customCount += 1;
@@ -3003,7 +3043,7 @@ export function scanWasmModuleSizes(
       continue;
     }
 
-    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: cur.end, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, features, budget };
+    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: cur.end, skipBytesHex: true, memory64: mem0Is64, memoryIs64, threads: allowThreads, features, budget };
     if (id === 10) {
       const scannedCode = scanCodeSectionSizes(secCur, allowSimd, types, functions, placeholderMask);
       if (scannedCode.ok === false) return scannedCode;
@@ -3030,13 +3070,16 @@ export function scanWasmModuleSizes(
       problem = decodeTypeSection(secCur, types);
     } else if (id === 2) {
       problem = decodeImportSection(secCur, allowMemory64, imports);
-      if (problem === null && !mem0Resolved) {
+      if (problem === null) {
         for (let k = 0; k < imports.length; k++) {
           const imp = imports[k]!;
           if (imp.desc.kind === "memory") {
-            mem0Resolved = true;
-            mem0Is64 = imp.desc.memoryType.limits.memory64 === true;
-            break;
+            const is64 = imp.desc.memoryType.limits.memory64 === true;
+            memoryIs64.push(is64);
+            if (!mem0Resolved) {
+              mem0Resolved = true;
+              mem0Is64 = is64;
+            }
           }
         }
       }
@@ -3046,9 +3089,15 @@ export function scanWasmModuleSizes(
       problem = decodeTableSection(secCur, tables);
     } else if (id === 5) {
       problem = decodeMemorySection(secCur, allowMemory64, memories);
-      if (problem === null && !mem0Resolved && memories.length > 0) {
-        mem0Resolved = true;
-        mem0Is64 = memories[0]!.limits.memory64 === true;
+      if (problem === null) {
+        for (let k = 0; k < memories.length; k++) {
+          const is64 = memories[k]!.limits.memory64 === true;
+          memoryIs64.push(is64);
+          if (!mem0Resolved) {
+            mem0Resolved = true;
+            mem0Is64 = is64;
+          }
+        }
       }
     } else if (id === 6) {
       problem = decodeGlobalSection(secCur, allowSimd, globals);
