@@ -81,7 +81,15 @@ export type Elf64NewSegmentLayout = {
 };
 
 export type AddressTakenRef = {
-  kind: "dynsym-export" | "reloc-rela" | "reloc-relr" | "init-fini-array" | "pcrel-lea" | "pcrel-adr";
+  kind:
+    | "dynsym-export"
+    | "reloc-rela"
+    | "reloc-relr"
+    | "init-fini-array"
+    | "pcrel-lea"
+    | "pcrel-adr"
+    | "abs-data-ptr"
+    | "abs-imm-addr";
   vaddr: string;
   detail: string;
 };
@@ -733,11 +741,12 @@ export function auditTargetAddressTaken(
       }
     } else {
       // x86-64: scan for RIP-relative LEA (`48..4f 8d modrm disp32`, mod=00, rm=101 -> (modrm & 0xc7) === 0x05)
-      for (let off = 0; off + 7 <= seg.fileSize; off++) {
+      // and (for ET_EXEC) absolute immediate moves materializing `targetVa`.
+      for (let off = 0; off < seg.fileSize; off++) {
         const va = seg.vaddr + off;
         if (va >= targetVa && va < targetEnd) continue;
         const b0 = elfBytes[seg.fileOffset + off] as number;
-        if ((b0 & 0xf8) === 0x48 && elfBytes[seg.fileOffset + off + 1] === 0x8d) {
+        if (off + 7 <= seg.fileSize && (b0 & 0xf8) === 0x48 && elfBytes[seg.fileOffset + off + 1] === 0x8d) {
           const modrm = elfBytes[seg.fileOffset + off + 2] as number;
           if ((modrm & 0xc7) === 0x05) {
             const disp = readI32LE(elfBytes, seg.fileOffset + off + 3);
@@ -749,6 +758,69 @@ export function auditTargetAddressTaken(
               });
             }
           }
+        }
+        // In ET_EXEC fixed-address x86-64 binaries, code may also materialize `targetVa` via
+        // absolute immediate moves (`mov r32, imm32` = b8..bf, `mov r64, imm64` = 48/49 b8..bf).
+        if (parsed.elfType === "ET_EXEC") {
+          if (b0 >= 0xb8 && b0 <= 0xbf && off + 5 <= seg.fileSize) {
+            const imm32 = readU32LE(elfBytes, seg.fileOffset + off + 1);
+            if (imm32 === targetVa) {
+              pushRef({
+                kind: "abs-imm-addr",
+                vaddr: formatHexVa(va),
+                detail: `mov r32, ${formatHexVa(targetVa)} materializes absolute ET_EXEC address`,
+              });
+            }
+          } else if (
+            (b0 === 0x48 || b0 === 0x49) &&
+            off + 10 <= seg.fileSize &&
+            (elfBytes[seg.fileOffset + off + 1] as number) >= 0xb8 &&
+            (elfBytes[seg.fileOffset + off + 1] as number) <= 0xbf
+          ) {
+            const imm64 = readU64SafeLE(elfBytes, seg.fileOffset + off + 2);
+            if (imm64 === targetVa) {
+              pushRef({
+                kind: "abs-imm-addr",
+                vaddr: formatHexVa(va),
+                detail: `mov r64, ${formatHexVa(targetVa)} materializes absolute ET_EXEC address`,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 5. In ET_EXEC fixed-address binaries, static function-pointer tables in non-executable
+  //    PT_LOAD segments (.rodata/.data) hold raw 64-bit VAs with no dynamic relocations.
+  if (parsed.elfType === "ET_EXEC") {
+    const ePhoffHdr = readU64SafeLE(elfBytes, 32) ?? 0;
+    const ePhnumHdr = readU16LE(elfBytes, 56);
+    const phtEnd = ePhoffHdr + ePhnumHdr * 56;
+    let dataScanned = 0;
+    for (let si = 0; si < parsed.loadSegments.length; si++) {
+      const seg = parsed.loadSegments[si] as LoadSegment;
+      if ((seg.flags & 1) !== 0 || seg.fileSize < 8) continue;
+      if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) continue;
+      dataScanned += seg.fileSize;
+      if (dataScanned > MAX_SIBLING_SCAN_BYTES) {
+        return {
+          ok: false,
+          code: "call-site-scan-limit",
+          message: `ET_EXEC data-pointer audit exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes`,
+        };
+      }
+      for (let off = 0; off + 8 <= seg.fileSize; off += 8) {
+        const foff = seg.fileOffset + off;
+        // Skip ELF header and program header table bytes when mapped by a PF_R segment at offset 0.
+        if (foff < 64 || (foff >= ePhoffHdr && foff < phtEnd)) continue;
+        const val = readU64SafeLE(elfBytes, foff);
+        if (val === targetVa) {
+          pushRef({
+            kind: "abs-data-ptr",
+            vaddr: formatHexVa(seg.vaddr + off),
+            detail: `ET_EXEC static 64-bit data slot holds target address ${formatHexVa(targetVa)}`,
+          });
         }
       }
     }

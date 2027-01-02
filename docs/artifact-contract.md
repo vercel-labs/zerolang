@@ -1728,40 +1728,49 @@ refused as `cov-empty-target`.
   - Every unverified report sets `whole_image_verified: false`, `whole_run_complete: false`,
     `unverified: true`, and `verification_subject_digest: null`, never seals with an evaluator
     key, and refuses `--require-sealed` fail-closed (`cov-unverified-cannot-seal`).
-- Phase 1 same-slot in-place ELF64 leaf patching (`zero native-patch-check`, `zero native-patch-apply`,
+- Same-slot in-place and new-segment ELF64 leaf patching (`zero native-patch-check`, `zero native-patch-apply`,
   `zero native-patch-revert`; schemas `zerolang-native-patch-check-v1`,
   `zerolang-native-patch-manifest-v1`, `zerolang-native-patch-receipt-v1`):
   - Strictly zero code generation: `native-patch-check` is read-only lab equipment that validates
-    an `ET_DYN` PIE `linux-x86_64` or `linux-aarch64` ELF64 target and author-supplied replacement
-    bytes, runs `inspectForeignElf(..., { requireHardening: true })` as a pre-check (never a
-    whole-image verification certificate; `whole_image_verified: false`), enforces single-entry
-    isolation (`target-icf-aliased`, `splice-file-mapping-aliased`, `target-tail-shared` across
-    both symbolized siblings and full executable `PT_LOAD` segments including unsymbolized callers
-    in partially stripped PIEs, `exec-segment-unaligned`, `target-eh-landing-pad`, `reloc-overlap`,
-    `ifunc-refused`, `elf-non-pie-unsupported`), entry landing-pad preservation
-    (`missing-entry-landing-pad` whenever the original function starts with `endbr64` on x86-64 or
-    `bti*`/`paciasp`/`pacibsp` on AArch64), strict frameless-leaf invariants
-    (`patch-not-frameless-leaf`, `patch-call-forbidden`, `patch-syscall-forbidden`,
-    `patch-cpuid-forbidden`, `patch-indirect-jump-forbidden`, `capacity-overflow`,
-    `arm64-alignment-invalid`), empirical non-platform-ABI contract compatibility against the target's
-    original bytes (`patch-orig-too-large` when original exceeds the 16 KiB / 4,096-instruction
-    empirical decode budget, `patch-extra-clobber`, `patch-extra-flag-clobber`, `patch-missing-vzeroupper`,
+    an `ET_DYN` PIE or hardened fixed-base `ET_EXEC` `linux-x86_64` / `linux-aarch64` ELF64 target
+    and author-supplied replacement bytes, runs `inspectForeignElf(..., { requireHardening: true })`
+    as a pre-check (never a whole-image verification certificate; `whole_image_verified: false`),
+    enforces single-entry isolation (`target-icf-aliased`, `splice-file-mapping-aliased`,
+    `target-tail-shared` across both symbolized siblings and full executable `PT_LOAD` segments
+    including unsymbolized callers in partially stripped binaries, `exec-segment-unaligned`,
+    `target-eh-landing-pad`, `reloc-overlap`, `ifunc-refused`, `elf-type`), entry landing-pad
+    preservation (`missing-entry-landing-pad` whenever the original function starts with `endbr64`
+    on x86-64 or `bti*`/`paciasp`/`pacibsp` on AArch64), leaf invariants
+    (`patch-not-frameless-leaf`, `patch-non-fixed-frame`, `patch-cfa-path-mismatch`,
+    `patch-callee-saved-unwound-clobber`, `patch-saved-slot-clobbered`, `patch-stack-imbalance`,
+    `patch-call-forbidden`, `patch-syscall-forbidden`, `patch-cpuid-forbidden`,
+    `patch-indirect-jump-forbidden`, `capacity-overflow`, `arm64-alignment-invalid`), admitting
+    fixed-frame leaves (`stack_bytes > 0`, `calls === 0`) strictly on ELF64 Linux in-place patches
+    when `MaxStack(new) <= MaxStack(orig)` AND a matching `.eh_frame` FDE carries emitted and
+    independently verified per-PC DWARF CFA + callee-saved restore bytecode
+    (`eh-frame-fde-required`, `eh-frame-cfa-capacity-overflow`, `eh-frame-cfa-mismatch`,
+    `eh-frame-cfa-invalid`, `eh-frame-cie-incompatible`; PE32+ `pe-patch-check` and Mach-O
+    `macho-patch-check` keep non-zero stack frames refused fail-closed as `patch-not-frameless-leaf`),
+    empirical non-platform-ABI contract compatibility against the target's original bytes
+    (`patch-orig-too-large` when original exceeds the 128 KiB / 32,768-instruction empirical decode
+    budget, `patch-extra-clobber`, `patch-extra-flag-clobber`, `patch-missing-vzeroupper`,
     `patch-return-abi-mismatch`, `patch-stack-exceeds-orig`, `patch-extra-memory-write` — never
     assuming platform ABI caller-saved clobbers on local/LTO/`-fipa-ra` targets; extra caller-saved
     clobbers require an explicit justified `clobber_assumption` via `--clobber-basis`,
     `--extra-clobbers`, and `--clobber-justification`, refusing callee-saved registers
     `clobber-assumption-callee-saved` and refusing C-ABI claims on non-`STB_GLOBAL` symbols
-    `clobber-assumption-not-global`), fixed-size parameter struct pointer spans via `--struct-bounds
-    <file.json>` (`struct-bounds-invalid`, `struct-bounds-justification-required`,
-    `struct-bounds-arg-conflict`), and defaults `arg_contract` to `{ "kind": "opaque-ints" }` (zero
-    pointer facts; any argument dereference is rejected fail-closed unless an explicit buffer
-    contract `"buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64"` with a non-empty
-    `justification` of 8..512 characters is declared via `--signature` + `--contract-justification`,
-    else `arg-contract-justification-required`), and prints a ready-to-commit `proposed_manifest`
-    (including optional `clobber_assumption` and `struct_bounds`), `empirical_contract` summary, and
-    explicit `assumptions` ledger containing exact `code` (plus trap padding `0xCC` / `brk #0`) and
-    optional in-place `.eh_frame` `DW_CFA_nop` splices pinned to `input_binary_sha256` and
-    `expected_output_sha256`. It writes zero files.
+    `clobber-assumption-not-global`), fixed-size parameter struct pointer spans up to 16 MiB and
+    1/2/4/8/16/32/64-byte alignment via `--struct-bounds <file.json>` (`struct-bounds-invalid`,
+    `struct-bounds-justification-required`, `struct-bounds-arg-conflict`), and defaults
+    `arg_contract` to `{ "kind": "opaque-ints" }` (zero pointer facts; any argument dereference is
+    rejected fail-closed unless an explicit buffer contract `"buf-len-to-u64" | "bytes-slice-to-u64"
+    | "string-to-u64" | "mut-buf-len-to-u64" | "two-buf-len-to-u64" | "copy-buf-len-to-u64" |
+    "three-buf-len-to-u64"` with a non-empty `justification` of 8..512 characters is declared via
+    `--signature` + `--contract-justification`, else `arg-contract-justification-required`), and
+    prints a ready-to-commit `proposed_manifest` (including optional `clobber_assumption` and
+    `struct_bounds`), `empirical_contract` summary, and explicit `assumptions` ledger containing
+    exact `code` (plus trap padding `0xCC` / `brk #0`) and optional in-place `.eh_frame` CFA splices
+    pinned to `input_binary_sha256` and `expected_output_sha256`. It writes zero files.
   - `native-patch-apply --elf <path> --manifest <path> --out <path> [--receipt <path>]` synthesizes
     zero instructions: it verifies `input_binary_sha256` and `input_binary_bytes`, runs pre-splice
     hardening, re-runs target isolation (`target-icf-aliased`, `target-tail-shared`), entry
@@ -1769,14 +1778,15 @@ refused as `cov-empty-target`.
     (`patch-extra-clobber`, `patch-extra-flag-clobber`, `patch-missing-vzeroupper`,
     `patch-return-abi-mismatch`, `patch-stack-exceeds-orig`, `patch-extra-memory-write`),
     `clobber_assumption`/`struct_bounds` validation, and argument-contract validation, requires an
-    `"eh_frame_cfa"` splice whenever the target's FDE contains non-NOP `DW_CFA_*` instructions
-    (`eh-frame-cfa-splice-required` otherwise), checks every splice's `expected_hex`, re-verifies the
-    `"code"` splice as a frameless leaf and any `"eh_frame_cfa"` splice as exact `DW_CFA_nop` over
-    the target FDE, places only the author-committed `new_hex` bytes, re-derives
-    `expected_output_sha256` byte-for-byte (`rederivation-mismatch` otherwise), runs post-splice
-    hardening, writes atomically via temp file and `rename(2)`, and emits a reversible receipt with
-    `whole_image_verified: false`, `arg_contract`, `empirical_contract`, `assumptions`, and
-    `assurance_tier: "safety-only"`.
+    `"eh_frame_cfa"` splice whenever the target's FDE does not match the replacement's verified
+    per-PC unwind table (`eh-frame-cfa-splice-required` otherwise), checks every splice's
+    `expected_hex`, re-verifies the `"code"` splice and any `"eh_frame_cfa"` splice (exact
+    `DW_CFA_nop` for frameless leaves; exact per-PC DWARF CFA + callee-saved restore equivalence
+    against CIE + FDE for fixed-frame ELF64 Linux leaves), places only the author-committed
+    `new_hex` bytes, re-derives `expected_output_sha256` byte-for-byte (`rederivation-mismatch`
+    otherwise), runs post-splice hardening, writes atomically via temp file and `rename(2)`, and
+    emits a reversible receipt with `whole_image_verified: false`, `arg_contract`,
+    `empirical_contract`, `assumptions`, and `assurance_tier: "safety-only"`.
   - `native-patch-revert --elf <path> --manifest <path> --out <path>` verifies
     `expected_output_sha256` and every splice's `new_hex`, restores every `expected_hex`, verifies
     `sha256(reverted) === input_binary_sha256`, and writes atomically.
