@@ -30,7 +30,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseHexInput } from "../verify/parse-hex.ts";
+import { MAX_HEX_STREAM_LINES, parseHexBytesBounded, parseHexInput } from "../verify/parse-hex.ts";
 import {
   hostShimOsForAppTarget,
   verifyPinnedHostShimGpuHeaderSha256,
@@ -2189,16 +2189,21 @@ function loadAppRodataBytes(
     return readRegularBoundedFile(rodataFile, APP_PAYLOAD_MAX_RODATA_BYTES, "rodata");
   }
   if (rodataHex !== null) {
-    const p = parseHexInput(rodataHex);
-    if (!p.ok) return { ok: false, code: "invalid-hex", message: p.error.message };
-    if (p.bytes.length > APP_PAYLOAD_MAX_RODATA_BYTES) {
-      return {
-        ok: false,
-        code: "file-too-large",
-        message: `rodata exceeds ceiling (${String(p.bytes.length)} > ${String(APP_PAYLOAD_MAX_RODATA_BYTES)} bytes)`,
-      };
+    const p = parseHexBytesBounded(rodataHex, {
+      maxBytes: APP_PAYLOAD_MAX_RODATA_BYTES,
+      maxLines: MAX_HEX_STREAM_LINES,
+    });
+    if (!p.ok) {
+      if (p.error.code === "byte-budget-exceeded") {
+        return {
+          ok: false,
+          code: "file-too-large",
+          message: `rodata exceeds ceiling (${String(APP_PAYLOAD_MAX_RODATA_BYTES)} bytes): ${p.error.message}`,
+        };
+      }
+      return { ok: false, code: "invalid-hex", message: p.error.message };
     }
-    return { ok: true, bytes: Uint8Array.from(p.bytes) };
+    return { ok: true, bytes: p.bytes };
   }
   return { ok: true, bytes: new Uint8Array(0) };
 }
@@ -2206,12 +2211,22 @@ function loadAppRodataBytes(
 function parseAppCoreFile(
   filePath: string,
   isa: "x86_64" | "aarch64",
-): { readonly ok: true; readonly bytes: number[] } | { readonly ok: false; readonly code: string; readonly message: string } {
+): { readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false; readonly code: string; readonly message: string } {
   const rd = readRegularBoundedFile(filePath, 4 * APP_PAYLOAD_MAX_CORE_BYTES, "core");
   if (!rd.ok) return rd;
   const raw = Buffer.from(rd.bytes).toString("utf8");
-  const parsed = parseHexInput(raw);
+  const parsed = parseHexBytesBounded(raw, {
+    maxBytes: APP_PAYLOAD_MAX_CORE_BYTES,
+    maxLines: MAX_HEX_STREAM_LINES,
+  });
   if (!parsed.ok) {
+    if (parsed.error.code === "byte-budget-exceeded") {
+      return {
+        ok: false,
+        code: "app-payload-core-size",
+        message: `core exceeds ceiling (${String(APP_PAYLOAD_MAX_CORE_BYTES)} bytes): ${parsed.error.message}`,
+      };
+    }
     return { ok: false, code: "invalid-hex", message: parsed.error.message };
   }
   if (isa === "aarch64" && /;\s*word-order:\s*le32\b/i.test(raw)) {
@@ -2222,18 +2237,16 @@ function parseAppCoreFile(
         message: `le32 AArch64 hex length ${String(parsed.bytes.length)} is not a multiple of 4`,
       };
     }
-    const swapped: number[] = [];
+    const swapped = new Uint8Array(parsed.bytes.length);
     for (let i = 0; i < parsed.bytes.length; i += 4) {
-      swapped.push(
-        parsed.bytes[i + 3]!,
-        parsed.bytes[i + 2]!,
-        parsed.bytes[i + 1]!,
-        parsed.bytes[i]!,
-      );
+      swapped[i] = parsed.bytes[i + 3]!;
+      swapped[i + 1] = parsed.bytes[i + 2]!;
+      swapped[i + 2] = parsed.bytes[i + 1]!;
+      swapped[i + 3] = parsed.bytes[i]!;
     }
     return { ok: true, bytes: swapped };
   }
-  return { ok: true, bytes: parsed.bytes.slice() };
+  return { ok: true, bytes: parsed.bytes };
 }
 
 function parseAppStdinBytes(

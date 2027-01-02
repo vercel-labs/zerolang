@@ -105,6 +105,26 @@ export type PlacedCoreRange = {
   readonly preserves: readonly string[];
 };
 
+/**
+ * Fail-closed decoded instruction budget for authored portable cores (`256K` instructions).
+ * Placed verified catalog ranges are skipped from authored decoding, so composed apps up to
+ * 16 MiB (`core_code`) + 64 MiB (`core_rodata`) verify cleanly while hostile multi-MiB cores
+ * cannot force multi-million `DecodedInsn` allocations.
+ */
+export const MAX_PORTABLE_CORE_INSNS = 262_144;
+
+/** Fail-closed per-slice decoded instruction budget for verified placed catalog routines (`64 KiB` max leaf). */
+export const MAX_PORTABLE_PLACED_SLICE_INSNS = 65_536;
+
+/**
+ * Architectural lower bound on instructions in `byteLength` bytes (`4 B`/insn on AArch64;
+ * max `15 B`/insn on x86-64). Enables O(1) fail-closed rejection before decoding hostile cores.
+ */
+export function minPossibleInsnCount(isa: IsaId, byteLength: number): number {
+  if (byteLength <= 0) return 0;
+  return isa === "aarch64" ? Math.ceil(byteLength / 4) : Math.ceil(byteLength / 15);
+}
+
 export type VerifyCoreOptions = {
   readonly isa: IsaId;
   readonly bytes: readonly number[];
@@ -112,6 +132,8 @@ export type VerifyCoreOptions = {
   readonly activeProfiles?: readonly string[];
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
+  /** Optional decoded instruction budget for authored segments (clamped to `[1, MAX_PORTABLE_CORE_INSNS]`). */
+  readonly maxInsns?: number;
   /**
    * When `true` (or automatically whenever `maxStackBytes > MAX_PORTABLE_STACK_BYTES`),
    * requires every stack allocation exceeding `STACK_PROBE_PAGE_BYTES` (4 KiB) to touch
@@ -1477,12 +1499,29 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     return null;
   };
 
-  // Decode authored byte segments (skipping verified placed catalog ranges when present).
+  const maxInsns = opts.maxInsns ?? MAX_PORTABLE_CORE_INSNS;
+  if (!Number.isInteger(maxInsns) || maxInsns <= 0 || maxInsns > MAX_PORTABLE_CORE_INSNS) {
+    return fail(
+      "core-invalid-insn-budget",
+      0,
+      `maxInsns must be an integer in [1, ${String(MAX_PORTABLE_CORE_INSNS)}]`,
+    );
+  }
+
+  // Decode authored byte segments (skipping verified placed catalog ranges when present)
+  // under a strict cumulative decoded-instruction budget so hostile multi-MiB cores fail closed early.
   const authoredSegments: Array<{ readonly start: number; readonly end: number; readonly slice: readonly number[] }> = [];
   const insns: DecodedInsn[] = [];
   if (placedRanges.length === 0) {
+    if (minPossibleInsnCount(isa, bytes.length) > maxInsns) {
+      return fail(
+        "instruction-budget-exceeded",
+        0,
+        `authored core (${String(bytes.length)} B) exceeds ${String(maxInsns)}-instruction verification budget`,
+      );
+    }
     authoredSegments.push({ start: 0, end: bytes.length, slice: bytes });
-    const decoded = isa === "x86_64" ? decodeLeaf(bytes) : decodeArm64Leaf(bytes);
+    const decoded = isa === "x86_64" ? decodeLeaf(bytes, maxInsns) : decodeArm64Leaf(bytes, maxInsns);
     if (!decoded.ok) {
       return fail(decoded.code, decoded.offset, decoded.message);
     }
@@ -1490,16 +1529,26 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       insns.push(decoded.insns[i]!);
     }
   } else {
+    let remainingInsns = maxInsns;
     let cursor = 0;
     for (let pi = 0; pi <= placedRanges.length; pi++) {
       const segEnd = pi < placedRanges.length ? placedRanges[pi]!.rangeStart : bytes.length;
       if (segEnd > cursor) {
+        const segLen = segEnd - cursor;
+        if (remainingInsns <= 0 || minPossibleInsnCount(isa, segLen) > remainingInsns) {
+          return fail(
+            "instruction-budget-exceeded",
+            cursor,
+            `authored core segments exceed ${String(maxInsns)}-instruction verification budget`,
+          );
+        }
         const slice = bytes.slice(cursor, segEnd);
         authoredSegments.push({ start: cursor, end: segEnd, slice });
-        const decoded = isa === "x86_64" ? decodeLeaf(slice) : decodeArm64Leaf(slice);
+        const decoded = isa === "x86_64" ? decodeLeaf(slice, remainingInsns) : decodeArm64Leaf(slice, remainingInsns);
         if (!decoded.ok) {
           return fail(decoded.code, cursor + decoded.offset, decoded.message);
         }
+        remainingInsns -= decoded.insns.length;
         for (let i = 0; i < decoded.insns.length; i++) {
           const di = decoded.insns[i]!;
           insns.push({

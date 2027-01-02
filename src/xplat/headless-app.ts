@@ -84,6 +84,7 @@ import {
 } from "./host-abi.ts";
 import { computeVerifiedSubjectV2Digest } from "./receipt.ts";
 import { MAX_PORTABLE_STACK_BYTES } from "./targets.ts";
+import { MAX_PORTABLE_CORE_INSNS, minPossibleInsnCount } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
 export const HOST_TRANSCRIPT_V2_SCHEMA = "zerolang-host-transcript-v2";
@@ -138,7 +139,7 @@ export type HeadlessDialogFixture = {
 };
 
 export type HeadlessAppRunOptions = {
-  readonly coreBytes: readonly number[];
+  readonly coreBytes: readonly number[] | Uint8Array;
   readonly rodataBytes?: readonly number[] | Uint8Array;
   readonly allowedHostSlots: readonly string[];
   readonly allowedSubOps?: readonly string[];
@@ -427,11 +428,17 @@ function runHeadlessAppInternal(
       message: `rodata length ${String(rawRodata.length)} B exceeds ${String(XPLAT_GUI_V1_LAYOUT.rodataMaxBytes)} B`,
     };
   }
-  for (let i = 0; i < opts.coreBytes.length; i++) {
-    const b = opts.coreBytes[i]!;
-    if (!Number.isInteger(b) || b < 0 || b > 255) {
-      return { ok: false, code: "app-core-byte-invalid", offset: i, message: `coreBytes[${String(i)}] must be an integer in [0, 255]` };
+  let coreBuf: Uint8Array;
+  if (opts.coreBytes instanceof Uint8Array) {
+    coreBuf = opts.coreBytes;
+  } else {
+    for (let i = 0; i < opts.coreBytes.length; i++) {
+      const b = opts.coreBytes[i]!;
+      if (!Number.isInteger(b) || b < 0 || b > 255) {
+        return { ok: false, code: "app-core-byte-invalid", offset: i, message: `coreBytes[${String(i)}] must be an integer in [0, 255]` };
+      }
     }
+    coreBuf = Uint8Array.from(opts.coreBytes);
   }
   let rodataBuf: Uint8Array;
   if (rawRodata instanceof Uint8Array) {
@@ -445,7 +452,6 @@ function runHeadlessAppInternal(
     }
     rodataBuf = Uint8Array.from(rawRodata);
   }
-  const coreBuf = Uint8Array.from(opts.coreBytes);
   if (
     opts.refreshMhz !== undefined &&
     (!Number.isSafeInteger(opts.refreshMhz) || opts.refreshMhz < MIN_REFRESH_MHZ || opts.refreshMhz > MAX_REFRESH_MHZ)
@@ -483,9 +489,18 @@ function runHeadlessAppInternal(
   const allowedSubOpSet = new Set<string>(allowedSubOps);
 
   if (opts.allowUnverified !== true) {
+    if (minPossibleInsnCount("aarch64", coreBuf.length) > MAX_PORTABLE_CORE_INSNS) {
+      return {
+        ok: false,
+        code: "instruction-budget-exceeded",
+        offset: 0,
+        message: `authored core (${String(coreBuf.length)} B) exceeds ${String(MAX_PORTABLE_CORE_INSNS)}-instruction verification budget`,
+      };
+    }
+    const coreArr = opts.coreBytes instanceof Uint8Array ? Array.from(coreBuf) : opts.coreBytes;
     const ws = verifyWriteSafety({
       isa: "aarch64",
-      bytes: opts.coreBytes,
+      bytes: coreArr,
       allowedHostSlots: opts.allowedHostSlots,
       activeProfiles,
     });

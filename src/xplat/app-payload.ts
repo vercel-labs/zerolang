@@ -14,6 +14,7 @@ import { APP_V1_PROFILE_ID, HOST_APP_INFO_LAYOUT, HOST_APP_V1_SLOTS, XPLAT_GUI_V
 import { GPU_V1_PROFILE_ID, GPU_V1_SLOT_END, HOST_GPU_V1_SLOTS } from "./gpu-v1.ts";
 import { HOST_ABI_SLOTS } from "./host-abi.ts";
 import { verifyComposedCore, type ComposedPlacement } from "./verify-composed.ts";
+import { MAX_PORTABLE_CORE_INSNS, minPossibleInsnCount } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
 export const APP_PAYLOAD_MAGIC = "ZLAPPV1\0";
@@ -163,6 +164,23 @@ export function verifyAppPayloadCodeSafety(opts: {
   readonly enableGpuV1?: boolean;
   readonly placements?: readonly ComposedPlacement[];
 }): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (opts.coreBytes.length === 0 || opts.coreBytes.length > APP_PAYLOAD_MAX_CORE_BYTES) {
+    return {
+      ok: false,
+      code: "app-payload-core-size",
+      message: `coreBytes length ${String(opts.coreBytes.length)} outside (0, ${String(APP_PAYLOAD_MAX_CORE_BYTES)}]`,
+    };
+  }
+  // Early O(1) fail-closed instruction-budget check before copying `coreBytes` into `number[]` or decoding.
+  const catalogBytes = computeCatalogBytes(opts.placements);
+  const authoredBytes = opts.coreBytes.length >= catalogBytes ? opts.coreBytes.length - catalogBytes : 0;
+  if (minPossibleInsnCount(opts.isa, authoredBytes) > MAX_PORTABLE_CORE_INSNS) {
+    return {
+      ok: false,
+      code: "instruction-budget-exceeded",
+      message: `authored guest core (${String(authoredBytes)} B) exceeds ${String(MAX_PORTABLE_CORE_INSNS)}-instruction verification budget`,
+    };
+  }
   const bytes = Array.from(opts.coreBytes);
   const appContextBytes = HOST_APP_INFO_LAYOUT.baseOffset + HOST_APP_INFO_LAYOUT.sizeBytes;
   const activeProfiles =

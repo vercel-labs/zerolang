@@ -6,12 +6,18 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { parseHexInput } from "../src/verify/parse-hex.ts";
+import {
+  MAX_HEX_SOURCE_LINES,
+  MAX_HEX_STREAM_LINES,
+  parseHexBytesBounded,
+  parseHexInput,
+} from "../src/verify/parse-hex.ts";
 import { APP_IMAGE_MAX_TEMPLATE_BYTES } from "../src/xplat/app-image.ts";
 import {
   APP_PAYLOAD_HEADER_BYTES,
   APP_PAYLOAD_MAX_CORE_BYTES,
   APP_PAYLOAD_MAX_RODATA_BYTES,
+  MAX_PORTABLE_CORE_INSNS,
   packAppPayloadV1,
   patchPinnedAppImage,
   patchPinnedElfAppImage,
@@ -22,6 +28,7 @@ import {
   slotOffset,
   verifyAppPayloadV1,
   verifyAppPayloadV1ForIsa,
+  verifyCore,
   verifyPinnedAppImage,
   verifyWriteSafety,
   type AppImageFormat,
@@ -1088,5 +1095,127 @@ test("packs, patches, and verifies a >1 MiB embedded rodata asset across linux (
     const res = patchPinnedAppImage(sc.format, sc.tpl, sc.pay);
     assert.equal(res.ok, false, `${sc.format}: under-sized template section must fail closed`);
     if (!res.ok) assert.equal(res.code, "app-image-section-capacity");
+  }
+});
+
+test("DoS budgets: hostile multi-million-line hex sources and near-cap NOP-sled cores fail closed quickly with bounded memory", () => {
+  // 1. Metadata-retaining `parseHexInput` rejects > MAX_HEX_SOURCE_LINES BEFORE `split("\n")`!
+  const hostileLines = "\n".repeat(MAX_HEX_SOURCE_LINES) + "90\n";
+  const t0 = performance.now();
+  const lineRes = parseHexInput(hostileLines);
+  const dtLines = performance.now() - t0;
+  assert.equal(lineRes.ok, false);
+  if (!lineRes.ok) assert.equal(lineRes.error.code, "line-budget-exceeded");
+  assert.ok(dtLines < 5_000, `parseHexInput line-budget refusal must be fast (took ${dtLines.toFixed(0)} ms)`);
+
+  // 2. Streaming `parseHexBytesBounded` rejects > MAX_HEX_STREAM_LINES and > maxBytes early without per-line arrays!
+  const hostileStreamLines = "\n".repeat(MAX_HEX_STREAM_LINES) + "90\n";
+  const t1 = performance.now();
+  const streamLineRes = parseHexBytesBounded(hostileStreamLines, { maxBytes: APP_PAYLOAD_MAX_CORE_BYTES });
+  const dtStreamLines = performance.now() - t1;
+  assert.equal(streamLineRes.ok, false);
+  if (!streamLineRes.ok) assert.equal(streamLineRes.error.code, "line-budget-exceeded");
+  assert.ok(dtStreamLines < 5_000, `parseHexBytesBounded line-budget refusal must be fast (took ${dtStreamLines.toFixed(0)} ms)`);
+
+  const overBytesHex = "90 ".repeat(1025);
+  const streamByteRes = parseHexBytesBounded(overBytesHex, { maxBytes: 1024 });
+  assert.equal(streamByteRes.ok, false);
+  if (!streamByteRes.ok) assert.equal(streamByteRes.error.code, "byte-budget-exceeded");
+
+  // 3. Hostile 16 MiB x86-64 NOP-sled core (16.7M 1-byte instructions) fails closed in O(1) BEFORE decoding!
+  const nop16MiB = new Uint8Array(APP_PAYLOAD_MAX_CORE_BYTES).fill(0x90);
+  const t2 = performance.now();
+  const nop16Pack = packAppPayloadV1({
+    isa: "x86_64",
+    coreBytes: nop16MiB,
+    allowedSlotIndices: [0],
+  });
+  const dtNop16 = performance.now() - t2;
+  assert.equal(nop16Pack.ok, false);
+  if (!nop16Pack.ok) assert.equal(nop16Pack.code, "instruction-budget-exceeded");
+  assert.ok(dtNop16 < 5_000, `16 MiB x86-64 NOP-sled must fail closed quickly (took ${dtNop16.toFixed(0)} ms)`);
+
+  // 4. Hostile 16 MiB AArch64 NOP-sled core (4.19M instructions) fails closed in O(1) across pack + headless!
+  const arm16MiB = new Uint8Array(APP_PAYLOAD_MAX_CORE_BYTES);
+  const arm16Dv = new DataView(arm16MiB.buffer);
+  for (let i = 0; i < arm16MiB.length; i += 4) arm16Dv.setUint32(i, 0xd503201f, true);
+  const t3 = performance.now();
+  const arm16Pack = packAppPayloadV1({
+    isa: "aarch64",
+    coreBytes: arm16MiB,
+    allowedSlotIndices: [0],
+  });
+  const dtArm16 = performance.now() - t3;
+  assert.equal(arm16Pack.ok, false);
+  if (!arm16Pack.ok) assert.equal(arm16Pack.code, "instruction-budget-exceeded");
+  assert.ok(dtArm16 < 5_000, `16 MiB AArch64 NOP-sled must fail closed quickly (took ${dtArm16.toFixed(0)} ms)`);
+
+  const arm16Headless = runHeadlessAppV2({
+    coreBytes: arm16MiB,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(arm16Headless.ok, false);
+  if (!arm16Headless.ok) assert.equal(arm16Headless.code, "instruction-budget-exceeded");
+
+  // 5. Sub-threshold-byte / over-instruction x86-64 core (1 MiB of 0x90 = 1,048,576 insns > MAX_PORTABLE_CORE_INSNS,
+  //    passes O(1) 15-byte lower-bound check so exercises live decodeLeaf instruction cap!) fails closed cleanly!
+  const nop1MiB = new Uint8Array(1024 * 1024).fill(0x90);
+  const t4 = performance.now();
+  const nop1Pack = packAppPayloadV1({
+    isa: "x86_64",
+    coreBytes: nop1MiB,
+    allowedSlotIndices: [0],
+  });
+  const dtNop1 = performance.now() - t4;
+  assert.equal(nop1Pack.ok, false);
+  if (!nop1Pack.ok) assert.equal(nop1Pack.code, "instruction-budget-exceeded");
+  assert.ok(dtNop1 < 5_000, `1 MiB x86-64 NOP-sled decoder cap must be fast (took ${dtNop1.toFixed(0)} ms)`);
+
+  // 6. Direct verifyCore / verifyWriteSafety calls also enforce MAX_PORTABLE_CORE_INSNS fail-closed!
+  const overInsnArr = new Array<number>(MAX_PORTABLE_CORE_INSNS + 1).fill(0x90);
+  const coreRej = verifyCore({ isa: "x86_64", bytes: overInsnArr, allowedHostSlots: ["host_exit"] });
+  assert.equal(coreRej.ok, false);
+  if (!coreRej.ok) assert.equal(coreRej.code, "instruction-budget-exceeded");
+
+  const wsRej = verifyWriteSafety({ isa: "x86_64", bytes: overInsnArr, allowedHostSlots: ["host_exit"] });
+  assert.equal(wsRej.ok, false);
+  if (!wsRej.ok) assert.equal(wsRej.code, "instruction-budget-exceeded");
+
+  // 7. Crafted ZLAPPV1 payload with a valid SHA-256 over a hostile 16 MiB NOP-sled core is refused
+  //    quickly by `verifyAppPayloadV1ForIsa` and `patchPinnedElfAppImage`!
+  const hostilePay = new Uint8Array(APP_PAYLOAD_HEADER_BYTES + nop16MiB.length);
+  for (let i = 0; i < 8; i++) hostilePay[i] = "ZLAPPV1\0".charCodeAt(i);
+  const hdv = new DataView(hostilePay.buffer);
+  hdv.setUint32(8, 1, true);
+  hdv.setUint32(16, 1, true); // host_exit
+  hdv.setUint32(28, nop16MiB.length, true);
+  hostilePay.set(createHash("sha256").update(nop16MiB).digest(), 40);
+  hostilePay.set(nop16MiB, APP_PAYLOAD_HEADER_BYTES);
+  const t5 = performance.now();
+  const verHostile = verifyAppPayloadV1ForIsa(hostilePay, "x86_64");
+  const dtHostile = performance.now() - t5;
+  assert.equal(verHostile.ok, false);
+  if (!verHostile.ok) assert.equal(verHostile.code, "instruction-budget-exceeded");
+  assert.ok(dtHostile < 5_000, `verifyAppPayloadV1ForIsa on 16 MiB NOP-sled must be fast (took ${dtHostile.toFixed(0)} ms)`);
+
+  // 8. End-to-end CLI: `zero xplat-app-pack --file` on a >4M-line hostile .hex file refuses quickly!
+  const tmp = mkdtempSync(join(tmpdir(), "zl-dos-hex-"));
+  try {
+    const badHexPath = join(tmp, "hostile.hex");
+    const outPath = join(tmp, "out.zlapp");
+    writeFileSync(badHexPath, hostileStreamLines);
+    const zeroBin = process.env["ZERO_BIN"];
+    const cliArgs = ["xplat-app-pack", "--target", "linux-x86_64", "--file", badHexPath, "--slots", "host_exit", "--out", outPath];
+    const t6 = performance.now();
+    const res =
+      zeroBin !== undefined && zeroBin.length > 0
+        ? spawnSync(resolve(ROOT, zeroBin), cliArgs, { cwd: ROOT, encoding: "utf8", timeout: 15_000 })
+        : spawnSync(process.execPath, [join(ROOT, "src/cli.ts"), ...cliArgs], { cwd: ROOT, encoding: "utf8", timeout: 15_000 });
+    const dtCli = performance.now() - t6;
+    assert.notEqual(res.status, 0, "hostile multi-million-line .hex file must be refused by CLI");
+    assert.ok(res.stdout.includes("line-budget-exceeded"), `expected line-budget-exceeded, got: ${res.stdout} ${res.stderr}`);
+    assert.ok(dtCli < 15_000, `CLI refusal must complete quickly (took ${dtCli.toFixed(0)} ms)`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -38,7 +38,26 @@ export type ParseErrorCode =
   /* A source whose rulers cannot name the offsets of one image. `parseHexInput` never
    * reaches these two; `parseHexWithGaps` does, because it places bytes at their rulers. */
   | "ruler-backwards"
-  | "ruler-gap";
+  | "ruler-gap"
+  /* Explicit DoS budgets on source line count and emitted byte count. */
+  | "line-budget-exceeded"
+  | "byte-budget-exceeded";
+
+/** Default line-count budget for metadata-retaining `parseHexSource`/`parseHexInput` (512K lines). */
+export const MAX_HEX_SOURCE_LINES = 524_288;
+/** Default line-count budget for zero-metadata streaming `parseHexBytesBounded` (4M lines). */
+export const MAX_HEX_STREAM_LINES = 4_194_304;
+
+export type ParseHexOptions = {
+  /** Maximum source lines permitted before failing closed with `line-budget-exceeded`. */
+  readonly maxLines?: number;
+  /** Maximum emitted bytes permitted before failing closed with `byte-budget-exceeded`. */
+  readonly maxBytes?: number;
+};
+
+export type ParseHexBytesResult =
+  | { readonly ok: true; readonly bytes: Uint8Array; readonly lines: number }
+  | { readonly ok: false; readonly error: ParseError };
 
 export type ParseError = {
   code: ParseErrorCode;
@@ -245,6 +264,7 @@ function parseTokensSlice(
   wordOrder: WordOrder,
   out: number[],
   columnsOut: number[] | null = null,
+  maxBytes?: number,
 ): ParseError | null {
   let pos = start;
   while (pos < end) {
@@ -273,6 +293,14 @@ function parseTokensSlice(
     }
     if (wordOrder !== "bytes") {
       if (tokLen === 2) {
+        if (maxBytes !== undefined && out.length + 1 > maxBytes) {
+          return makeLineError(
+            "byte-budget-exceeded",
+            lineNumber,
+            "",
+            "parsed bytes exceed " + String(maxBytes) + "-byte budget",
+          );
+        }
         const b =
           ((HEX_NIBBLE[line.charCodeAt(tokStart)] as number) << 4) |
           (HEX_NIBBLE[line.charCodeAt(tokStart + 1)] as number);
@@ -282,6 +310,15 @@ function parseTokensSlice(
       }
       const wantDigits = wordDigitsForOrder(wordOrder);
       if (tokLen === wantDigits) {
+        const addBytes = wantDigits >>> 1;
+        if (maxBytes !== undefined && out.length + addBytes > maxBytes) {
+          return makeLineError(
+            "byte-budget-exceeded",
+            lineNumber,
+            "",
+            "parsed bytes exceed " + String(maxBytes) + "-byte budget",
+          );
+        }
         for (let idx = tokStart + tokLen - 2; idx >= tokStart; idx -= 2) {
           const b =
             ((HEX_NIBBLE[line.charCodeAt(idx)] as number) << 4) |
@@ -297,6 +334,15 @@ function parseTokensSlice(
     if ((tokLen & 1) !== 0) {
       const token = line.slice(tokStart, pos);
       return makeLineError("odd-digit", lineNumber, token, token);
+    }
+    const addBytes = tokLen >>> 1;
+    if (maxBytes !== undefined && out.length + addBytes > maxBytes) {
+      return makeLineError(
+        "byte-budget-exceeded",
+        lineNumber,
+        "",
+        "parsed bytes exceed " + String(maxBytes) + "-byte budget",
+      );
     }
     let idx = tokStart;
     while (idx < pos) {
@@ -379,7 +425,42 @@ export function parseLineByteColumns(raw: string, wordOrder: WordOrder): number[
  * Parses a hex source once, keeping each line's ruler offset, byte count, and comment
  * annotation so callers that measure gaps or frame source maps never re-parse the text.
  */
-export function parseHexSource(text: string): ParseSourceResult {
+export function parseHexSource(text: string, opts?: ParseHexOptions): ParseSourceResult {
+  const maxLines = opts?.maxLines ?? MAX_HEX_SOURCE_LINES;
+  const maxBytes = opts?.maxBytes;
+  if (!Number.isInteger(maxLines) || maxLines <= 0) {
+    return {
+      ok: false,
+      error: makeLineError("line-budget-exceeded", 1, "", "invalid line budget " + String(maxLines)),
+    };
+  }
+  if (maxBytes !== undefined && (!Number.isInteger(maxBytes) || maxBytes < 0)) {
+    return {
+      ok: false,
+      error: makeLineError("byte-budget-exceeded", 1, "", "invalid byte budget " + String(maxBytes)),
+    };
+  }
+  // Early zero-allocation line-count gate before `text.split("\n")` allocates per-line arrays.
+  let scanPos = 0;
+  let seenLines = 1;
+  while (true) {
+    const nl = text.indexOf("\n", scanPos);
+    if (nl < 0) break;
+    seenLines += 1;
+    if (seenLines > maxLines) {
+      return {
+        ok: false,
+        error: makeLineError(
+          "line-budget-exceeded",
+          seenLines,
+          "",
+          "source exceeds " + String(maxLines) + "-line budget",
+        ),
+      };
+    }
+    scanPos = nl + 1;
+  }
+
   const sourceLines = text.split("\n");
   const lineCount = sourceLines.length;
   const commentPositions = new Int32Array(lineCount);
@@ -498,7 +579,7 @@ export function parseHexSource(text: string): ParseSourceResult {
     }
 
     const before = bytes.length;
-    const error = parseTokensSlice(raw, start, end, lineNumber, lineWordOrder, bytes);
+    const error = parseTokensSlice(raw, start, end, lineNumber, lineWordOrder, bytes, null, maxBytes);
     if (error !== null) {
       return { ok: false, error };
     }
@@ -529,8 +610,8 @@ export function parseHexSource(text: string): ParseSourceResult {
   };
 }
 
-export function parseHexInput(text: string): ParseResult {
-  const parsed = parseHexSource(text);
+export function parseHexInput(text: string, opts?: ParseHexOptions): ParseResult {
+  const parsed = parseHexSource(text, opts);
   if (parsed.ok === false) {
     return { ok: false, error: parsed.error };
   }
@@ -1038,4 +1119,269 @@ export function packHexFast(
   maxGapFill: number,
 ): PackHexFastResult {
   return packHexPass(text, maxTotalBytes, maxGapFill);
+}
+
+/**
+ * Single-pass streaming hex byte parser that enforces explicit `maxLines` and `maxBytes` budgets
+ * early without splitting lines or allocating per-line metadata/annotation arrays or `number[]`.
+ * Strips optional byte-offset rulers without gap-filling (matching `parseHexInput`), enforces
+ * scoped `# word-order:` directives, and fails closed immediately on any budget or syntax error.
+ */
+export function parseHexBytesBounded(
+  text: string,
+  opts: { readonly maxBytes: number; readonly maxLines?: number },
+): ParseHexBytesResult {
+  const maxBytes = opts.maxBytes;
+  const maxLines = opts.maxLines ?? MAX_HEX_STREAM_LINES;
+  if (!Number.isInteger(maxBytes) || maxBytes < 0) {
+    return {
+      ok: false,
+      error: makeLineError("byte-budget-exceeded", 1, "", "invalid byte budget " + String(maxBytes)),
+    };
+  }
+  if (!Number.isInteger(maxLines) || maxLines <= 0) {
+    return {
+      ok: false,
+      error: makeLineError("line-budget-exceeded", 1, "", "invalid line budget " + String(maxLines)),
+    };
+  }
+
+  const len = text.length;
+  let wordOrder: WordOrder = "bytes";
+  const initialCap = maxBytes === 0 ? 0 : Math.min(maxBytes, Math.max(256, Math.min(len >>> 2, 65536)));
+  let outBuf = new Uint8Array(initialCap);
+  let outLen = 0;
+
+  const ensureCap = (needed: number): void => {
+    if (needed <= outBuf.length) return;
+    let nextCap = outBuf.length > 0 ? outBuf.length * 2 : 256;
+    while (nextCap < needed) {
+      nextCap *= 2;
+    }
+    if (nextCap > maxBytes) {
+      nextCap = maxBytes;
+    }
+    const next = new Uint8Array(nextCap);
+    if (outLen > 0) {
+      next.set(outBuf.subarray(0, outLen), 0);
+    }
+    outBuf = next;
+  };
+
+  let lineStart = 0;
+  let lineNumber = 1;
+
+  while (true) {
+    if (lineNumber > maxLines) {
+      return {
+        ok: false,
+        error: makeLineError(
+          "line-budget-exceeded",
+          lineNumber,
+          "",
+          "source exceeds " + String(maxLines) + "-line budget",
+        ),
+      };
+    }
+
+    const nl = text.indexOf("\n", lineStart);
+    const lineEnd = nl < 0 ? len : nl;
+    const commentAt = commentAtInRange(text, lineStart, lineEnd);
+
+    if (commentAt >= 0) {
+      const read = readWordOrderInRange(text, commentAt + 1, lineEnd);
+      if (read.kind === "bad") {
+        return { ok: false, error: makeBadWordOrderError(lineNumber, read.value) };
+      }
+      if (read.kind === "set") {
+        wordOrder = read.value;
+      }
+    }
+
+    let end = commentAt < 0 ? lineEnd : commentAt;
+    let start = lineStart;
+    while (start < end && isWhitespace(text.charCodeAt(start))) {
+      start += 1;
+    }
+    while (end > start && isWhitespace(text.charCodeAt(end - 1))) {
+      end -= 1;
+    }
+
+    if (start < end) {
+      const colonLimit = start + MAX_RULER_COLON_OFFSET + 1 < end ? start + MAX_RULER_COLON_OFFSET + 1 : end;
+      let colon = -1;
+      for (let k = start; k < colonLimit; k++) {
+        if (text.charCodeAt(k) === 0x3a) {
+          colon = k;
+          break;
+        }
+      }
+      if (colon >= 0) {
+        let headEnd = colon;
+        while (headEnd > start && isWhitespace(text.charCodeAt(headEnd - 1))) {
+          headEnd -= 1;
+        }
+        let dStart = start;
+        if (
+          headEnd - dStart >= 2 &&
+          text.charCodeAt(dStart) === 0x30 &&
+          text.charCodeAt(dStart + 1) === 0x78
+        ) {
+          dStart += 2;
+        }
+        const digitCount = headEnd - dStart;
+        let badOffset = digitCount <= 0 || digitCount > MAX_RULER_HEX_DIGITS;
+        let offsetVal = 0;
+        if (!badOffset) {
+          for (let k = dStart; k < headEnd; k++) {
+            const cc = text.charCodeAt(k);
+            const nib = cc < 128 ? (HEX_NIBBLE[cc] as number) : -1;
+            if (nib < 0 || offsetVal > MAX_RULER_PRE_MUL) {
+              badOffset = true;
+              break;
+            }
+            offsetVal = offsetVal * 16 + nib;
+          }
+        }
+        if (badOffset) {
+          const head = text.slice(start, headEnd);
+          return { ok: false, error: makeLineError("bad-offset", lineNumber, head, head) };
+        }
+        start = colon + 1;
+        while (start < end && isWhitespace(text.charCodeAt(start))) {
+          start += 1;
+        }
+      }
+
+      if (start < end) {
+        let pos = start;
+        if (wordOrder === "bytes") {
+          while (pos < end) {
+            while (pos < end && isWhitespace(text.charCodeAt(pos))) {
+              pos += 1;
+            }
+            if (pos >= end) break;
+            const tokStart = pos;
+            let validHex = true;
+            while (pos < end) {
+              const tcc = text.charCodeAt(pos);
+              if (isWhitespace(tcc)) break;
+              if (tcc >= 128 || (HEX_NIBBLE[tcc] as number) < 0) {
+                validHex = false;
+              }
+              pos += 1;
+            }
+            const tokLen = pos - tokStart;
+            if (!validHex) {
+              const token = text.slice(tokStart, pos);
+              return { ok: false, error: makeLineError("bad-hex", lineNumber, token, token) };
+            }
+            if ((tokLen & 1) !== 0) {
+              const token = text.slice(tokStart, pos);
+              return { ok: false, error: makeLineError("odd-digit", lineNumber, token, token) };
+            }
+            const tokBytes = tokLen >>> 1;
+            if (outLen + tokBytes > maxBytes) {
+              return {
+                ok: false,
+                error: makeLineError(
+                  "byte-budget-exceeded",
+                  lineNumber,
+                  "",
+                  "parsed bytes exceed " + String(maxBytes) + "-byte budget",
+                ),
+              };
+            }
+            ensureCap(outLen + tokBytes);
+            let idx = tokStart;
+            while (idx < pos) {
+              outBuf[outLen] =
+                ((HEX_NIBBLE[text.charCodeAt(idx)] as number) << 4) |
+                (HEX_NIBBLE[text.charCodeAt(idx + 1)] as number);
+              outLen += 1;
+              idx += 2;
+            }
+          }
+        } else {
+          const wantDigits = wordDigitsForOrder(wordOrder);
+          const wantBytes = wantDigits >>> 1;
+          while (pos < end) {
+            while (pos < end && isWhitespace(text.charCodeAt(pos))) {
+              pos += 1;
+            }
+            if (pos >= end) break;
+            const tokStart = pos;
+            let validHex = true;
+            while (pos < end) {
+              const tcc = text.charCodeAt(pos);
+              if (isWhitespace(tcc)) break;
+              if (tcc >= 128 || (HEX_NIBBLE[tcc] as number) < 0) {
+                validHex = false;
+              }
+              pos += 1;
+            }
+            const tokLen = pos - tokStart;
+            if (!validHex) {
+              const token = text.slice(tokStart, pos);
+              return { ok: false, error: makeLineError("bad-hex", lineNumber, token, token) };
+            }
+            if (tokLen === 2) {
+              if (outLen + 1 > maxBytes) {
+                return {
+                  ok: false,
+                  error: makeLineError(
+                    "byte-budget-exceeded",
+                    lineNumber,
+                    "",
+                    "parsed bytes exceed " + String(maxBytes) + "-byte budget",
+                  ),
+                };
+              }
+              ensureCap(outLen + 1);
+              outBuf[outLen] =
+                ((HEX_NIBBLE[text.charCodeAt(tokStart)] as number) << 4) |
+                (HEX_NIBBLE[text.charCodeAt(tokStart + 1)] as number);
+              outLen += 1;
+              continue;
+            }
+            if (tokLen === wantDigits) {
+              if (outLen + wantBytes > maxBytes) {
+                return {
+                  ok: false,
+                  error: makeLineError(
+                    "byte-budget-exceeded",
+                    lineNumber,
+                    "",
+                    "parsed bytes exceed " + String(maxBytes) + "-byte budget",
+                  ),
+                };
+              }
+              ensureCap(outLen + wantBytes);
+              for (let idx = tokStart + wantDigits - 2; idx >= tokStart; idx -= 2) {
+                outBuf[outLen] =
+                  ((HEX_NIBBLE[text.charCodeAt(idx)] as number) << 4) |
+                  (HEX_NIBBLE[text.charCodeAt(idx + 1)] as number);
+                outLen += 1;
+              }
+              continue;
+            }
+            const token = text.slice(tokStart, pos);
+            return { ok: false, error: makeBadWordError(lineNumber, token, wordOrder) };
+          }
+        }
+      }
+    }
+
+    if (nl < 0) break;
+    lineStart = nl + 1;
+    lineNumber += 1;
+  }
+
+  if (outLen === 0) {
+    return {
+      ok: false,
+      error: { code: "empty-input", line: 0, text: "", message: "no hex bytes given" },
+    };
+  }
+  return { ok: true, bytes: outBuf.subarray(0, outLen), lines: lineNumber };
 }
