@@ -7,12 +7,23 @@
  * catalog placement has no leaf proof of its own, so `observe` claims nothing for it.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import { PROJECT_SCHEMA } from "../src/project/project.ts";
+import { openEvaluatorKey } from "../src/receipt/key.ts";
+import {
+  RECEIPT_SCHEMA,
+  digestBytes,
+  digestText,
+  sealReceipt,
+  type Receipt,
+} from "../src/receipt/receipt.ts";
+import { commitRevision } from "../src/store/store.ts";
+import { ENVELOPE_BYTES, ENVELOPE_SHA256 } from "../src/verify/elf.ts";
 import { flowLines, type FlowSummary } from "../src/verify/flow.ts";
 import { runCli as runZero } from "./harness.ts";
 
@@ -275,4 +286,151 @@ test("observe decodes linux-aarch64 NEON leaves and placed arm64 catalog ranges"
   writeFileSync(appPath, app);
   const afterCorrupt = observe(catDir, "leaf_main", false);
   assert.equal((afterCorrupt.instructions as InstructionLine[]).length, 2);
+});
+
+test("observe --flow threads verified ELF jumpTableCtx for jump-table ranges and fails closed on unguarded indirect jumps", () => {
+  const le32 = (v: number): number[] => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+  const le64 = (v: number): number[] => [...le32(v >>> 0), ...le32(Math.floor(v / 4294967296) >>> 0)];
+
+  function buildJumpTableElf(codeBytes: readonly number[], roBytes: readonly number[]): number[] {
+    const img = new Array<number>(0x3000).fill(0);
+    // ELF64 header (ET_EXEC, x86-64, entry 0x401000, 4 program headers at 0x40).
+    const ehdr = [
+      0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      2, 0, 62, 0, 1, 0, 0, 0,
+      ...le64(0x401000), ...le64(64), ...le64(0),
+      0, 0, 0, 0, 64, 0, 56, 0, 4, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    for (let i = 0; i < ehdr.length; i++) img[i] = ehdr[i]!;
+    // PHDR 0: PT_LOAD PF_R at file 0..0x1000 -> VA 0x400000
+    const ph0 = [
+      ...le32(1), ...le32(4), ...le64(0), ...le64(0x400000), ...le64(0x400000),
+      ...le64(0x1000), ...le64(0x1000), ...le64(0x1000),
+    ];
+    // PHDR 1: PT_LOAD PF_R|PF_X at file 0x1000..0x2000 -> VA 0x401000
+    const ph1 = [
+      ...le32(1), ...le32(5), ...le64(0x1000), ...le64(0x401000), ...le64(0x401000),
+      ...le64(0x1000), ...le64(0x1000), ...le64(0x1000),
+    ];
+    // PHDR 2: PT_LOAD PF_R|PF_W at file 0x2000..0x3000 -> VA 0x402000 (memsz 0x2000)
+    const ph2 = [
+      ...le32(1), ...le32(6), ...le64(0x2000), ...le64(0x402000), ...le64(0x402000),
+      ...le64(0x1000), ...le64(0x2000), ...le64(0x1000),
+    ];
+    // PHDR 3: PT_GNU_STACK PF_R|PF_W (NX)
+    const ph3 = [
+      ...le32(0x6474e551), ...le32(6), ...le64(0), ...le64(0), ...le64(0),
+      ...le64(0), ...le64(0), ...le64(16),
+    ];
+    const phdrs = [...ph0, ...ph1, ...ph2, ...ph3];
+    for (let i = 0; i < phdrs.length; i++) img[64 + i] = phdrs[i]!;
+    for (let i = 0; i < roBytes.length; i++) img[0x400 + i] = roBytes[i]!;
+    // Trap-pad RX segment with 0xcc, place pinned envelope at 0x1000, and switch code at 0x1100.
+    for (let i = 0x1000; i < 0x2000; i++) img[i] = 0xcc;
+    for (let i = 0; i < ENVELOPE_BYTES.length; i++) img[0x1000 + i] = ENVELOPE_BYTES[i]!;
+    for (let i = 0; i < codeBytes.length; i++) img[0x1100 + i] = codeBytes[i]!;
+    return img;
+  }
+
+  function setupProject(codeBytes: readonly number[], roBytes: readonly number[]): string {
+    const dir = fresh();
+    const image = buildJumpTableElf(codeBytes, roBytes);
+    const intentText = "# jump table observe test\n";
+    const testsText = JSON.stringify({ schema: "zerolang.tests/v1", public: [], hidden: [] }, null, 2) + "\n";
+    writeFileSync(join(dir, "app"), Uint8Array.from(image));
+    writeFileSync(join(dir, "intent.md"), intentText);
+    mkdirSync(join(dir, "tests"), { recursive: true });
+    writeFileSync(join(dir, "tests", "public.json"), testsText);
+    writeFileSync(
+      join(dir, "project.json"),
+      JSON.stringify({
+        schema: PROJECT_SCHEMA,
+        target: "linux-x86_64",
+        abi: "zerolang-leaf-v1",
+        image: "app",
+        intent: "intent.md",
+        tests: "tests/public.json",
+        ranges: [
+          {
+            range_id: "switch_entry",
+            file_offset: 0x1100,
+            image_relative_va: 0x1100,
+            capacity: 0x80,
+            used_length: codeBytes.length,
+            allowed_edges: [],
+          },
+        ],
+      }, null, 2) + "\n",
+    );
+    const evKey = openEvaluatorKey();
+    if (evKey.ok === false) assert.fail(evKey.message);
+    const receipt: Receipt = {
+      schema: RECEIPT_SCHEMA,
+      app_digest: digestBytes(image),
+      intent_digest: digestText(intentText),
+      tests_digest: digestText(testsText),
+      parent_digest: null,
+      verifier: { name: "zerolang-verifier", version: "0.21.3", profile: "zerolang-leaf-v1" },
+      target: "linux-x86_64",
+      abi: "zerolang-leaf-v1",
+      envelope_digest: ENVELOPE_SHA256,
+      results: { public: [], hidden: [] },
+      ranges: [
+        {
+          range_id: "switch_entry",
+          file_offset: 0x1100,
+          image_relative_va: 0x1100,
+          capacity: 0x80,
+          used_length: codeBytes.length,
+          digest: digestBytes(codeBytes),
+          allowed_edges: [],
+        },
+      ],
+    };
+    const sealed = sealReceipt(receipt, evKey.key);
+    const committed = commitRevision(dir, { app: image, sealed, expectedBase: null, intent: intentText, tests: testsText });
+    assert.equal(committed.ok, true, committed.ok ? "" : committed.message);
+    return dir;
+  }
+
+  // Positive: bounded 4-case relative jump table in PF_R segment (codeVa = 0x401100, tableVa = 0x400400).
+  const codeVa = 0x401100;
+  const tableVa = 0x400400;
+  const dispGood = tableVa - (codeVa + 0x0d);
+  const goodCode = [
+    0x48, 0x83, 0xfe, 0x04,               // cmp rsi, 4
+    0x73, 0x10,                           // jae 0x16
+    0x48, 0x8d, 0x0d, ...le32(dispGood),  // lea rcx, [rip + disp]
+    0x48, 0x63, 0x04, 0xb1,               // movsxd rax, dword ptr [rcx + rsi*4]
+    0x48, 0x01, 0xc8,                     // add rax, rcx
+    0xff, 0xe0,                           // jmp rax
+    0xb8, 0xff, 0x00, 0x00, 0x00, 0xc3,   // 0x16: default
+    0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3,   // 0x1c: case 0
+    0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3,   // 0x22: case 1
+    0xb8, 0x1e, 0x00, 0x00, 0x00, 0xc3,   // 0x28: case 2
+    0xb8, 0x28, 0x00, 0x00, 0x00, 0xc3,   // 0x2e: case 3
+  ];
+  const roBytes: number[] = [];
+  for (const off of [0x1c, 0x22, 0x28, 0x2e]) {
+    roBytes.push(...le32(codeVa + off - tableVa));
+  }
+  const goodDir = setupProject(goodCode, roBytes);
+  const goodObs = observe(goodDir, "switch_entry", true);
+  const goodFlow = goodObs.flow as FlowLine;
+  assert.equal(goodFlow.ok, true, JSON.stringify(goodFlow));
+  assert.equal((goodFlow.steps ?? []).length, 16);
+
+  // Negative: unguarded `jmp rax` without bounds check still fails closed in observe --flow.
+  const dispBad = tableVa - (codeVa + 7);
+  const badCode = [
+    0x48, 0x8d, 0x0d, ...le32(dispBad),
+    0x48, 0x63, 0x04, 0xb1,
+    0x48, 0x01, 0xc8,
+    0xff, 0xe0,
+    0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3,
+  ];
+  const badDir = setupProject(badCode, roBytes);
+  const badObs = observe(badDir, "switch_entry", true);
+  const badFlow = badObs.flow as FlowLine;
+  assert.equal(badFlow.ok, false);
 });

@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_LIMITS, decodeWasmModule, i32Val, instantiateModule, prepareCall, run } from "../src/wasm/interp/index.ts";
-import { WASM32_LEAF_PROFILE, WASM32_WASI_PROFILE, WASM64_LEAF_PROFILE } from "../src/wasm/targets.ts";
+import { parseWasmRecursionFlag, wasmPrefixedOpStackArity } from "../src/wasm/recursion.ts";
+import { WASM32_LEAF_PROFILE, WASM32_SIMD_PROFILE, WASM32_WASI_PROFILE, WASM64_LEAF_PROFILE } from "../src/wasm/targets.ts";
 import { verifyWasmModuleLeaf, type WasmRecursionSpec } from "../src/wasm/verify-leaf.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -1488,5 +1489,1184 @@ test("security review regression: high-arity direct and indirect calls inside re
     assert.equal(res.ok, false, `${label}: MUST fail closed on shared work budget`);
     assert.equal(res.code, "wasm-verify-budget", `${label}: expected wasm-verify-budget, got ${res.code}: ${res.message}`);
     assert.ok(elapsedMs < 2000, `${label}: budget refusal took too long (${String(elapsedMs)}ms)`);
+  }
+});
+
+test("cross-SCC caller bounds: local.get, branch guards, select clamp, bitmask/rem_u/shr_u, and sound negative controls", () => {
+  // Unguarded internal recursive helper: sum(n) -> n == 0 ? 0 : n + sum(n - 1)
+  const unguardedHelper: FnDef = {
+    typeIdx: 0,
+    body: [
+      0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n == 0) return 0
+      0x20, 0x00, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01, 0x6a,
+    ],
+  };
+  const helperSpec = new Map<number, WasmRecursionSpec>([[1, { measureParam: 0, maxDepth: 8 }]]);
+
+  // Positive 1: caller guards parameter with `if (n >u 8) return 0` then passes `local.get 0`.
+  const guardedLocal = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x10, 0x01,
+        ],
+      },
+      unguardedHelper,
+    ],
+  });
+  const rGuarded = verifyWasmModuleLeaf(guardedLocal, { profile: WASM32_LEAF_PROFILE, recursionByFunc: helperSpec });
+  assert.equal(rGuarded.ok, true, `${rGuarded.code}: ${rGuarded.message}`);
+
+  // Positive 2: caller stores constant in local (`local.set 1; local.get 1; call helper`).
+  const storedConstLocal = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        locals: [{ count: 1, type: I32 }],
+        body: [0x41, 0x06, 0x21, 0x01, 0x20, 0x01, 0x10, 0x01],
+      },
+      unguardedHelper,
+    ],
+  });
+  const rStored = verifyWasmModuleLeaf(storedConstLocal, { profile: WASM32_LEAF_PROFILE, recursionByFunc: helperSpec });
+  assert.equal(rStored.ok, true, `${rStored.code}: ${rStored.message}`);
+
+  // Positive 3: branchless clamp `select(8, n, n >u 8)` and bitmask `n & 7` and `rem_u(n, 8)` and `shr_u(n, 29)`.
+  const clampedBodies: readonly [string, number[]][] = [
+    ["select(8, n, n >u 8)", [0x41, 0x08, 0x20, 0x00, 0x20, 0x00, 0x41, 0x08, 0x4b, 0x1b, 0x10, 0x01]],
+    ["select(n, 8, n <=u 8)", [0x20, 0x00, 0x41, 0x08, 0x20, 0x00, 0x41, 0x08, 0x4d, 0x1b, 0x10, 0x01]],
+    ["n & 7", [0x20, 0x00, 0x41, 0x07, 0x71, 0x10, 0x01]],
+    ["n %u 8", [0x20, 0x00, 0x41, 0x08, 0x70, 0x10, 0x01]],
+    ["n >>> 29", [0x20, 0x00, 0x41, 0x1d, 0x76, 0x10, 0x01]],
+    [
+      "signed >=s 0 then <=s 8",
+      [
+        0x20, 0x00, 0x41, 0x00, 0x48, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n <s 0) return 0
+        0x20, 0x00, 0x41, 0x08, 0x4a, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >s 8) return 0
+        0x20, 0x00, 0x10, 0x01,
+      ],
+    ],
+  ];
+  for (const [name, body] of clampedBodies) {
+    const mod = buildWasm({
+      types: [{ params: [I32], results: [I32] }],
+      funcs: [{ typeIdx: 0, exportName: "entry", body }, unguardedHelper],
+    });
+    const res = verifyWasmModuleLeaf(mod, { profile: WASM32_LEAF_PROFILE, recursionByFunc: helperSpec });
+    assert.equal(res.ok, true, `${name}: ${res.code}: ${res.message}`);
+  }
+
+  // Negative 1: caller guard off-by-one (`n >u 9` when maxDepth = 8) -> recursion-entry-unbounded.
+  const offByOneCaller = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        body: [
+          0x20, 0x00, 0x41, 0x09, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x10, 0x01,
+        ],
+      },
+      unguardedHelper,
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(offByOneCaller, { profile: WASM32_LEAF_PROFILE, recursionByFunc: helperSpec }).code,
+    "recursion-entry-unbounded",
+  );
+
+  // Negative 2: signed `if (n >s 8) return 0` WITHOUT `n >=s 0` guard (`-1` bypasses!) -> recursion-entry-unbounded.
+  const signedNoNonNeg = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4a, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x10, 0x01,
+        ],
+      },
+      unguardedHelper,
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(signedNoNonNeg, { profile: WASM32_LEAF_PROFILE, recursionByFunc: helperSpec }).code,
+    "recursion-entry-unbounded",
+  );
+
+  // Negative 3: stale comparison invalidated by `local.set 0` before `if` -> recursion-entry-unbounded.
+  const staleCmp = buildWasm({
+    types: [
+      { params: [I32], results: [I32] },
+      { params: [I32, I32], results: [I32] },
+    ],
+    funcs: [
+      {
+        typeIdx: 1,
+        exportName: "entry",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4d, // cmp = (p0 <=u 8)
+          0x20, 0x01, 0x21, 0x00,       // p0 = p1 (unbounded!)
+          0x04, 0x7f,                   // if (cmp)
+            0x20, 0x00, 0x10, 0x01,     //   call helper(p0) -> MUST NOT reuse stale cmp!
+          0x05,
+            0x41, 0x00,
+          0x0b,
+        ],
+      },
+      unguardedHelper,
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(staleCmp, { profile: WASM32_LEAF_PROFILE, recursionByFunc: helperSpec }).code,
+    "recursion-entry-unbounded",
+  );
+
+  // Negative 4: inverted `select(n, 8, n >u 8)` picks unbounded `n` -> recursion-entry-unbounded.
+  const invertedSelect = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        body: [0x20, 0x00, 0x41, 0x08, 0x20, 0x00, 0x41, 0x08, 0x4b, 0x1b, 0x10, 0x01],
+      },
+      unguardedHelper,
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(invertedSelect, { profile: WASM32_LEAF_PROFILE, recursionByFunc: helperSpec }).code,
+    "recursion-entry-unbounded",
+  );
+
+  // Negative 5: local mutated inside loop must NOT keep pre-loop constant -> recursion-entry-unbounded.
+  const loopMutatedLocal = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        locals: [{ count: 2, type: I32 }], // local 1 = k, local 2 = i
+        body: [
+          0x41, 0x04, 0x21, 0x01, // k = 4
+          0x03, 0x40,             // loop
+            0x20, 0x01, 0x10, 0x01, 0x1a, // call helper(k); drop
+            0x20, 0x00, 0x21, 0x01,       // k = param 0 (unbounded!)
+            0x20, 0x02, 0x41, 0x01, 0x6a, 0x22, 0x02,
+            0x41, 0x02, 0x49, 0x0d, 0x00,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+      unguardedHelper,
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(loopMutatedLocal, { profile: WASM32_LEAF_PROFILE, recursionByFunc: helperSpec }).code,
+    "recursion-entry-unbounded",
+  );
+});
+
+test("prefixed 0xfc/0xfd/0xfe stack arity preserves unrelated stack entries and fails closed on unmodeled ops or SIMD-derived measures", () => {
+  // Unit-check exact arities across 0xfc, 0xfd (Fixed-Width + Relaxed SIMD), 0xfe, and unknown fail-closed null.
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfc, 0), { pops: 1, pushes: 1 });   // i32.trunc_sat_f32_s
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfc, 10), { pops: 3, pushes: 0 });  // memory.copy
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfc, 19), { pops: 4, pushes: 2 });  // i64.add128
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfc, 22), { pops: 2, pushes: 2 });  // i64.mul_wide_u
+  assert.equal(wasmPrefixedOpStackArity(0xfc, 18), null);
+  assert.equal(wasmPrefixedOpStackArity(0xfc, 23), null);
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfd, 12), { pops: 0, pushes: 1 });  // v128.const
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfd, 11), { pops: 2, pushes: 0 });  // v128.store
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfd, 17), { pops: 1, pushes: 1 });  // i32x4.splat
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfd, 27), { pops: 1, pushes: 1 });  // i32x4.extract_lane
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfd, 82), { pops: 3, pushes: 1 });  // v128.bitselect
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfd, 174), { pops: 2, pushes: 1 }); // i32x4.add
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfd, 0x105), { pops: 3, pushes: 1 }); // f32x4.relaxed_madd
+  assert.equal(wasmPrefixedOpStackArity(0xfd, 0x114), null);
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfe, 0x03), { pops: 0, pushes: 0 }); // atomic.fence
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfe, 0x10), { pops: 1, pushes: 1 }); // i32.atomic.load
+  assert.deepEqual(wasmPrefixedOpStackArity(0xfe, 0x48), { pops: 3, pushes: 1 }); // i32.atomic.rmw.cmpxchg
+  assert.equal(wasmPrefixedOpStackArity(0xfe, 0x4f), null);
+  assert.equal(wasmPrefixedOpStackArity(0xff, 0), null);
+
+  // Positive 1: recursive function pushes `n - 1` onto vstack, computes SIMD arg 1 via
+  // `i32x4.splat`, `v128.const`, `i32x4.add`, `i32x4.extract_lane 0`, then calls self(n - 1, acc').
+  const simdRec = buildWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "simd_rec",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x20, 0x01, 0x0f, 0x0b, // if (n >u 8) return acc
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x20, 0x01, 0x0f, 0x0b,             // if (n == 0) return acc
+          // Push arg 0 = n - 1 FIRST so it stays below SIMD operations on vstack!
+          0x20, 0x00, 0x41, 0x01, 0x6b,
+          // Compute arg 1 using 0xfd SIMD: extract_lane(i32x4.add(i32x4.splat(acc), v128.const(1,0,0,0)), 0)
+          0x20, 0x01,
+          0xfd, 0x11, // i32x4.splat (sub=17)
+          0xfd, 0x0c, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // v128.const (sub=12)
+          0xfd, ...uleb(174), // i32x4.add (sub=174)
+          0xfd, 0x1b, 0x00,   // i32x4.extract_lane 0 (sub=27)
+          0x10, 0x00,         // call simd_rec(n - 1, acc + 1)
+        ],
+      },
+    ],
+  });
+  const rSimdRec = verifyWasmModuleLeaf(simdRec, {
+    profile: WASM32_SIMD_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rSimdRec.ok, true, `${rSimdRec.code}: ${rSimdRec.message}`);
+
+  // Positive 2: recursive function using `0xfc 0x00` (`i32.trunc_sat_f32_s`) for non-measure arg
+  // while `n - 1` sits below on vstack.
+  const truncSatRec = buildWasm({
+    types: [{ params: [I32, F32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "trunc_rec",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, // n - 1 below on stack
+          0x20, 0x01, 0xfc, 0x00, 0x1a, // i32.trunc_sat_f32_s(x); drop
+          0x20, 0x01,                   // arg 1 = x
+          0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  const rTruncRec = verifyWasmModuleLeaf(truncSatRec, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rTruncRec.ok, true, `${rTruncRec.code}: ${rTruncRec.message}`);
+
+  // Negative: passing a SIMD-extracted lane as the measure argument MUST STILL fail closed!
+  const simdMeasureBad = buildWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "simd_bad",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0xfd, 0x11, 0xfd, 0x1b, 0x00, // extract_lane(splat(n), 0) -> TOP_MEAS!
+          0x20, 0x01,
+          0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  const rSimdBad = verifyWasmModuleLeaf(simdMeasureBad, {
+    profile: WASM32_SIMD_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rSimdBad.ok, false);
+  assert.equal(rSimdBad.code, "recursion-measure-not-decreasing");
+});
+
+test("all-tail O(1)-stack cycles (> maxCallDepth) pass with termination proof and fail closed on mixed cycles or missing termination", () => {
+  const TAIL_FEAT = { tailCall: true, relaxedSimd: false, wideArithmetic: false };
+
+  // Positive 1: Self all-tail state machine running 200 steps (> WASM32_LEAF_PROFILE maxCallDepth = 16).
+  // tail_sum(n, acc): if (n >u 200) return 0; if (n == 0) return acc; return_call tail_sum(n - 1, acc + n);
+  const tailSum200 = buildWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "tail_sum",
+        body: [
+          0x20, 0x00, 0x41, ...sleb(200), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x20, 0x01, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, // n - 1
+          0x20, 0x01, 0x20, 0x00, 0x6a, // acc + n
+          0x12, 0x00,                   // return_call 0
+        ],
+      },
+    ],
+  });
+  // Without recursion -> call-cycle.
+  assert.equal(
+    verifyWasmModuleLeaf(tailSum200, { profile: WASM32_LEAF_PROFILE, features: TAIL_FEAT }).code,
+    "call-cycle",
+  );
+  // Without tail-call feature -> wasm-unknown-opcode.
+  assert.equal(
+    verifyWasmModuleLeaf(tailSum200, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 200 },
+    }).code,
+    "wasm-unknown-opcode",
+  );
+  // With tail-call + recursion(0:200) -> PASSES on leaf profile (maxCallDepth = 16)!
+  const rTail200 = verifyWasmModuleLeaf(tailSum200, {
+    profile: WASM32_LEAF_PROFILE,
+    features: TAIL_FEAT,
+    recursion: { measureParam: 0, maxDepth: 200 },
+  });
+  assert.equal(rTail200.ok, true, `${rTail200.code}: ${rTail200.message}`);
+
+  // Runtime interpreter parity: tail_sum(200, 0) === 20100 with O(1) stack frames!
+  const dec = decodeWasmModule(Uint8Array.from(tailSum200), { features: TAIL_FEAT });
+  assert.equal(dec.ok, true);
+  if (dec.ok) {
+    const inst = instantiateModule(dec.module, {
+      limits: { ...DEFAULT_LIMITS, maxCallDepth: 16 },
+      imports: [],
+      hooks: null,
+    });
+    assert.equal(inst.ok, true);
+    if (inst.ok) {
+      const prep = prepareCall(inst.instance, "tail_sum", [i32Val(200), i32Val(0)]);
+      assert.equal(prep.ok, true);
+      if (prep.ok) {
+        const exec = run(inst.instance);
+        assert.equal(exec.status, "returned");
+        if (exec.status === "returned") {
+          assert.equal(exec.values[0]?.a, 20100);
+        }
+      }
+    }
+  }
+
+  // Positive 2: Mutual 2-function all-tail cycle (f <-> g) with 150 steps on leaf profile.
+  const mutualTail150 = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "even_tail",
+        body: [
+          0x20, 0x00, 0x41, ...sleb(150), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x12, 0x01,
+        ],
+      },
+      {
+        typeIdx: 0,
+        exportName: "odd_tail",
+        body: [
+          0x20, 0x00, 0x41, ...sleb(150), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x12, 0x00,
+        ],
+      },
+    ],
+  });
+  const rMutTail = verifyWasmModuleLeaf(mutualTail150, {
+    profile: WASM32_LEAF_PROFILE,
+    features: TAIL_FEAT,
+    recursion: { measureParam: 0, maxDepth: 150 },
+  });
+  assert.equal(rMutTail.ok, true, `${rMutTail.code}: ${rMutTail.message}`);
+
+  // Positive 3: return_call_indirect all-tail cycle through immutable table with 120 steps.
+  const indirectTail120 = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    tableFuncs: [0],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "ind_tail",
+        body: [
+          0x20, 0x00, 0x41, ...sleb(120), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x41, 0x00, 0x13, 0x00, 0x00,
+        ],
+      },
+    ],
+  });
+  const rIndTail = verifyWasmModuleLeaf(indirectTail120, {
+    profile: WASM32_LEAF_PROFILE,
+    features: TAIL_FEAT,
+    recursion: { measureParam: 0, maxDepth: 120 },
+  });
+  assert.equal(rIndTail.ok, true, `${rIndTail.code}: ${rIndTail.message}`);
+
+  // Negative 1: MIXED cycle (`f` uses normal `call 1`, `g` uses `return_call 0`) with maxDepth = 150
+  // MUST NOT qualify for O(1) stack exemption -> call-depth-exceeded!
+  const mixedCycle150 = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "mixed_f",
+        body: [
+          0x20, 0x00, 0x41, ...sleb(150), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01, // NORMAL call 1!
+        ],
+      },
+      {
+        typeIdx: 0,
+        exportName: "mixed_g",
+        body: [
+          0x20, 0x00, 0x41, ...sleb(150), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x12, 0x00, // return_call 0
+        ],
+      },
+    ],
+  });
+  const rMixed = verifyWasmModuleLeaf(mixedCycle150, {
+    profile: WASM32_LEAF_PROFILE,
+    features: TAIL_FEAT,
+    recursion: { measureParam: 0, maxDepth: 150 },
+  });
+  assert.equal(rMixed.ok, false);
+  assert.equal(rMixed.code, "call-depth-exceeded");
+
+  // Negative 2: All-tail cycle missing entry bound -> recursion-entry-unbounded.
+  const tailNoCap = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "tail_unbounded",
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x12, 0x00,
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(tailNoCap, {
+      profile: WASM32_LEAF_PROFILE,
+      features: TAIL_FEAT,
+      recursion: { measureParam: 0, maxDepth: 200 },
+    }).code,
+    "recursion-entry-unbounded",
+  );
+
+  // Negative 3: All-tail cycle with non-decreasing measure (`return_call self(n)`) -> recursion-measure-not-decreasing.
+  const tailNonDec = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "tail_loop",
+        body: [
+          0x20, 0x00, 0x41, ...sleb(200), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x12, 0x00,
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(tailNonDec, {
+      profile: WASM32_LEAF_PROFILE,
+      features: TAIL_FEAT,
+      recursion: { measureParam: 0, maxDepth: 200 },
+    }).code,
+    "recursion-measure-not-decreasing",
+  );
+});
+
+test("hi - lo interval measures and div_u/shr_u logarithmic bounds count base activation and reject unsound midpoints", () => {
+  // Positive 1: Recursive binary search over [lo, hi) with overflow-safe midpoint `mid = lo + ((hi - lo) >>> 1)`.
+  // bsearch(lo: i32, hi: i32, target: i32) -> i32:
+  //   if (lo >=u hi) return -1;
+  //   if ((hi - lo) >u 32767) return -1;
+  //   mid = lo + ((hi - lo) >>> 1);
+  //   if (mid == target) return mid;
+  //   if (mid <u target) return bsearch(mid + 1, hi, target);
+  //   return bsearch(lo, mid, target);
+  const buildBsearch = (opts: {
+    maxSpan: number;
+    useOverflowMid?: boolean;
+    omitPlusOne?: boolean;
+    omitLoLeHiGuard?: boolean;
+    omitSpanGuard?: boolean;
+  }): number[] => {
+    const body: number[] = [];
+    if (!opts.omitLoLeHiGuard) {
+      // if (lo >=u hi) return -1
+      body.push(0x20, 0x00, 0x20, 0x01, 0x4f, 0x04, 0x40, 0x41, ...sleb(-1), 0x0f, 0x0b);
+    }
+    if (!opts.omitSpanGuard) {
+      // if ((hi - lo) >u maxSpan) return -1
+      body.push(
+        0x20, 0x01, 0x20, 0x00, 0x6b,
+        0x41, ...sleb(opts.maxSpan), 0x4b,
+        0x04, 0x40, 0x41, ...sleb(-1), 0x0f, 0x0b,
+      );
+    }
+    if (opts.useOverflowMid) {
+      // UNSOUND: mid = (lo + hi) >>> 1 (can wrap 32-bit!)
+      body.push(0x20, 0x00, 0x20, 0x01, 0x6a, 0x41, 0x01, 0x76, 0x21, 0x03);
+    } else {
+      // SOUND: mid = lo + ((hi - lo) >>> 1)
+      body.push(0x20, 0x00, 0x20, 0x01, 0x20, 0x00, 0x6b, 0x41, 0x01, 0x76, 0x6a, 0x21, 0x03);
+    }
+    // if (mid == target) return mid
+    body.push(0x20, 0x03, 0x20, 0x02, 0x46, 0x04, 0x40, 0x20, 0x03, 0x0f, 0x0b);
+    // if (mid <u target) return bsearch(mid + 1 (or mid), hi, target) else return bsearch(lo, mid, target)
+    body.push(
+      0x20, 0x03, 0x20, 0x02, 0x49,
+      0x04, 0x7f,
+        ...(opts.omitPlusOne ? [0x20, 0x03] : [0x20, 0x03, 0x41, 0x01, 0x6a]),
+        0x20, 0x01,
+        0x20, 0x02,
+        0x10, 0x00,
+      0x05,
+        0x20, 0x00,
+        0x20, 0x03,
+        0x20, 0x02,
+        0x10, 0x00,
+      0x0b,
+    );
+    return buildWasm({
+      types: [{ params: [I32, I32, I32], results: [I32] }],
+      funcs: [{ typeIdx: 0, exportName: "bsearch", locals: [{ count: 1, type: I32 }], body }],
+    });
+  };
+
+  // 32767 = 2^15 - 1 -> 15 steps + 1 base activation = 16 activations <= maxDepth 16 (WASM32_LEAF_PROFILE)!
+  const bsOk = buildBsearch({ maxSpan: 32767 });
+  const rBsOk = verifyWasmModuleLeaf(bsOk, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, measureHiParam: 1, maxDepth: 16, maxMeasure: 32767 },
+  });
+  assert.equal(rBsOk.ok, true, `${rBsOk.code}: ${rBsOk.message}`);
+
+  // Interpreter parity: bsearch(0, 1000, 731) === 731, bsearch(0, 1000, 2000) === -1.
+  const decBs = decodeWasmModule(Uint8Array.from(bsOk));
+  assert.equal(decBs.ok, true);
+  if (decBs.ok) {
+    const inst = instantiateModule(decBs.module, { limits: DEFAULT_LIMITS, imports: [], hooks: null });
+    assert.equal(inst.ok, true);
+    if (inst.ok) {
+      const p1 = prepareCall(inst.instance, "bsearch", [i32Val(0), i32Val(1000), i32Val(731)]);
+      assert.equal(p1.ok, true);
+      if (p1.ok) {
+        const e1 = run(inst.instance);
+        assert.equal(e1.status, "returned");
+        if (e1.status === "returned") assert.equal(e1.values[0]?.a, 731);
+      }
+      const p2 = prepareCall(inst.instance, "bsearch", [i32Val(0), i32Val(1000), i32Val(2000)]);
+      assert.equal(p2.ok, true);
+      if (p2.ok) {
+        const e2 = run(inst.instance);
+        assert.equal(e2.status, "returned");
+        if (e2.status === "returned") assert.equal((e2.values[0]?.a ?? 0) | 0, -1);
+      }
+    }
+  }
+
+  // Negative 1 (base activation off-by-one): 32768 = 2^15 -> 16 steps + 1 base activation = 17 > 16!
+  const bsOffByOne = buildBsearch({ maxSpan: 32768 });
+  const rBsOff = verifyWasmModuleLeaf(bsOffByOne, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, measureHiParam: 1, maxDepth: 16, maxMeasure: 32768 },
+  });
+  assert.equal(rBsOff.ok, false);
+  assert.equal(rBsOff.code, "call-depth-exceeded");
+
+  // Negative 2: unsound `bsearch(mid, hi)` missing `+ 1` (infinite loop when hi - lo == 1) -> fails closed!
+  const bsNoPlusOne = buildBsearch({ maxSpan: 32767, omitPlusOne: true });
+  assert.equal(
+    verifyWasmModuleLeaf(bsNoPlusOne, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, measureHiParam: 1, maxDepth: 16, maxMeasure: 32767 },
+    }).code,
+    "recursion-measure-not-decreasing",
+  );
+
+  // Negative 3: unsound overflow-prone `(lo + hi) >>> 1` -> fails closed!
+  const bsOverflowMid = buildBsearch({ maxSpan: 32767, useOverflowMid: true });
+  assert.equal(
+    verifyWasmModuleLeaf(bsOverflowMid, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, measureHiParam: 1, maxDepth: 16, maxMeasure: 32767 },
+    }).code,
+    "recursion-measure-not-decreasing",
+  );
+
+  // Negative 4: missing `lo <=u hi` guard (allows lo = 0xffffffff, hi = 1 wrapping hi - lo = 2!) -> fails closed!
+  const bsNoOrder = buildBsearch({ maxSpan: 8, omitLoLeHiGuard: true });
+  assert.equal(
+    verifyWasmModuleLeaf(bsNoOrder, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, measureHiParam: 1, maxDepth: 8, maxMeasure: 8 },
+    }).code,
+    "recursion-measure-not-decreasing",
+  );
+
+  // Positive 2: `i32.div_u` by 3 (`1000 -> 333 -> 111 -> 37 -> 12 -> 4 -> 1 -> 0` = 7 steps, 8 activations <= 8).
+  const div3Mod = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "log3",
+        body: [
+          0x20, 0x00, 0x41, ...sleb(1000), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x41, 0x01,
+          0x20, 0x00, 0x41, 0x03, 0x6e, // i32.div_u(n, 3)
+          0x10, 0x00,
+          0x6a,
+        ],
+      },
+    ],
+  });
+  const rDiv3 = verifyWasmModuleLeaf(div3Mod, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8, maxMeasure: 1000 },
+  });
+  assert.equal(rDiv3.ok, true, `${rDiv3.code}: ${rDiv3.message}`);
+  // Off-by-one: maxDepth 7 < 8 activations -> call-depth-exceeded!
+  assert.equal(
+    verifyWasmModuleLeaf(div3Mod, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 7, maxMeasure: 1000 },
+    }).code,
+    "call-depth-exceeded",
+  );
+
+  // Negative 5: `i32.div_u` by 1 (non-decreasing!) -> recursion-measure-not-decreasing.
+  const div1Mod = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "bad_div1",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6e, 0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(div1Mod, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 8 },
+    }).code,
+    "recursion-measure-not-decreasing",
+  );
+
+  // Positive 3 + Negative 6: Full 32-bit unguarded `n >>> 1` needs floor(32/1) + 1 = 33 activations!
+  const fullShrMod = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "bitlen",
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x41, 0x01,
+          0x20, 0x00, 0x41, 0x01, 0x76, // n >>> 1
+          0x10, 0x00,
+          0x6a,
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(fullShrMod, {
+      profile: WASM32_WASI_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 33 },
+    }).ok,
+    true,
+  );
+  // maxDepth: 32 misses the final base activation -> MUST fail closed!
+  assert.equal(
+    verifyWasmModuleLeaf(fullShrMod, {
+      profile: WASM32_WASI_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 32 },
+    }).code,
+    "recursion-entry-unbounded",
+  );
+
+  // Positive 4 + Negative 7: Cross-SCC caller invoking unguarded `hi - lo` helper with ordered vs reversed args.
+  const bsearchWrapped = (callerBody: number[]): number[] =>
+    buildWasm({
+      types: [
+        { params: [I32, I32], results: [I32] },
+        { params: [I32, I32, I32], results: [I32] },
+      ],
+      funcs: [
+        { typeIdx: 0, exportName: "entry", body: callerBody },
+        {
+          typeIdx: 1,
+          locals: [{ count: 1, type: I32 }],
+          body: [
+            0x20, 0x00, 0x20, 0x01, 0x4f, 0x04, 0x40, 0x41, ...sleb(-1), 0x0f, 0x0b, // if (lo >=u hi) return -1
+            0x20, 0x00, 0x20, 0x01, 0x20, 0x00, 0x6b, 0x41, 0x01, 0x76, 0x6a, 0x21, 0x03, // mid
+            0x20, 0x03, 0x20, 0x02, 0x46, 0x04, 0x40, 0x20, 0x03, 0x0f, 0x0b,
+            0x20, 0x03, 0x20, 0x02, 0x49,
+            0x04, 0x7f,
+              0x20, 0x03, 0x41, 0x01, 0x6a, 0x20, 0x01, 0x20, 0x02, 0x10, 0x01,
+            0x05,
+              0x20, 0x00, 0x20, 0x03, 0x20, 0x02, 0x10, 0x01,
+            0x0b,
+          ],
+        },
+      ],
+    });
+  const bsRecMap = new Map<number, WasmRecursionSpec>([
+    [1, { measureParam: 0, measureHiParam: 1, maxDepth: 15, maxMeasure: 16383 }],
+  ]);
+  // Positive caller: `if (p0 >u p1) return -1; if (p1 >u 16383) return -1; call bsearch(p0, p1, 42)`
+  const goodBsCaller = bsearchWrapped([
+    0x20, 0x00, 0x20, 0x01, 0x4b, 0x04, 0x40, 0x41, ...sleb(-1), 0x0f, 0x0b,
+    0x20, 0x01, 0x41, ...sleb(16383), 0x4b, 0x04, 0x40, 0x41, ...sleb(-1), 0x0f, 0x0b,
+    0x20, 0x00, 0x20, 0x01, 0x41, 0x2a, 0x10, 0x01,
+  ]);
+  const rGoodBsCaller = verifyWasmModuleLeaf(goodBsCaller, {
+    profile: WASM32_LEAF_PROFILE,
+    recursionByFunc: bsRecMap,
+  });
+  assert.equal(rGoodBsCaller.ok, true, `${rGoodBsCaller.code}: ${rGoodBsCaller.message}`);
+
+  // Negative caller: reversed `call bsearch(10, 5, 42)` -> recursion-entry-unbounded!
+  const badBsCaller = bsearchWrapped([0x41, 0x0a, 0x41, 0x05, 0x41, 0x2a, 0x10, 0x01]);
+  assert.equal(
+    verifyWasmModuleLeaf(badBsCaller, {
+      profile: WASM32_LEAF_PROFILE,
+      recursionByFunc: bsRecMap,
+    }).code,
+    "recursion-entry-unbounded",
+  );
+});
+
+test("work-bounded tree recursion requires explicit maxWork, enforces W(B, D) and composed work, and parses extended --recursion CLI", () => {
+  // Branching recursion: fib(n) = (n <= 1) ? n : fib(n - 1) + fib(n - 2)
+  const buildFib = (cap: number): number[] =>
+    buildWasm({
+      types: [{ params: [I32], results: [I32] }],
+      funcs: [
+        {
+          typeIdx: 0,
+          exportName: "fib",
+          body: [
+            0x20, 0x00, 0x41, ...sleb(cap), 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+            0x20, 0x00, 0x41, 0x01, 0x4d, 0x04, 0x40, 0x20, 0x00, 0x0f, 0x0b,
+            0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+            0x20, 0x00, 0x41, 0x02, 0x6b, 0x10, 0x00,
+            0x6a,
+          ],
+        },
+      ],
+    });
+
+  const fib8 = buildFib(8);
+  // Without maxWork -> recursive-branching-multiplicity.
+  assert.equal(
+    verifyWasmModuleLeaf(fib8, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 8 },
+    }).code,
+    "recursive-branching-multiplicity",
+  );
+  // Exact worst-case work W(2, 8) = 2^9 - 1 = 511 -> maxWork 511 PASSES, maxWork 510 FAILS CLOSED!
+  const rFibOk = verifyWasmModuleLeaf(fib8, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8, maxWork: 511 },
+  });
+  assert.equal(rFibOk.ok, true, `${rFibOk.code}: ${rFibOk.message}`);
+  const rFibTight = verifyWasmModuleLeaf(fib8, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8, maxWork: 510 },
+  });
+  assert.equal(rFibTight.ok, false);
+  assert.equal(rFibTight.code, "recursion-work-exceeded");
+
+  // Depth 20 alone does NOT bound fanout: W(2, 20) = 2,097,151 > 10,000 -> recursion-work-exceeded!
+  const fib20 = buildFib(20);
+  const rFib20 = verifyWasmModuleLeaf(fib20, {
+    profile: WASM32_WASI_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 20, maxWork: 10_000 },
+  });
+  assert.equal(rFib20.ok, false);
+  assert.equal(rFib20.code, "recursion-work-exceeded");
+
+  // Positive 2: Divide-and-conquer binary tree over `hi - lo <= 16` (`divFactor = 2`, 5 steps, W(2, 5) = 63).
+  const treeRange = buildWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "sum_range",
+        locals: [{ count: 1, type: I32 }],
+        body: [
+          0x20, 0x00, 0x20, 0x01, 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (lo >=u hi) return 0
+          0x20, 0x01, 0x20, 0x00, 0x6b, 0x41, 0x10, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (hi-lo > 16) return 0
+          0x20, 0x00, 0x20, 0x01, 0x20, 0x00, 0x6b, 0x41, 0x01, 0x76, 0x6a, 0x21, 0x02, // mid = lo + ((hi-lo)>>>1)
+          // return mid + sum_range(lo, mid) + sum_range(mid + 1, hi)
+          0x20, 0x02,
+          0x20, 0x00, 0x20, 0x02, 0x10, 0x00, 0x6a,
+          0x20, 0x02, 0x41, 0x01, 0x6a, 0x20, 0x01, 0x10, 0x00, 0x6a,
+        ],
+      },
+    ],
+  });
+  const rTreeOk = verifyWasmModuleLeaf(treeRange, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, measureHiParam: 1, maxDepth: 6, maxMeasure: 16, maxWork: 63 },
+  });
+  assert.equal(rTreeOk.ok, true, `${rTreeOk.code}: ${rTreeOk.message}`);
+  assert.equal(
+    verifyWasmModuleLeaf(treeRange, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, measureHiParam: 1, maxDepth: 6, maxMeasure: 16, maxWork: 62 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+
+  // Negative 3: Nested tree-recursive SCC A (W=15) calling tree-recursive SCC B (W=15) -> 15 + 15 * 15 = 240!
+  const nestedTree = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "outer_tree",
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x03, 0x10, 0x01, 0x0f, 0x0b, // base calls inner_tree(3)
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x6a,
+        ],
+      },
+      {
+        typeIdx: 0,
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01,
+          0x6a,
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(nestedTree, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 239 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(nestedTree, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 240 },
+    }).ok,
+    true,
+  );
+
+  // Negative 4: Non-tail recursive call inside a loop MUST STILL fail closed even with maxWork!
+  const loopRecWithWork = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "loop_rec",
+        body: [
+          0x20, 0x00, 0x41, 0x04, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x03, 0x40,
+            0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00, 0x1a,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(loopRecWithWork, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 4, maxWork: 1000 },
+    }).code,
+    "recursive-branching-multiplicity",
+  );
+
+  // Extended CLI parsing checks (valid and invalid).
+  assert.deepEqual(parseWasmRecursionFlag("0:16"), { measureParam: 0, maxDepth: 16 });
+  assert.deepEqual(parseWasmRecursionFlag("0:16,hi=1,max-measure=32767,max-work=63"), {
+    measureParam: 0,
+    measureHiParam: 1,
+    maxDepth: 16,
+    maxMeasure: 32767,
+    maxWork: 63,
+  });
+  assert.equal(parseWasmRecursionFlag("0:8,hi=0"), null);
+  assert.equal(parseWasmRecursionFlag("0:8,max-work=0"), null);
+  assert.equal(parseWasmRecursionFlag("0:8,max-work=10,max-work=10"), null);
+  assert.equal(parseWasmRecursionFlag("0:8,unknown=1"), null);
+
+  // End-to-end CLI check for `--recursion 0:8,max-work=511` vs `0:8,max-work=510`.
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-tree-"));
+  try {
+    const p = join(dir, "fib.wasm");
+    writeFileSync(p, Buffer.from(fib8));
+    const cliOk = runCli(["verify-wasm-leaf", "--wasm", p, "--target", "wasm32-core", "--recursion", "0:8,max-work=511"]);
+    assert.equal(cliOk.status, 0, cliOk.stdout + cliOk.stderr);
+    const cliFail = runCli(["verify-wasm-leaf", "--wasm", p, "--target", "wasm32-core", "--recursion", "0:8,max-work=510"]);
+    assert.equal(cliFail.status, 1);
+    assert.equal((JSON.parse(cliFail.stdout) as { code: string }).code, "recursion-work-exceeded");
+    const cliBad = runCli(["verify-wasm-leaf", "--wasm", p, "--target", "wasm32-core", "--recursion", "0:8,bogus=1"]);
+    assert.equal(cliBad.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security review regressions (PR #2074): composed cross-SCC work sums/loops, full-u64 64-bit work bound, and i64.shr_u 32 termination", () => {
+  // Reusable child tree-recursive SCC (maxDepth=3, B=2 => W(2, 3) = 15 activations).
+  const makeChildTree = (selfIdx: number): FnDef => ({
+    typeIdx: 0,
+    body: [
+      0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+      0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
+      0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, ...uleb(selfIdx),
+      0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, ...uleb(selfIdx),
+      0x6a,
+    ],
+  });
+
+  // Finding 1a: Repeated call sites to the SAME child SCC (`call inner(3); call inner(3)`).
+  // Outer ownW=15, crossWork = 15 + 15 = 30 => total = 15 + 15 * 30 = 465 (previously undercounted as 225!).
+  const repeatedChildCalls = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "outer_rep",
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40,
+            0x41, 0x03, 0x10, 0x01, // 1st call to inner (W=15)
+            0x41, 0x03, 0x10, 0x01, // 2nd call to inner (W=15)
+            0x6a, 0x0f,
+          0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x6a,
+        ],
+      },
+      makeChildTree(1),
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(repeatedChildCalls, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 464 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(repeatedChildCalls, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 465 },
+    }).ok,
+    true,
+  );
+
+  // Finding 1b: Sum across TWO distinct child SCCs (`call childA(3) + call childB(3)`).
+  // Outer ownW=15, crossWork = 15 + 15 = 30 => total = 15 + 15 * 30 = 465 (previously took max=15!).
+  const twoDistinctChildren = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "outer_two",
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40,
+            0x41, 0x03, 0x10, 0x01, // childA (W=15)
+            0x41, 0x03, 0x10, 0x02, // childB (W=15)
+            0x6a, 0x0f,
+          0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x6a,
+        ],
+      },
+      makeChildTree(1),
+      makeChildTree(2),
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(twoDistinctChildren, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 464 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(twoDistinctChildren, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 465 },
+    }).ok,
+    true,
+  );
+
+  // Finding 1c: Cross-SCC call to cyclic child INSIDE a loop MUST fail closed under maxWork!
+  const childCallInLoop = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "outer_loop_child",
+        locals: [{ count: 1, type: I32 }],
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40,
+            0x03, 0x40, // loop calling inner_tree(3) repeatedly!
+              0x41, 0x03, 0x10, 0x01, 0x1a,
+              0x20, 0x01, 0x41, 0x01, 0x6a, 0x22, 0x01,
+              0x41, 0x20, 0x49, 0x0d, 0x00,
+            0x0b,
+            0x41, 0x00, 0x0f,
+          0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x6a,
+        ],
+      },
+      makeChildTree(1),
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(childCallInLoop, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 10_000 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+
+  // Finding 1d: Intermediate acyclic helper calling child SCC 3 times (3 * 15 = 45 -> 15 + 15 * 45 = 690).
+  const helperAmplified = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "outer_via_helper",
+        body: [
+          0x20, 0x00, 0x41, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x03, 0x10, 0x01, 0x0f, 0x0b, // calls acyclic helper 1
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+          0x6a,
+        ],
+      },
+      {
+        typeIdx: 0,
+        body: [
+          0x41, 0x03, 0x10, 0x02,
+          0x41, 0x03, 0x10, 0x02, 0x6a,
+          0x41, 0x03, 0x10, 0x02, 0x6a,
+        ],
+      },
+      makeChildTree(2),
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(helperAmplified, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 689 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(helperAmplified, {
+      profile: WASM32_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3, maxWork: 690 },
+    }).ok,
+    true,
+  );
+
+  // Finding 2: Full-u64 unguarded branching recursion with `i64.shr_u 8` (`d = 256`, `B = 2`, `maxDepth = 9`).
+  // Full 64-bit depth is ceil(64 / 8) = 8 steps => W(2, 8) = 511 (previously 53-bit truncation certified maxWork=255!).
+  const u64WideShiftBranch = buildWasm({
+    memory64: true,
+    types: [{ params: [I64], results: [I64] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "u64_branch",
+        body: [
+          0x20, 0x00, 0x50, 0x04, 0x40, 0x42, 0x01, 0x0f, 0x0b, // if (n == 0) return 1 (NO upper guard: admits u64::MAX!)
+          0x20, 0x00, 0x42, 0x08, 0x88, 0x10, 0x00,             // f(n >>> 8)
+          0x20, 0x00, 0x42, 0x08, 0x88, 0x10, 0x00,             // f(n >>> 8)
+          0x7c,                                                 // i64.add
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    verifyWasmModuleLeaf(u64WideShiftBranch, {
+      profile: WASM64_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 9, maxWork: 255 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(u64WideShiftBranch, {
+      profile: WASM64_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 9, maxWork: 510 },
+    }).code,
+    "recursion-work-exceeded",
+  );
+  const rU64Ok = verifyWasmModuleLeaf(u64WideShiftBranch, {
+    profile: WASM64_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 9, maxWork: 511 },
+  });
+  assert.equal(rU64Ok.ok, true, `${rU64Ok.code}: ${rU64Ok.message}`);
+
+  // Finding 3: `i64.shr_u 32` (divisor = 2^32 = 4294967296) MUST terminate immediately (previously hung forever!).
+  for (const shift of [32, 33, 63]) {
+    const u64Shift32 = buildWasm({
+      memory64: true,
+      types: [{ params: [I64], results: [I64] }],
+      funcs: [
+        {
+          typeIdx: 0,
+          exportName: `shr_${String(shift)}`,
+          body: [
+            0x20, 0x00, 0x50, 0x04, 0x40, 0x42, 0x00, 0x0f, 0x0b, // if (n == 0) return 0
+            0x42, 0x01,
+            0x20, 0x00, 0x42, ...sleb(shift), 0x88, // i64.shr_u(n, shift)
+            0x10, 0x00,
+            0x7c,
+          ],
+        },
+      ],
+    });
+    const t0 = Date.now();
+    const resOk = verifyWasmModuleLeaf(u64Shift32, {
+      profile: WASM64_LEAF_PROFILE,
+      recursion: { measureParam: 0, maxDepth: 3 },
+    });
+    const elapsedMs = Date.now() - t0;
+    assert.ok(elapsedMs < 1000, `i64.shr_u ${String(shift)} took too long (${String(elapsedMs)}ms)`);
+    assert.equal(resOk.ok, true, `i64.shr_u ${String(shift)}: ${resOk.code}: ${resOk.message}`);
+    // maxDepth: 2 misses the 3rd activation (u64::MAX -> u32::MAX -> 0) -> recursion-entry-unbounded!
+    assert.equal(
+      verifyWasmModuleLeaf(u64Shift32, {
+        profile: WASM64_LEAF_PROFILE,
+        recursion: { measureParam: 0, maxDepth: 2 },
+      }).code,
+      "recursion-entry-unbounded",
+    );
   }
 });
