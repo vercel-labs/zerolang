@@ -1310,6 +1310,9 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
 }
 
 function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
+  if (hasFlagToken(args, "--component")) {
+    return usageResult("validate-wasm: --component cannot be combined with --scope");
+  }
   const wasmArg = findFlagValue(args, "--wasm");
   const hexArg = findFlagValue(args, "--hex");
   const fileArg = findFlagValue(args, "--file");

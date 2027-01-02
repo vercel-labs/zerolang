@@ -324,6 +324,20 @@ inside the result, as `ok` false with `code`, `message`, and `offset`, and again
 | `wasm-rodata-mem1-missing`, `wasm-rodata-mem1-imported`, `wasm-rodata-mem1-exported`, `wasm-rodata-mem1-invalid-flags`, `wasm-rodata-mem1-limit` | <Num>1</Num> | Read-only memory `#1` proof refused because memory `#1` is absent, imported without immutability attestation, exported without read-only attestation, shared or disallowed address width, or lacks a bounded `max` within the page cap |
 | `wasm-rodata-mem1-store`, `wasm-rodata-mem1-grow`, `wasm-rodata-mem1-bulk-write`, `wasm-rodata-mem1-atomic-write`, `wasm-rodata-mem1-host-write`, `wasm-rodata-mem-oob`, `wasm-rodata-unsupported-op` | <Num>1</Num> | Read-only memory `#1` proof found a scalar/SIMD store, `memory.grow`, bulk write (`memory.fill`/`memory.init`/`memory.copy` destination), atomic write/wait/notify, host or imported-table write path, out-of-range memory index, or unmodeled memory op |
 
+## WebAssembly Component Model binary layer
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `wasm-component-bad-version`, `wasm-component-bad-layer` | <Num>1</Num> | Component preamble does not carry version `0x0d 0x00` and layer `0x01 0x00` (including passing a core module `01 00 00 00` to `--component`) |
+| `wasm-component-limit` | <Num>1</Num> | Component input size, nesting depth, section count, core module count, item count, type depth, or UTF-8 name length exceeds the bounded safety cap |
+| `wasm-component-unknown-section`, `wasm-component-unsupported-section` | <Num>1</Num> | Component contains an unrecognized section ID (`> 12`) or an unsupported gated section (such as value section `12`) |
+| `wasm-component-invalid-encoding`, `wasm-component-invalid-name`, `wasm-component-duplicate-name`, `wasm-component-duplicate-attribute` | <Num>1</Num> | Malformed component binary tag, invalid extern/kebab name, duplicate import/export/field/case/arg name, or repeated name attribute kind |
+| `wasm-component-invalid-core-module` | <Num>1</Num> | An embedded core module in section `1` failed Core WebAssembly decoding or validation (`nestedCode` carries the core error code) |
+| `wasm-component-index-oob`, `wasm-component-missing-import-arg`, `wasm-component-missing-export`, `wasm-component-sort-mismatch`, `wasm-component-type-mismatch` | <Num>1</Num> | Out-of-bounds index, missing instantiation argument or instance export, sort mismatch, or non-matching type index |
+| `wasm-component-invalid-alias`, `wasm-component-resource-escape`, `wasm-component-invalid-export`, `wasm-component-invalid-type` | <Num>1</Num> | Disallowed alias sort/scope/target, outer alias leaking a resource type across a component boundary, non-exportable core sort, or invalid type definition (empty record/variant/tuple/enum, >32 flags, borrow in result, resource inside type decl) |
+| `wasm-component-invalid-canon`, `wasm-component-unsupported-canon`, `wasm-component-unsupported-feature` | <Num>1</Num> | Duplicate/invalid canonical option, `resource.new`/`resource.rep` on non-local resource, or gated async/concurrency canon or type opcode outside the MVP subset |
+| `wasm-component-duplicate-start`, `wasm-component-value-consumed`, `wasm-component-value-unconsumed` | <Num>1</Num> | More than one start section in a component, double use of a value index, or an unconsumed component value |
+
 ## Experimental prove
 
 `zero prove` and the related proof commands report their verdict codes, exit codes, and the refusals of each
