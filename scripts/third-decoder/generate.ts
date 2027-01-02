@@ -338,12 +338,30 @@ const FORMS: readonly Form[] = [
   (rng) => {
     const p0 = rng.pick([0xe2, 0xe3, 0xe1, 0x62, 0x63, 0x61]);
     const p1 = rng.pick([0x71, 0x75, 0x79, 0x7d, 0xf9, 0xfd, 0x78, 0x7c, 0x68, 0xf8, 0x60, 0x65]);
-    const opcode = rng.pick([0x00, 0x78, 0x5a, 0x39, 0xf5, 0xf7, 0x90, 0x92, 0x93, 0x98]);
+    const opcode = rng.pick([0x00, 0x78, 0x5a, 0x39, 0xf5, 0xf7, 0x90, 0x92, 0x93, 0x98, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0x44]);
     const bytes = [0xc4, p0, p1, opcode, ...modrmBytes(rng, rng.int(8))];
-    if (opcode === 0x39) {
+    if (opcode === 0x39 || opcode === 0xdf || opcode === 0x44) {
       bytes.push(rng.int(256));
     }
     return bytes;
+  },
+  // Hardware crypto: AES-NI (66 0F 38 DB..DF, 66 0F 3A DF), PCLMULQDQ (66 0F 3A 44), and SHA-NI (0F 38 C8..CD, 0F 3A CC)
+  (rng) => {
+    const rex = rng.chance(0.4) ? [rexByte(rng)] : [];
+    const roll = rng.int(4);
+    if (roll === 0) {
+      const op3 = rng.pick([0xdb, 0xdc, 0xdd, 0xde, 0xdf]);
+      return [0x66, ...rex, 0x0f, 0x38, op3, ...modrmBytes(rng, rng.int(8))];
+    }
+    if (roll === 1) {
+      const op3 = rng.pick([0x44, 0xdf]);
+      return [0x66, ...rex, 0x0f, 0x3a, op3, ...modrmBytes(rng, rng.int(8)), rng.int(256)];
+    }
+    if (roll === 2) {
+      const op3 = rng.pick([0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd]);
+      return [...rex, 0x0f, 0x38, op3, ...modrmBytes(rng, rng.int(8))];
+    }
+    return [...rex, 0x0f, 0x3a, 0xcc, ...modrmBytes(rng, rng.int(8)), rng.int(256)];
   },
   // EVEX: the AVX-512 forms, with an unmasked, unrounded prefix
   (rng) => {

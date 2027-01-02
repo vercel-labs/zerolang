@@ -961,3 +961,226 @@ test("xplat capability-policy classifies constant-RDONLY host_open as fs-ro whil
   assert.equal(sbDefault.ok, false);
   if (!sbDefault.ok) assert.equal(sbDefault.code, "seatbelt-dir-grant-required");
 });
+
+test("tail-call SCC solver converges with widening and rejects long pointer-advancing tail-call cycles", () => {
+  // 10-function tail-call ring f0 -> f1 -> ... -> f9 -> f0 (exceeding any small fixed round count):
+  // f0 stores to [rsi], advances rsi += 8, and tail-calls f1; f1..f8 relay to f_{k+1}; f9 returns on
+  // rsi == 0 or tail-calls f0. Without full SCC fixpoint convergence, f0 would falsely keep rsi == scratch+0.
+  const RING_LEN = 10;
+  const main: number[] = [];
+  main.push(0x48, 0x8b, 0x77, 0x28); // mov rsi, [rdi + 40] (scratch + 0)
+  main.push(0x48, 0x8b, 0x07); // mov rax, [rdi] (argc)
+  const callPatchPos: number[] = [];
+  // Make every ring member an authored internal entry by branching on argc in main.
+  for (let k = 0; k < RING_LEN; k++) {
+    main.push(0x48, 0x83, 0xf8, k); // cmp rax, k
+    main.push(0x75, 0x07); // jne +7 (skip call + jmp)
+    callPatchPos.push(main.length);
+    main.push(0xe8, 0, 0, 0, 0); // call f_k
+    main.push(0xeb, 0x00); // jmp exit (patched)
+  }
+  const exitOff = main.length;
+  for (let k = 0; k < RING_LEN; k++) {
+    const jmpExitPos = callPatchPos[k]! + 5;
+    main[jmpExitPos + 1] = exitOff - (jmpExitPos + 2);
+  }
+  main.push(0x31, 0xff); // xor edi, edi
+  main.push(...x64Call(main.length, slotOffset(0)));
+
+  const fnOffsets: number[] = [];
+  const fnJmpPatchPos: number[] = [];
+  const body = [...main];
+  for (let k = 0; k < RING_LEN; k++) {
+    fnOffsets.push(body.length);
+    if (k === 0) {
+      // f0: mov qword [rsi], 1; add rsi, 8; jmp f1
+      body.push(0x48, 0xc7, 0x06, 0x01, 0x00, 0x00, 0x00);
+      body.push(0x48, 0x83, 0xc6, 0x08); // add rsi, 8
+      fnJmpPatchPos.push(body.length);
+      body.push(0xe9, 0, 0, 0, 0); // jmp f1
+    } else if (k < RING_LEN - 1) {
+      // f_k: nop; jmp f_{k+1}
+      body.push(0x90);
+      fnJmpPatchPos.push(body.length);
+      body.push(0xe9, 0, 0, 0, 0);
+    } else {
+      // f9: test rsi, rsi; jz ret; jmp f0; ret
+      body.push(0x48, 0x85, 0xf6);
+      body.push(0x74, 0x05);
+      fnJmpPatchPos.push(body.length);
+      body.push(0xe9, 0, 0, 0, 0); // jmp f0
+      body.push(0xc3);
+    }
+  }
+  for (let k = 0; k < RING_LEN; k++) {
+    const cBytes = x64Call(callPatchPos[k]!, fnOffsets[k]!);
+    for (let i = 0; i < 5; i++) body[callPatchPos[k]! + i] = cBytes[i]!;
+    const nextK = (k + 1) % RING_LEN;
+    const jBytes = x64JmpRel32(fnJmpPatchPos[k]!, fnOffsets[nextK]!);
+    for (let i = 0; i < 5; i++) body[fnJmpPatchPos[k]! + i] = jBytes[i]!;
+  }
+
+  const rRing = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: body,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rRing.ok, false, "10-function pointer-advancing tail-call cycle must be rejected");
+  if (!rRing.ok) {
+    assert.ok(
+      rRing.code === "core-unproved-store" || rRing.code === "core-write-safety-nonconvergent",
+      `unexpected failure code: ${rRing.code}`,
+    );
+  }
+});
+
+test("cross-function branch landing past a certified jump-table guard is rejected fail-closed", () => {
+  // Layout:
+  //   main (0x00): optionally jumps directly into helper's interior past `cmp rsi, 3; ja default`,
+  //                or calls helper cleanly at its entry with index in `rsi`.
+  //   helper:      cmp rsi, 3; ja default; lea rdx, [rip + rodata]; movsxd rax, [rdx + rsi*4]; add rax, rdx; jmp rax
+  const buildCrossFnJt = (bypassKind: "none" | "jmp_past_guard" | "jcc_past_guard"): { bytes: number[]; rodata: number[] } => {
+    const main: number[] = [];
+    main.push(0x48, 0x8b, 0x37); // mov rsi, [rdi] (arbitrary argc in arg reg rsi)
+    let bypassPos = -1;
+    if (bypassKind === "jmp_past_guard") {
+      bypassPos = main.length;
+      main.push(0xe9, 0, 0, 0, 0); // jmp helper_after_guard (patched!)
+    } else if (bypassKind === "jcc_past_guard") {
+      main.push(0x48, 0x85, 0xf6); // test rsi, rsi
+      bypassPos = main.length;
+      main.push(0x0f, 0x85, 0, 0, 0, 0); // jnz helper_after_guard (patched!)
+    }
+    const callHelperPos = main.length;
+    main.push(0xe8, 0, 0, 0, 0); // call helper
+    main.push(0x31, 0xff);
+    main.push(...x64Call(main.length, slotOffset(0)));
+
+    const helperOff = main.length;
+    const helper: number[] = [];
+    helper.push(0x48, 0x83, 0xfe, 0x03); // cmp rsi, 3
+    const jaPos = helper.length;
+    helper.push(0x77, 0x00); // ja default (patched)
+    const afterGuardOff = helperOff + helper.length;
+    const rodataOffFromCore = 0x14000;
+    const leaEnd = helperOff + helper.length + 7;
+    helper.push(0x48, 0x8d, 0x15, ...le32(rodataOffFromCore - leaEnd)); // lea rdx, [rip + disp]
+    helper.push(0x48, 0x63, 0x04, 0xb2); // movsxd rax, dword ptr [rdx + rsi*4]
+    helper.push(0x48, 0x01, 0xd0); // add rax, rdx
+    helper.push(0xff, 0xe0); // jmp rax
+
+    const armOffsets: number[] = [];
+    for (let a = 0; a < 4; a++) {
+      armOffsets.push(helperOff + helper.length);
+      helper.push(0xb8, ...le32(a)); // mov eax, a
+      helper.push(0xc3); // ret
+    }
+    const defaultRel = helper.length;
+    helper[jaPos + 1] = defaultRel - (jaPos + 2);
+    helper.push(0xb8, ...le32(99)); // mov eax, 99
+    helper.push(0xc3); // ret
+
+    const full = [...main, ...helper];
+    const pCall = x64Call(callHelperPos, helperOff);
+    for (let i = 0; i < 5; i++) full[callHelperPos + i] = pCall[i]!;
+    if (bypassKind === "jmp_past_guard") {
+      const pJmp = x64JmpRel32(bypassPos, afterGuardOff);
+      for (let i = 0; i < 5; i++) full[bypassPos + i] = pJmp[i]!;
+    } else if (bypassKind === "jcc_past_guard") {
+      const rel = le32(afterGuardOff - (bypassPos + 6));
+      for (let i = 0; i < 4; i++) full[bypassPos + 2 + i] = rel[i]!;
+    }
+    const rodata: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      rodata.push(...le32(armOffsets[i]! - rodataOffFromCore));
+    }
+    return { bytes: full, rodata };
+  };
+
+  // Positive control: calling helper at its entry passes.
+  const okProg = buildCrossFnJt("none");
+  const rOk = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: okProg.bytes,
+    rodataBytes: okProg.rodata,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+
+  // Negative 1: unconditional `jmp` from main landing past helper's index guard MUST be rejected.
+  const badJmp = buildCrossFnJt("jmp_past_guard");
+  const rBadJmpCore = verifyCore({
+    isa: "x86_64",
+    bytes: badJmp.bytes,
+    rodataBytes: badJmp.rodata,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rBadJmpCore.ok, false, "cross-function jmp past jump-table guard must fail verifyCore");
+  if (!rBadJmpCore.ok) assert.equal(rBadJmpCore.code, "core-indirect-branch-forbidden");
+
+  const rBadJmpWs = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: badJmp.bytes,
+    rodataBytes: badJmp.rodata,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rBadJmpWs.ok, false, "cross-function jmp past jump-table guard must fail verifyWriteSafety");
+  if (!rBadJmpWs.ok) assert.equal(rBadJmpWs.code, "core-indirect-branch-forbidden");
+
+  // Negative 2: conditional `jcc` from main landing past helper's index guard MUST also be rejected.
+  const badJcc = buildCrossFnJt("jcc_past_guard");
+  const rBadJcc = verifyCore({
+    isa: "x86_64",
+    bytes: badJcc.bytes,
+    rodataBytes: badJcc.rodata,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(rBadJcc.ok, false, "cross-function jcc past jump-table guard must fail verifyCore");
+  if (!rBadJcc.ok) assert.equal(rBadJcc.code, "core-indirect-branch-forbidden");
+});
+
+test("AArch64 exclusive stores (stxr/stlxr/stxp/stlxp) do not mark uninitialized stack bytes as initialized", () => {
+  const buildExclusiveInitProg = (storeWord: number): number[] => {
+    const out: number[] = [
+      ...le32(0xd100_43ff), // sub sp, sp, #16 (uninitialized stack [-16, 0))
+      ...le32(0xd280_0542), // mov x2, #42
+      ...le32(0xd280_0563), // mov x3, #43
+      ...le32(storeWord),   // exclusive store to [sp] (may fail without writing!)
+      ...le32(0xf940_03e4), // ldr x4, [sp] (must fail core-uninitialized-read!)
+      ...le32(0x9100_43ff), // add sp, sp, #16
+      ...le32(0xd280_0000), // mov x0, #0
+    ];
+    out.push(...arm64Bl(out.length, slotOffset(0)));
+    return out;
+  };
+
+  // All 4 AArch64 exclusive store variants must fail strictReadSafety with `core-uninitialized-read`:
+  //   stxr  w1, x2, [sp]     = 0xc801_7fe2
+  //   stlxr w1, x2, [sp]     = 0xc801_ffe2
+  //   stxp  w1, x2, x3, [sp] = 0xc821_0fe2
+  //   stlxp w1, x2, x3, [sp] = 0xc821_8fe2
+  for (const [name, word] of [
+    ["stxr", 0xc801_7fe2],
+    ["stlxr", 0xc801_ffe2],
+    ["stxp", 0xc821_0fe2],
+    ["stlxp", 0xc821_8fe2],
+  ] as const) {
+    const r = verifyWriteSafety({
+      isa: "aarch64",
+      bytes: buildExclusiveInitProg(word),
+      allowedHostSlots: ["host_exit"],
+      strictReadSafety: true,
+    });
+    assert.equal(r.ok, false, `${name} to uninitialized stack must not satisfy strictReadSafety`);
+    if (!r.ok) assert.equal(r.code, "core-uninitialized-read", `${name} expected core-uninitialized-read, got ${r.code}: ${r.message}`);
+  }
+
+  // Positive control: plain unconditional `str x2, [sp]` (0xf900_03e2) DOES initialize [sp, sp+8).
+  const rPlain = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: buildExclusiveInitProg(0xf900_03e2),
+    allowedHostSlots: ["host_exit"],
+    strictReadSafety: true,
+  });
+  assert.equal(rPlain.ok, true, rPlain.ok ? "" : rPlain.message);
+});

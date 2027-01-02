@@ -66,7 +66,7 @@ part of the binary that produces them.
 | `edge-out-of-range` | <Num>1</Num> | A direct jump or call target is outside the bytes, or a call is not a direct relative call |
 | `edge-into-trap` | <Num>1</Num> | Control flow reaches a `0xCC` trap byte |
 | `entry-into-interior` | <Num>1</Num> | A call targets an offset the callee does not allow as an entry |
-| `unreachable-instruction` | <Num>1</Num> | A decoded instruction cannot be reached from offset 0 |
+| `unreachable-instruction` | <Num>1</Num> | A non-`nop` decoded instruction cannot be reached from offset 0 |
 | `non-monotone-back-edge` | <Num>1</Num> | A loop cannot be shown to end: its counter has no bounded value, or the analysis does not converge |
 | `stack-imbalance` | <Num>1</Num> | `rsp` or a callee-saved register is not restored on return, a pop has no push, the cumulative stack budget or alignment is broken, or a stack access/call skips an unprobed 4,096-byte OS guard page |
 | `illegal-memory-access` | <Num>1</Num> | A load or store reaches outside the region its pointer was declared over or the bounded stack frame, uses absolute addressing, or names a region no declaration bounds |

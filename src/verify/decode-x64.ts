@@ -172,6 +172,7 @@ function readableInsn(
   if (extras.ctrlReg !== undefined) insn.ctrlReg = extras.ctrlReg;
   if (extras.evexMask !== undefined) insn.evexMask = extras.evexMask;
   if (extras.evexZeroing !== undefined) insn.evexZeroing = extras.evexZeroing;
+  if (extras.evexBroadcast !== undefined) insn.evexBroadcast = extras.evexBroadcast;
 
   if (extras.dstReg !== undefined) insn.dstReg = extras.dstReg;
   if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
@@ -248,13 +249,13 @@ function readableInsn(
  * non-move vector operand require byte alignment only.
  */
 export function requiredAlignForX64Mem(opClass: string, opName: string, width: number): RequiredAlign {
-  if (opName === "vmovdqa64") {
+  if (opName === "vmovdqa64" || opName === "vmovdqa32") {
     if (width === 64) return 64;
     if (width === 32) return 32;
     return 16;
   }
   if (opName === "vmovdqa" || opName === "vmovaps" || opName === "vmovapd") {
-    return width === 32 ? 32 : 16;
+    return width === 64 ? 64 : width === 32 ? 32 : 16;
   }
   if (opName === "movdqa" || opName === "movaps" || opName === "movapd") {
     return 16;
@@ -266,6 +267,9 @@ export function requiredAlignForX64Mem(opClass: string, opName: string, width: n
     return 1;
   }
   if (opClass.startsWith("sse_") && width === 16) {
+    return 16;
+  }
+  if (opClass === "crypto" && !opName.startsWith("v") && width === 16) {
     return 16;
   }
   return 1;
@@ -576,6 +580,7 @@ function decodeSseXmmRm(
   writesDst: boolean,
   hasImm8: boolean,
   flagEffect: FlagEffect,
+  extraReads?: readonly string[],
 ): DecodedInsn | DecodeFailure {
   const memKind: MemAccess["kind"] = rmIsDst ? "write" : "read";
   const op0r = readModRM(cur, pfx, memBytes, memKind);
@@ -601,6 +606,12 @@ function decodeSseXmmRm(
     if (readsDst) reads.push(regXmm);
     if (rmXmm !== null) reads.push(rmXmm);
     if (writesDst) writes.push(regXmm);
+  }
+  if (extraReads !== undefined) {
+    for (let i = 0; i < extraReads.length; i++) {
+      const er = extraReads[i] as string;
+      if (reads.indexOf(er) < 0) reads.push(er);
+    }
   }
   for (const r of memRegs(op0.mem)) {
     const canon = normalizeReg(r);
@@ -980,6 +991,8 @@ type VecState = {
   aaa: number;
   /** EVEX zeroing-masking bit (`P2.7`, `{z}`). */
   zeroing: boolean;
+  /** EVEX broadcast / rounding-control bit (`P2.4`, `EVEX.b`). */
+  broadcast: boolean;
 };
 
 type VecForm = {
@@ -995,6 +1008,14 @@ type VecForm = {
   encoding: string;
   /** The vector length the form requires, or 0 for any. */
   ll: number;
+  /** Element size in bytes (4 or 8) when EVEX embedded memory broadcast `{1toN}` is valid. */
+  bcstElem?: 4 | 8;
+  /** Explicit EVEX compressed-displacement `disp8*N` tuple scale override (e.g. Tuple1 Scalar 4/8 on compress/expand). */
+  tupleDisp?: number;
+  /** Minimum EVEX vector length in bits when 128-bit encoding is architecturally `#UD`. */
+  minLl?: 256;
+  /** True when the EVEX form architecturally forbids opmasking (`aaa !== 0` is `#UD`). */
+  noMask?: boolean;
 };
 
 const VECTOR_FORMS: readonly VecForm[] = [
@@ -1134,6 +1155,15 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 3, opcode: 0x22, pp: 1, w: 0, mnemonic: "vpinsrd", opClass: "avx_shuffle", layout: "vpinsr_gpr", encoding: "vex", ll: 128 },
   { map: 3, opcode: 0x22, pp: 1, w: 1, mnemonic: "vpinsrq", opClass: "avx_shuffle", layout: "vpinsr_gpr", encoding: "vex", ll: 128 },
   { map: 1, opcode: 0x77, pp: 0, w: 0, mnemonic: "vzeroupper", opClass: "avx_vzero", layout: "vzero", encoding: "vex", ll: 128 },
+  // VEX-128 hardware crypto: AVX+AES (`vaes*`) and AVX+PCLMULQDQ (`vpclmulqdq`).
+  // Restricted to `ll: 128` because 256-bit VEX forms require separate VAES/VPCLMULQDQ CPUID bits.
+  { map: 2, opcode: 0xdb, pp: 1, w: -1, mnemonic: "vaesimc", opClass: "crypto", layout: "vec2", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xdc, pp: 1, w: -1, mnemonic: "vaesenc", opClass: "crypto", layout: "vec3", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xdd, pp: 1, w: -1, mnemonic: "vaesenclast", opClass: "crypto", layout: "vec3", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xde, pp: 1, w: -1, mnemonic: "vaesdec", opClass: "crypto", layout: "vec3", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xdf, pp: 1, w: -1, mnemonic: "vaesdeclast", opClass: "crypto", layout: "vec3", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0xdf, pp: 1, w: -1, mnemonic: "vaeskeygenassist", opClass: "crypto", layout: "vec2imm", encoding: "vex", ll: 128 },
+  { map: 3, opcode: 0x44, pp: 1, w: -1, mnemonic: "vpclmulqdq", opClass: "crypto", layout: "vec3imm", encoding: "vex", ll: 128 },
   // AVX / AVX2 floating-point, scalar, shuffle, broadcast, and FMA3 forms (VEX-encoded; refused by integer profiles).
   { map: 1, opcode: 0x10, pp: 0, w: -1, mnemonic: "vmovups", opClass: "avx_fp", layout: "movload", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x11, pp: 0, w: -1, mnemonic: "vmovups", opClass: "avx_fp", layout: "movstore", encoding: "vex", ll: 0 },
@@ -1354,58 +1384,261 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 3, opcode: 0x30, pp: 1, w: 1, mnemonic: "kshiftrw", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
   { map: 3, opcode: 0x32, pp: 1, w: 0, mnemonic: "kshiftlb", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
   { map: 3, opcode: 0x30, pp: 1, w: 0, mnemonic: "kshiftrb", opClass: "kmask", layout: "kshift", encoding: "vex", ll: 128 },
-  // AVX-512F/BW/VL integer forms (EVEX-encoded).
-  { map: 1, opcode: 0xdb, pp: 1, w: 0, mnemonic: "vpandd", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xdf, pp: 1, w: 0, mnemonic: "vpandnd", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xeb, pp: 1, w: 0, mnemonic: "vpord", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xef, pp: 1, w: 0, mnemonic: "vpxord", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xdb, pp: 1, w: 1, mnemonic: "vpandq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xdf, pp: 1, w: 1, mnemonic: "vpandnq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xeb, pp: 1, w: 1, mnemonic: "vporq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xef, pp: 1, w: 1, mnemonic: "vpxorq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0 },
+  // AVX-512F/BW/DQ/VL integer, shuffle, broadcast, move, compare, VBMI, VPOPCNTDQ, BITALG, VNNI, and FP forms (EVEX-encoded).
+  { map: 1, opcode: 0xdb, pp: 1, w: 0, mnemonic: "vpandd", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xdf, pp: 1, w: 0, mnemonic: "vpandnd", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xeb, pp: 1, w: 0, mnemonic: "vpord", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xef, pp: 1, w: 0, mnemonic: "vpxord", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xdb, pp: 1, w: 1, mnemonic: "vpandq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xdf, pp: 1, w: 1, mnemonic: "vpandnq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xeb, pp: 1, w: 1, mnemonic: "vporq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xef, pp: 1, w: 1, mnemonic: "vpxorq", opClass: "evex_bitwise", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 3, opcode: 0x25, pp: 1, w: 0, mnemonic: "vpternlogd", opClass: "evex_bitwise", layout: "vec3imm_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 3, opcode: 0x25, pp: 1, w: 1, mnemonic: "vpternlogq", opClass: "evex_bitwise", layout: "vec3imm_acc", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 1, opcode: 0xfc, pp: 1, w: 0, mnemonic: "vpaddb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0xd4, pp: 1, w: 1, mnemonic: "vpaddq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xfd, pp: 1, w: -1, mnemonic: "vpaddw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xfe, pp: 1, w: 0, mnemonic: "vpaddd", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xd4, pp: 1, w: 1, mnemonic: "vpaddq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 1, opcode: 0xf8, pp: 1, w: 0, mnemonic: "vpsubb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xf9, pp: 1, w: -1, mnemonic: "vpsubw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xfa, pp: 1, w: 0, mnemonic: "vpsubd", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xfb, pp: 1, w: 1, mnemonic: "vpsubq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xec, pp: 1, w: -1, mnemonic: "vpaddsb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xed, pp: 1, w: -1, mnemonic: "vpaddsw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xdc, pp: 1, w: -1, mnemonic: "vpaddusb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xdd, pp: 1, w: -1, mnemonic: "vpaddusw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xe8, pp: 1, w: -1, mnemonic: "vpsubsb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xe9, pp: 1, w: -1, mnemonic: "vpsubsw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xd8, pp: 1, w: -1, mnemonic: "vpsubusb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xd9, pp: 1, w: -1, mnemonic: "vpsubusw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xda, pp: 1, w: 0, mnemonic: "vpminub", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3a, pp: 1, w: -1, mnemonic: "vpminuw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3b, pp: 1, w: 0, mnemonic: "vpminud", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x3b, pp: 1, w: 1, mnemonic: "vpminuq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x38, pp: 1, w: -1, mnemonic: "vpminsb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xea, pp: 1, w: -1, mnemonic: "vpminsw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x39, pp: 1, w: 0, mnemonic: "vpminsd", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x39, pp: 1, w: 1, mnemonic: "vpminsq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 1, opcode: 0xde, pp: 1, w: 0, mnemonic: "vpmaxub", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x40, pp: 1, w: 0, mnemonic: "vpmulld", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x71, pp: 1, w: 0, mnemonic: "vpsrlw", opClass: "evex_shift", layout: "shiftimm", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x72, pp: 1, w: 0, mnemonic: "vpsrld", opClass: "evex_shift", layout: "shiftimm_d", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x73, pp: 1, w: -1, mnemonic: "vpsrldq", opClass: "evex_shift", layout: "shiftimm", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x47, pp: 1, w: 0, mnemonic: "vpsllvd", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3e, pp: 1, w: -1, mnemonic: "vpmaxuw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3f, pp: 1, w: 0, mnemonic: "vpmaxud", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x3f, pp: 1, w: 1, mnemonic: "vpmaxuq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x3c, pp: 1, w: -1, mnemonic: "vpmaxsb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xee, pp: 1, w: -1, mnemonic: "vpmaxsw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x3d, pp: 1, w: 0, mnemonic: "vpmaxsd", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x3d, pp: 1, w: 1, mnemonic: "vpmaxsq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x1c, pp: 1, w: -1, mnemonic: "vpabsb", opClass: "evex_arith", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x1d, pp: 1, w: -1, mnemonic: "vpabsw", opClass: "evex_arith", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x1e, pp: 1, w: 0, mnemonic: "vpabsd", opClass: "evex_arith", layout: "movload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x1f, pp: 1, w: 1, mnemonic: "vpabsq", opClass: "evex_arith", layout: "movload", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xd5, pp: 1, w: -1, mnemonic: "vpmullw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x40, pp: 1, w: 0, mnemonic: "vpmulld", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x40, pp: 1, w: 1, mnemonic: "vpmullq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xf4, pp: 1, w: 1, mnemonic: "vpmuludq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x28, pp: 1, w: 1, mnemonic: "vpmuldq", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xf5, pp: 1, w: -1, mnemonic: "vpmaddwd", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x04, pp: 1, w: -1, mnemonic: "vpmaddubsw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xf6, pp: 1, w: -1, mnemonic: "vpsadbw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0, noMask: true },
+  { map: 1, opcode: 0xe0, pp: 1, w: -1, mnemonic: "vpavgb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xe3, pp: 1, w: -1, mnemonic: "vpavgw", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x71, pp: 1, w: -1, mnemonic: "vpsrlw", opClass: "evex_shift", layout: "shiftimm_evex", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x72, pp: 1, w: -1, mnemonic: "vpsrld", opClass: "evex_shift", layout: "shiftimm_evex", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x73, pp: 1, w: -1, mnemonic: "vpsrldq", opClass: "evex_shift", layout: "shiftimm_evex", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x10, pp: 1, w: 1, mnemonic: "vpsrlvw", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x11, pp: 1, w: 1, mnemonic: "vpsravw", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x12, pp: 1, w: 1, mnemonic: "vpsllvw", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x45, pp: 1, w: 0, mnemonic: "vpsrlvd", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x45, pp: 1, w: 1, mnemonic: "vpsrlvq", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x46, pp: 1, w: 0, mnemonic: "vpsravd", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x46, pp: 1, w: 1, mnemonic: "vpsravq", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x47, pp: 1, w: 0, mnemonic: "vpsllvd", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x47, pp: 1, w: 1, mnemonic: "vpsllvq", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x14, pp: 1, w: 0, mnemonic: "vprorvd", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x14, pp: 1, w: 1, mnemonic: "vprorvq", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x15, pp: 1, w: 0, mnemonic: "vprolvd", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x15, pp: 1, w: 1, mnemonic: "vprolvq", opClass: "evex_shift", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 2, opcode: 0x00, pp: 1, w: 0, mnemonic: "vpshufb", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x70, pp: 1, w: 0, mnemonic: "vpshufd", opClass: "evex_shuffle", layout: "vec2imm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x70, pp: 3, w: -1, mnemonic: "vpshuflw", opClass: "evex_shuffle", layout: "vec2imm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x70, pp: 2, w: -1, mnemonic: "vpshufhw", opClass: "evex_shuffle", layout: "vec2imm", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x0f, pp: 1, w: -1, mnemonic: "vpalignr", opClass: "evex_shuffle", layout: "vec3imm", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x03, pp: 1, w: 0, mnemonic: "valignd", opClass: "evex_shuffle", layout: "vec3imm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 3, opcode: 0x03, pp: 1, w: 1, mnemonic: "valignq", opClass: "evex_shuffle", layout: "vec3imm", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x66, pp: 1, w: 0, mnemonic: "vpblendmb", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x66, pp: 1, w: 1, mnemonic: "vpblendmw", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x64, pp: 1, w: 0, mnemonic: "vpblendmd", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x64, pp: 1, w: 1, mnemonic: "vpblendmq", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x65, pp: 1, w: 0, mnemonic: "vblendmps", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x65, pp: 1, w: 1, mnemonic: "vblendmpd", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xc6, pp: 0, w: 0, mnemonic: "vshufps", opClass: "evex_shuffle", layout: "vec3imm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xc6, pp: 1, w: 1, mnemonic: "vshufpd", opClass: "evex_shuffle", layout: "vec3imm", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x60, pp: 1, w: -1, mnemonic: "vpunpcklbw", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x68, pp: 1, w: -1, mnemonic: "vpunpckhbw", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x61, pp: 1, w: -1, mnemonic: "vpunpcklwd", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x69, pp: 1, w: -1, mnemonic: "vpunpckhwd", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x62, pp: 1, w: 0, mnemonic: "vpunpckldq", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x6a, pp: 1, w: 0, mnemonic: "vpunpckhdq", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x6c, pp: 1, w: 1, mnemonic: "vpunpcklqdq", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x6d, pp: 1, w: 1, mnemonic: "vpunpckhqdq", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x14, pp: 0, w: 0, mnemonic: "vunpcklps", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x15, pp: 0, w: 0, mnemonic: "vunpckhps", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x14, pp: 1, w: 1, mnemonic: "vunpcklpd", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x15, pp: 1, w: 1, mnemonic: "vunpckhpd", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x36, pp: 1, w: 0, mnemonic: "vpermd", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4, minLl: 256 },
+  { map: 2, opcode: 0x16, pp: 1, w: 0, mnemonic: "vpermps", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4, minLl: 256 },
+  { map: 2, opcode: 0x36, pp: 1, w: 1, mnemonic: "vpermq", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8, minLl: 256 },
+  { map: 2, opcode: 0x16, pp: 1, w: 1, mnemonic: "vpermpd", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8, minLl: 256 },
+  { map: 3, opcode: 0x00, pp: 1, w: 1, mnemonic: "vpermq", opClass: "evex_shuffle", layout: "vec2imm", encoding: "evex", ll: 0, bcstElem: 8, minLl: 256 },
+  { map: 3, opcode: 0x01, pp: 1, w: 1, mnemonic: "vpermpd", opClass: "evex_shuffle", layout: "vec2imm", encoding: "evex", ll: 0, bcstElem: 8, minLl: 256 },
+  { map: 2, opcode: 0x8d, pp: 1, w: 1, mnemonic: "vpermw", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x75, pp: 1, w: 1, mnemonic: "vpermi2w", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x76, pp: 1, w: 0, mnemonic: "vpermi2d", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x76, pp: 1, w: 1, mnemonic: "vpermi2q", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x77, pp: 1, w: 0, mnemonic: "vpermi2ps", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x77, pp: 1, w: 1, mnemonic: "vpermi2pd", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x7d, pp: 1, w: 1, mnemonic: "vpermt2w", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x7e, pp: 1, w: 0, mnemonic: "vpermt2d", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x7e, pp: 1, w: 1, mnemonic: "vpermt2q", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x7f, pp: 1, w: 0, mnemonic: "vpermt2ps", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x7f, pp: 1, w: 1, mnemonic: "vpermt2pd", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  // AVX-512 VBMI (`+vbmi`), VPOPCNTDQ (`+vpopcntdq`), and BITALG (`+bitalg`) forms.
+  { map: 2, opcode: 0x8d, pp: 1, w: 0, mnemonic: "vpermb", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x75, pp: 1, w: 0, mnemonic: "vpermi2b", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x7d, pp: 1, w: 0, mnemonic: "vpermt2b", opClass: "evex_shuffle", layout: "vec3_acc", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x55, pp: 1, w: 0, mnemonic: "vpopcntd", opClass: "evex_arith", layout: "movload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x55, pp: 1, w: 1, mnemonic: "vpopcntq", opClass: "evex_arith", layout: "movload", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x54, pp: 1, w: 0, mnemonic: "vpopcntb", opClass: "evex_arith", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x54, pp: 1, w: 1, mnemonic: "vpopcntw", opClass: "evex_arith", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x8f, pp: 1, w: 0, mnemonic: "vpshufbitqmb", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  // EVEX broadcasts & moves / compress / expand.
   { map: 2, opcode: 0x33, pp: 1, w: 0, mnemonic: "vpmovzxwd", opClass: "evex_mov", layout: "pmovzxwd", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x78, pp: 1, w: 0, mnemonic: "vpbroadcastb", opClass: "evex_broadcast", layout: "bcast8", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x7a, pp: 1, w: 0, mnemonic: "vpbroadcastb", opClass: "evex_broadcast", layout: "bcast_gpr8", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x79, pp: 1, w: 0, mnemonic: "vpbroadcastw", opClass: "evex_broadcast", layout: "bcast16", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x7b, pp: 1, w: 0, mnemonic: "vpbroadcastw", opClass: "evex_broadcast", layout: "bcast_gpr16", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x7c, pp: 1, w: 0, mnemonic: "vpbroadcastd", opClass: "evex_broadcast", layout: "bcast_gpr32", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x7c, pp: 1, w: 1, mnemonic: "vpbroadcastq", opClass: "evex_broadcast", layout: "bcast_gpr64", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x58, pp: 1, w: 0, mnemonic: "vpbroadcastd", opClass: "evex_broadcast", layout: "bcast32", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x59, pp: 1, w: 1, mnemonic: "vpbroadcastq", opClass: "evex_broadcast", layout: "bcast64", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti32x4", opClass: "evex_broadcast", layout: "bcast128", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x18, pp: 1, w: 0, mnemonic: "vbroadcastss", opClass: "evex_broadcast", layout: "bcast32", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x19, pp: 1, w: 1, mnemonic: "vbroadcastsd", opClass: "evex_broadcast", layout: "bcast64", encoding: "evex", ll: 0, minLl: 256 },
+  { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti32x4", opClass: "evex_broadcast", layout: "bcast128", encoding: "evex", ll: 0, minLl: 256 },
+  { map: 2, opcode: 0x1a, pp: 1, w: 0, mnemonic: "vbroadcastf32x4", opClass: "evex_broadcast", layout: "bcast128", encoding: "evex", ll: 0, minLl: 256 },
   { map: 1, opcode: 0x6f, pp: 3, w: 0, mnemonic: "vmovdqu8", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 3, w: 0, mnemonic: "vmovdqu8", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x6f, pp: 3, w: 1, mnemonic: "vmovdqu16", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x7f, pp: 3, w: 1, mnemonic: "vmovdqu16", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 2, w: 0, mnemonic: "vmovdqu32", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 2, w: 0, mnemonic: "vmovdqu32", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 2, w: 1, mnemonic: "vmovdqu64", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 2, w: 1, mnemonic: "vmovdqu64", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x6f, pp: 1, w: 0, mnemonic: "vmovdqa32", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x7f, pp: 1, w: 0, mnemonic: "vmovdqa32", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 1, w: 1, mnemonic: "vmovdqa64", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 1, w: 1, mnemonic: "vmovdqa64", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x10, pp: 0, w: 0, mnemonic: "vmovups", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x11, pp: 0, w: 0, mnemonic: "vmovups", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x10, pp: 1, w: 1, mnemonic: "vmovupd", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x11, pp: 1, w: 1, mnemonic: "vmovupd", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x28, pp: 0, w: 0, mnemonic: "vmovaps", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x29, pp: 0, w: 0, mnemonic: "vmovaps", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x28, pp: 1, w: 1, mnemonic: "vmovapd", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x29, pp: 1, w: 1, mnemonic: "vmovapd", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x8b, pp: 1, w: 0, mnemonic: "vpcompressd", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0, tupleDisp: 4 },
+  { map: 2, opcode: 0x8b, pp: 1, w: 1, mnemonic: "vpcompressq", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0, tupleDisp: 8 },
+  { map: 2, opcode: 0x89, pp: 1, w: 0, mnemonic: "vpexpandd", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0, tupleDisp: 4 },
+  { map: 2, opcode: 0x89, pp: 1, w: 1, mnemonic: "vpexpandq", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0, tupleDisp: 8 },
+  { map: 2, opcode: 0x8a, pp: 1, w: 0, mnemonic: "vcompressps", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0, tupleDisp: 4 },
+  { map: 2, opcode: 0x8a, pp: 1, w: 1, mnemonic: "vcompresspd", opClass: "evex_mov", layout: "movstore", encoding: "evex", ll: 0, tupleDisp: 8 },
+  { map: 2, opcode: 0x88, pp: 1, w: 0, mnemonic: "vexpandps", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0, tupleDisp: 4 },
+  { map: 2, opcode: 0x88, pp: 1, w: 1, mnemonic: "vexpandpd", opClass: "evex_mov", layout: "movload", encoding: "evex", ll: 0, tupleDisp: 8 },
+  // EVEX compare-to-mask & mov-to-mask.
   { map: 1, opcode: 0x74, pp: 1, w: 0, mnemonic: "vpcmpeqb", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x75, pp: 1, w: -1, mnemonic: "vpcmpeqw", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x76, pp: 1, w: 0, mnemonic: "vpcmpeqd", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x29, pp: 1, w: 1, mnemonic: "vpcmpeqq", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 1, opcode: 0x64, pp: 1, w: 0, mnemonic: "vpcmpgtb", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x65, pp: 1, w: -1, mnemonic: "vpcmpgtw", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x66, pp: 1, w: 0, mnemonic: "vpcmpgtd", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x37, pp: 1, w: 1, mnemonic: "vpcmpgtq", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 2, opcode: 0x26, pp: 1, w: 0, mnemonic: "vptestmb", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x26, pp: 1, w: 1, mnemonic: "vptestmw", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x26, pp: 2, w: 0, mnemonic: "vptestnmb", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x27, pp: 1, w: 0, mnemonic: "vptestmd", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0x27, pp: 1, w: 1, mnemonic: "vptestmq", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x26, pp: 2, w: 1, mnemonic: "vptestnmw", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x27, pp: 1, w: 0, mnemonic: "vptestmd", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x27, pp: 1, w: 1, mnemonic: "vptestmq", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x27, pp: 2, w: 0, mnemonic: "vptestnmd", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x27, pp: 2, w: 1, mnemonic: "vptestnmq", opClass: "evex_cmp", layout: "cmp_to_mask_noimm", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 3, opcode: 0x3f, pp: 1, w: 0, mnemonic: "vpcmpb", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0 },
   { map: 3, opcode: 0x3e, pp: 1, w: 0, mnemonic: "vpcmpub", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x3f, pp: 1, w: 1, mnemonic: "vpcmpw", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x3e, pp: 1, w: 1, mnemonic: "vpcmpuw", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x1f, pp: 1, w: 0, mnemonic: "vpcmpd", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 3, opcode: 0x1e, pp: 1, w: 0, mnemonic: "vpcmpud", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 3, opcode: 0x1f, pp: 1, w: 1, mnemonic: "vpcmpq", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 3, opcode: 0x1e, pp: 1, w: 1, mnemonic: "vpcmpuq", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0xc2, pp: 0, w: 0, mnemonic: "vcmpps", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0xc2, pp: 1, w: 1, mnemonic: "vcmppd", opClass: "evex_cmp", layout: "cmp_to_mask", encoding: "evex", ll: 0, bcstElem: 8 },
   { map: 2, opcode: 0x29, pp: 2, w: 0, mnemonic: "vpmovb2m", opClass: "evex_movmask", layout: "mov_to_mask", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x29, pp: 2, w: 1, mnemonic: "vpmovw2m", opClass: "evex_movmask", layout: "mov_to_mask", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x39, pp: 2, w: 0, mnemonic: "vpmovd2m", opClass: "evex_movmask", layout: "mov_to_mask", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x39, pp: 2, w: 1, mnemonic: "vpmovq2m", opClass: "evex_movmask", layout: "mov_to_mask", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x90, pp: 1, w: 0, mnemonic: "vpgatherdd", opClass: "evex_gather", layout: "gather_dd", encoding: "evex", ll: 0 },
-  // AVX-512 VNNI & FP32/FP16 kernel forms (EVEX-encoded).
-  { map: 2, opcode: 0x50, pp: 1, w: 0, mnemonic: "vpdpbusd", opClass: "evex_arith", layout: "vec3_acc", encoding: "evex", ll: 0 },
+  // AVX-512 VNNI & FP32/FP64/FP16 kernel forms (EVEX-encoded).
+  { map: 2, opcode: 0x50, pp: 1, w: 0, mnemonic: "vpdpbusd", opClass: "evex_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
   { map: 2, opcode: 0x13, pp: 1, w: 0, mnemonic: "vcvtph2ps", opClass: "evex_cvt", layout: "pmovzxwd", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x5b, pp: 0, w: 0, mnemonic: "vcvtdq2ps", opClass: "evex_cvt", layout: "movload", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x59, pp: 0, w: 0, mnemonic: "vmulps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 2, opcode: 0xb8, pp: 1, w: 0, mnemonic: "vfmadd231ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x5b, pp: 0, w: 0, mnemonic: "vcvtdq2ps", opClass: "evex_cvt", layout: "movload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5b, pp: 1, w: 0, mnemonic: "vcvtps2dq", opClass: "evex_cvt", layout: "movload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5b, pp: 2, w: 0, mnemonic: "vcvttps2dq", opClass: "evex_cvt", layout: "movload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x7a, pp: 3, w: 0, mnemonic: "vcvtudq2ps", opClass: "evex_cvt", layout: "movload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x79, pp: 0, w: 0, mnemonic: "vcvtps2udq", opClass: "evex_cvt", layout: "movload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x78, pp: 0, w: 0, mnemonic: "vcvttps2udq", opClass: "evex_cvt", layout: "movload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x54, pp: 0, w: 0, mnemonic: "vandps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x54, pp: 1, w: 1, mnemonic: "vandpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x55, pp: 0, w: 0, mnemonic: "vandnps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x55, pp: 1, w: 1, mnemonic: "vandnpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x56, pp: 0, w: 0, mnemonic: "vorps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x56, pp: 1, w: 1, mnemonic: "vorpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x57, pp: 0, w: 0, mnemonic: "vxorps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x57, pp: 1, w: 1, mnemonic: "vxorpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x58, pp: 0, w: 0, mnemonic: "vaddps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x58, pp: 1, w: 1, mnemonic: "vaddpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x5c, pp: 0, w: 0, mnemonic: "vsubps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5c, pp: 1, w: 1, mnemonic: "vsubpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x59, pp: 0, w: 0, mnemonic: "vmulps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x59, pp: 1, w: 1, mnemonic: "vmulpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x5e, pp: 0, w: 0, mnemonic: "vdivps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5e, pp: 1, w: 1, mnemonic: "vdivpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x5d, pp: 0, w: 0, mnemonic: "vminps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5d, pp: 1, w: 1, mnemonic: "vminpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x5f, pp: 0, w: 0, mnemonic: "vmaxps", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x5f, pp: 1, w: 1, mnemonic: "vmaxpd", opClass: "evex_fp_arith", layout: "vec3", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 1, opcode: 0x51, pp: 0, w: 0, mnemonic: "vsqrtps", opClass: "evex_fp_arith", layout: "movload", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 1, opcode: 0x51, pp: 1, w: 1, mnemonic: "vsqrtpd", opClass: "evex_fp_arith", layout: "movload", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x98, pp: 1, w: 0, mnemonic: "vfmadd132ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x98, pp: 1, w: 1, mnemonic: "vfmadd132pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xa8, pp: 1, w: 0, mnemonic: "vfmadd213ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xa8, pp: 1, w: 1, mnemonic: "vfmadd213pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xb8, pp: 1, w: 0, mnemonic: "vfmadd231ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xb8, pp: 1, w: 1, mnemonic: "vfmadd231pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x9a, pp: 1, w: 0, mnemonic: "vfmsub132ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x9a, pp: 1, w: 1, mnemonic: "vfmsub132pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xaa, pp: 1, w: 0, mnemonic: "vfmsub213ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xaa, pp: 1, w: 1, mnemonic: "vfmsub213pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xba, pp: 1, w: 0, mnemonic: "vfmsub231ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xba, pp: 1, w: 1, mnemonic: "vfmsub231pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x9c, pp: 1, w: 0, mnemonic: "vfnmadd132ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x9c, pp: 1, w: 1, mnemonic: "vfnmadd132pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xac, pp: 1, w: 0, mnemonic: "vfnmadd213ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xac, pp: 1, w: 1, mnemonic: "vfnmadd213pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xbc, pp: 1, w: 0, mnemonic: "vfnmadd231ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xbc, pp: 1, w: 1, mnemonic: "vfnmadd231pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0x9e, pp: 1, w: 0, mnemonic: "vfnmsub132ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0x9e, pp: 1, w: 1, mnemonic: "vfnmsub132pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xae, pp: 1, w: 0, mnemonic: "vfnmsub213ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xae, pp: 1, w: 1, mnemonic: "vfnmsub213pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
+  { map: 2, opcode: 0xbe, pp: 1, w: 0, mnemonic: "vfnmsub231ps", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 4 },
+  { map: 2, opcode: 0xbe, pp: 1, w: 1, mnemonic: "vfnmsub231pd", opClass: "evex_fp_arith", layout: "vec3_acc", encoding: "evex", ll: 0, bcstElem: 8 },
 ];
 
 /** The legacy or vector register named by a VEX or EVEX ModRM field. */
@@ -1793,6 +2026,7 @@ function decodeVectorForm(
     if (form.encoding === "vex" && st.evex) continue;
     if (form.encoding === "evex" && !st.evex) continue;
     if (form.ll !== 0 && form.ll !== st.ll) continue;
+    if (form.minLl !== undefined && st.ll < form.minLl) continue;
     chosen = form;
     break;
   }
@@ -1824,40 +2058,52 @@ function decodeVectorLayout(
   // EVEX masking and zeroing rules (Intel SDM Vol. 2A/2B):
   //   - `z == 1` with `aaa == 0` is `#UD` (already refused in `decodeEvex`).
   //   - `z == 1` is `#UD` on memory-destination stores, compare-to-mask, and gathers.
-  //   - `vpsrldq` and `vpmovb2m` (`mov_to_mask`) take no opmask (`aaa == 0`, `z == 0` required; `#UD` otherwise).
+  //   - `vpsadbw`, `vpsrldq`, `vpslldq`, and `vpmov*2m` (`mov_to_mask`) take no opmask (`aaa == 0`, `z == 0`).
   const allowsMask =
-    name !== "vpsrldq" &&
+    form.noMask !== true &&
     (layout === "vec3" ||
       layout === "vec3_acc" ||
+      layout === "vec2imm" ||
+      layout === "vec3imm" ||
+      layout === "vec3imm_acc" ||
       layout === "movload" ||
       layout === "movstore" ||
       layout === "shiftimm" ||
       layout === "shiftimm_d" ||
+      layout === "shiftimm_evex" ||
       layout === "pmovzxwd" ||
       layout === "bcast8" ||
+      layout === "bcast16" ||
       layout === "bcast32" ||
       layout === "bcast64" ||
       layout === "bcast128" ||
       layout === "bcast_gpr8" ||
+      layout === "bcast_gpr16" ||
       layout === "bcast_gpr32" ||
       layout === "bcast_gpr64" ||
       layout === "cmp_to_mask" ||
       layout === "cmp_to_mask_noimm" ||
       layout === "gather_dd");
   const allowsZeroing =
-    name !== "vpsrldq" &&
+    form.noMask !== true &&
     (layout === "vec3" ||
       layout === "vec3_acc" ||
+      layout === "vec2imm" ||
+      layout === "vec3imm" ||
+      layout === "vec3imm_acc" ||
       layout === "movload" ||
       layout === "movstore" ||
       layout === "shiftimm" ||
       layout === "shiftimm_d" ||
+      layout === "shiftimm_evex" ||
       layout === "pmovzxwd" ||
       layout === "bcast8" ||
+      layout === "bcast16" ||
       layout === "bcast32" ||
       layout === "bcast64" ||
       layout === "bcast128" ||
       layout === "bcast_gpr8" ||
+      layout === "bcast_gpr16" ||
       layout === "bcast_gpr32" ||
       layout === "bcast_gpr64");
   if (st.evex && st.aaa !== 0 && !allowsMask) {
@@ -1866,11 +2112,44 @@ function decodeVectorLayout(
   if (st.evex && st.zeroing && !allowsZeroing) {
     return failure("opcode-not-allowed", offset, cur.bytes, `a zero-masked ${name} is architecturally undefined`);
   }
+  const layoutMayBroadcast =
+    layout === "vec3" ||
+    layout === "vec3_acc" ||
+    layout === "vec2imm" ||
+    layout === "vec3imm" ||
+    layout === "vec3imm_acc" ||
+    layout === "shiftimm_evex" ||
+    layout === "movload" ||
+    layout === "cmp_to_mask" ||
+    layout === "cmp_to_mask_noimm";
+  if (st.evex && st.broadcast && !layoutMayBroadcast) {
+    return failure("opcode-not-allowed", offset, cur.bytes, `${name} does not support EVEX broadcast`);
+  }
   const evexMaskVal: number | undefined = st.evex && st.aaa !== 0 ? st.aaa : undefined;
   const evexZeroingVal: boolean | undefined = st.evex && st.zeroing ? true : undefined;
 
   const evexRegIdx = (reg: number): number => reg | (st.evex && st.rexR2 ? 16 : 0);
   const evexRmIdx = (rm: number, mod: number): number => rm | (st.evex && st.rexX && mod === 3 ? 16 : 0);
+
+  const resolveMemSpec = (
+    opLabel: string,
+    bcstElem: 4 | 8 | undefined,
+    defaultTupleBytes: number,
+  ): { ok: true; width: number; dispScale: number; broadcast: boolean } | DecodeFailure => {
+    if (st.evex && st.broadcast) {
+      if (bcstElem === undefined) {
+        return failure("opcode-not-allowed", offset, cur.bytes, `${opLabel} does not support EVEX broadcast`);
+      }
+      if (!need(cur, 1)) {
+        return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
+      }
+      if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
+        return failure("opcode-not-allowed", offset, cur.bytes, `EVEX broadcast on ${opLabel} requires a memory operand`);
+      }
+      return { ok: true, width: bcstElem, dispScale: bcstElem, broadcast: true };
+    }
+    return { ok: true, width: memBytes, dispScale: tupleScale(st, defaultTupleBytes), broadcast: false };
+  };
 
   if (layout === "vzero") {
     if (st.vvvv !== 0 || st.pp !== 0) {
@@ -1883,7 +2162,9 @@ function decodeVectorLayout(
   }
 
   if (layout === "vec3" || layout === "vec3_acc") {
-    const op0r = readModRM(cur, p, memBytes, "read", tupleScale(st, memBytes));
+    const ms = resolveMemSpec(name, form.bcstElem, form.tupleDisp !== undefined ? form.tupleDisp : memBytes);
+    if (ms.ok === false) return ms;
+    const op0r = readModRM(cur, p, ms.width, "read", ms.dispScale);
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
     const dst = vecReg(evexRegIdx(op0.reg), ll);
@@ -1911,6 +2192,7 @@ function decodeVectorLayout(
       memAccess: op0.mem === null ? [] : [op0.mem],
       evexMask: evexMaskVal,
       evexZeroing: evexZeroingVal,
+      evexBroadcast: ms.broadcast ? true : undefined,
     });
   }
 
@@ -1941,15 +2223,21 @@ function decodeVectorLayout(
     if (st.vvvv !== 0) {
       return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
     }
-    const op0r = readModRM(cur, p, memBytes, "read");
+    const ms = resolveMemSpec(name, form.bcstElem, form.tupleDisp !== undefined ? form.tupleDisp : memBytes);
+    if (ms.ok === false) return ms;
+    const op0r = readModRM(cur, p, ms.width, "read", ms.dispScale);
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
     const imm = readImm(cur, 1, false);
     if (typeof imm !== "number") return imm;
-    const dst = vecReg(op0.reg, ll);
-    const src = op0.mod === 3 ? vecReg(op0.rm, ll) : null;
+    const dst = vecReg(evexRegIdx(op0.reg), ll);
+    const src = op0.mod === 3 ? vecReg(evexRmIdx(op0.rm, op0.mod), ll) : null;
     const reads: string[] = [];
     if (src !== null) reads.push(src);
+    if (st.evex && st.aaa !== 0) {
+      reads.push(maskName(st.aaa));
+      if (!st.zeroing) reads.push(dst);
+    }
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, opClass, {
       opName: name,
@@ -1962,19 +2250,31 @@ function decodeVectorLayout(
       immediate: imm,
       immediateU32: imm,
       memAccess: op0.mem === null ? [] : [op0.mem],
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
+      evexBroadcast: ms.broadcast ? true : undefined,
     });
   }
 
-  if (layout === "vec3imm") {
-    const op0r = readModRM(cur, p, memBytes, "read");
+  if (layout === "vec3imm" || layout === "vec3imm_acc") {
+    const ms = resolveMemSpec(name, form.bcstElem, form.tupleDisp !== undefined ? form.tupleDisp : memBytes);
+    if (ms.ok === false) return ms;
+    const op0r = readModRM(cur, p, ms.width, "read", ms.dispScale);
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
     const imm = readImm(cur, 1, false);
     if (typeof imm !== "number") return imm;
-    const dst = vecReg(op0.reg, ll);
+    const dst = vecReg(evexRegIdx(op0.reg), ll);
     const src1 = vecReg(st.vvvv, ll);
-    const src2 = op0.mod === 3 ? vecReg(op0.rm, ll) : null;
+    const src2 = op0.mod === 3 ? vecReg(evexRmIdx(op0.rm, op0.mod), ll) : null;
     const reads: string[] = [src1];
+    if (layout === "vec3imm_acc") {
+      reads.push(dst);
+    }
+    if (st.evex && st.aaa !== 0) {
+      reads.push(maskName(st.aaa));
+      if (!st.zeroing && layout !== "vec3imm_acc") reads.push(dst);
+    }
     if (src2 !== null) reads.push(src2);
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, opClass, {
@@ -1989,6 +2289,9 @@ function decodeVectorLayout(
       immediate: imm,
       immediateU32: imm,
       memAccess: op0.mem === null ? [] : [op0.mem],
+      evexMask: evexMaskVal,
+      evexZeroing: evexZeroingVal,
+      evexBroadcast: ms.broadcast ? true : undefined,
     });
   }
 
@@ -2045,13 +2348,58 @@ function decodeVectorLayout(
     });
   }
 
-  if (layout === "shiftimm" || layout === "shiftimm_d" || layout === "shiftimm_vex") {
-    const op0r = readModRM(cur, p, memBytes, "read");
-    if (op0r.ok === false) return op0r;
-    const op0 = op0r.op;
-    const grp = op0.reg & 7;
+  if (layout === "shiftimm" || layout === "shiftimm_d" || layout === "shiftimm_vex" || layout === "shiftimm_evex") {
+    if (!need(cur, 1)) {
+      return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
+    }
+    const peekModrm = cur.bytes[cur.pos] as number;
+    const grp = (peekModrm >> 3) & 7;
     let shiftName = name;
-    if (layout === "shiftimm_vex") {
+    let shiftBcstElem: 4 | 8 | undefined = undefined;
+    let shiftAllowsMask = true;
+    if (layout === "shiftimm_evex") {
+      if (form.opcode === 0x71) {
+        if (grp === 2) shiftName = "vpsrlw";
+        else if (grp === 4) shiftName = "vpsraw";
+        else if (grp === 6) shiftName = "vpsllw";
+        else return failure("opcode-not-allowed", offset, cur.bytes, `group-12 /${grp} is not a form this decoder knows`);
+      } else if (form.opcode === 0x72) {
+        if (!st.w) {
+          shiftBcstElem = 4;
+          if (grp === 0) shiftName = "vprord";
+          else if (grp === 1) shiftName = "vprold";
+          else if (grp === 2) shiftName = "vpsrld";
+          else if (grp === 4) shiftName = "vpsrad";
+          else if (grp === 6) shiftName = "vpslld";
+          else return failure("opcode-not-allowed", offset, cur.bytes, `group-13 /${grp} is not a form this decoder knows`);
+        } else {
+          shiftBcstElem = 8;
+          if (grp === 0) shiftName = "vprorq";
+          else if (grp === 1) shiftName = "vprolq";
+          else if (grp === 4) shiftName = "vpsraq";
+          else return failure("opcode-not-allowed", offset, cur.bytes, `group-13 /${grp} with EVEX.W=1 is not a form this decoder knows`);
+        }
+      } else {
+        if (grp === 3) {
+          shiftName = "vpsrldq";
+          shiftAllowsMask = false;
+        } else if (grp === 7) {
+          shiftName = "vpslldq";
+          shiftAllowsMask = false;
+        } else if (grp === 2 && st.w) {
+          shiftName = "vpsrlq";
+          shiftBcstElem = 8;
+        } else if (grp === 6 && st.w) {
+          shiftName = "vpsllq";
+          shiftBcstElem = 8;
+        } else {
+          return failure("opcode-not-allowed", offset, cur.bytes, `group-14 /${grp} is not a form this decoder knows`);
+        }
+      }
+      if (!shiftAllowsMask && (st.aaa !== 0 || st.zeroing)) {
+        return failure("opcode-not-allowed", offset, cur.bytes, `a masked ${shiftName} is architecturally undefined`);
+      }
+    } else if (layout === "shiftimm_vex") {
       if (form.opcode === 0x71) {
         if (grp === 2) shiftName = "vpsrlw";
         else if (grp === 4) shiftName = "vpsraw";
@@ -2081,18 +2429,25 @@ function decodeVectorLayout(
         return failure("opcode-not-allowed", offset, cur.bytes, `group-12 /${grp} is not a form this decoder knows`);
       }
     }
-    if (op0.mod !== 3) {
+    const ms = resolveMemSpec(shiftName, shiftBcstElem, memBytes);
+    if (ms.ok === false) return ms;
+    const op0r = readModRM(cur, p, ms.width, "read", ms.dispScale);
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    if (!st.evex && op0.mod !== 3) {
       return failure("opcode-not-allowed", offset, cur.bytes, `${shiftName} by an immediate requires a register source`);
     }
     const imm = readImm(cur, 1, false);
     if (typeof imm !== "number") return imm;
     const dst = vecReg(st.vvvv, ll);
-    const src = vecReg(evexRmIdx(op0.rm, op0.mod), ll);
-    const reads: string[] = [src];
+    const src = op0.mod === 3 ? vecReg(evexRmIdx(op0.rm, op0.mod), ll) : null;
+    const reads: string[] = [];
+    if (src !== null) reads.push(src);
     if (st.evex && st.aaa !== 0) {
       reads.push(maskName(st.aaa));
       if (!st.zeroing) reads.push(dst);
     }
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, opClass, {
       opName: shiftName,
       dstReg: dst,
@@ -2103,8 +2458,10 @@ function decodeVectorLayout(
       writesRegs: [dst],
       immediate: imm,
       immediateU32: imm,
+      memAccess: op0.mem === null ? [] : [op0.mem],
       evexMask: evexMaskVal,
       evexZeroing: evexZeroingVal,
+      evexBroadcast: ms.broadcast ? true : undefined,
     });
   }
 
@@ -2578,7 +2935,12 @@ function decodeVectorLayout(
     if (st.vvvv !== 0) {
       return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
     }
-    const op0r = readModRM(cur, p, memBytes, store ? "write" : "read", tupleScale(st, memBytes));
+    const defaultTuple = form.tupleDisp !== undefined ? form.tupleDisp : memBytes;
+    const ms = store
+      ? { ok: true as const, width: memBytes, dispScale: tupleScale(st, defaultTuple), broadcast: false }
+      : resolveMemSpec(name, form.bcstElem, defaultTuple);
+    if (ms.ok === false) return ms;
+    const op0r = readModRM(cur, p, ms.width, store ? "write" : "read", ms.dispScale);
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
     if (store && op0.mod !== 3 && st.evex && st.zeroing) {
@@ -2606,6 +2968,7 @@ function decodeVectorLayout(
       memAccess: op0.mem === null ? [] : [op0.mem],
       evexMask: evexMaskVal,
       evexZeroing: evexZeroingVal,
+      evexBroadcast: ms.broadcast ? true : undefined,
     });
   }
 
@@ -2696,7 +3059,7 @@ function decodeVectorLayout(
     });
   }
 
-  if (layout === "bcast_gpr8" || layout === "bcast_gpr32" || layout === "bcast_gpr64") {
+  if (layout === "bcast_gpr8" || layout === "bcast_gpr16" || layout === "bcast_gpr32" || layout === "bcast_gpr64") {
     if (!need(cur, 1)) return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
     if (((cur.bytes[cur.pos] as number) >> 6) !== 3) {
       return failure("opcode-not-allowed", offset, cur.bytes, `${name} from GPR requires a register source`);
@@ -3090,7 +3453,9 @@ function decodeVectorLayout(
   }
 
   if (layout === "cmp_to_mask" || layout === "cmp_to_mask_noimm") {
-    const op0r = readModRM(cur, p, memBytes, "read", tupleScale(st, memBytes));
+    const ms = resolveMemSpec(name, form.bcstElem, form.tupleDisp !== undefined ? form.tupleDisp : memBytes);
+    if (ms.ok === false) return ms;
+    const op0r = readModRM(cur, p, ms.width, "read", ms.dispScale);
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
     if ((op0.reg & 7) !== op0.reg || st.rexR2) {
@@ -3123,11 +3488,15 @@ function decodeVectorLayout(
       memAccess: op0.mem === null ? [] : [op0.mem],
       evexMask: evexMaskVal,
       evexZeroing: evexZeroingVal,
+      evexBroadcast: ms.broadcast ? true : undefined,
     });
   }
 
   if (layout === "mov_to_mask") {
-    // vpmovb2m names a vector register as its source. It has no memory form.
+    // vpmov*2m names a vector register as its source and carries no vvvv operand.
+    if (st.vvvv !== 0) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
+    }
     if (!need(cur, 1)) {
       return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
     }
@@ -3179,6 +3548,7 @@ function decodeVex2(cur: Cursor, offset: number): DecodedInsn | DecodeFailure {
     evex: false,
     aaa: 0,
     zeroing: false,
+    broadcast: false,
   };
   return decodeVectorForm(cur, offset, st);
 }
@@ -3207,6 +3577,7 @@ function decodeVex3(cur: Cursor, offset: number): DecodedInsn | DecodeFailure {
     evex: false,
     aaa: 0,
     zeroing: false,
+    broadcast: false,
   };
   return decodeVectorForm(cur, offset, st);
 }
@@ -3233,9 +3604,7 @@ function decodeEvex(cur: Cursor, offset: number): DecodedInsn | DecodeFailure {
   if (llField === 3) {
     return failure("opcode-not-allowed", offset, cur.bytes, "the EVEX rounding vector length is not a form this decoder knows");
   }
-  if (((p2 >> 4) & 1) !== 0) {
-    return failure("opcode-not-allowed", offset, cur.bytes, "an EVEX broadcast or rounding operand is not a form this decoder knows");
-  }
+  const broadcast = ((p2 >> 4) & 1) !== 0;
   const aaa = p2 & 7;
   const zeroing = ((p2 >> 7) & 1) !== 0;
   if (zeroing && aaa === 0) {
@@ -3256,6 +3625,7 @@ function decodeEvex(cur: Cursor, offset: number): DecodedInsn | DecodeFailure {
     evex: true,
     aaa,
     zeroing,
+    broadcast,
   };
   return decodeVectorForm(cur, offset, st);
 }
@@ -3401,6 +3771,21 @@ function decodeThreeByteMap(
     if (op3 === 0x3f) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxud", 16, false, true, true, false, "none");
     if (op3 === 0x40) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmulld", 16, false, true, true, false, "none");
     if (op3 === 0x41) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phminposuw", 16, false, false, true, false, "none");
+    // AES-NI (`66 0F 38 DB..DF`)
+    if (op3 === 0xdb) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesimc", 16, false, false, true, false, "none");
+    if (op3 === 0xdc) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesenc", 16, false, true, true, false, "none");
+    if (op3 === 0xdd) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesenclast", 16, false, true, true, false, "none");
+    if (op3 === 0xde) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesdec", 16, false, true, true, false, "none");
+    if (op3 === 0xdf) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aesdeclast", 16, false, true, true, false, "none");
+  }
+  if (!pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
+    // SHA-NI (`NP 0F 38 C8..CD`); `sha256rnds2` implicitly reads `xmm0` for round message words.
+    if (op3 === 0xc8) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha1nexte", 16, false, true, true, false, "none");
+    if (op3 === 0xc9) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha1msg1", 16, false, true, true, false, "none");
+    if (op3 === 0xca) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha1msg2", 16, false, true, true, false, "none");
+    if (op3 === 0xcb) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha256rnds2", 16, false, true, true, false, "none", ["xmm0"]);
+    if (op3 === 0xcc) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha256msg1", 16, false, true, true, false, "none");
+    if (op3 === 0xcd) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha256msg2", 16, false, true, true, false, "none");
   }
   return failure(
     "undecodable",
@@ -3411,7 +3796,7 @@ function decodeThreeByteMap(
   );
 }
 
-/** The 0F 3A three-byte map: SSSE3 `palignr` and SSE4.1 `round*`, `pblendw`, `pextr*`, `pinsr*`. */
+/** The 0F 3A three-byte map: SSSE3 `palignr`, SSE4.1 `round*`/`pblendw`/`pextr*`/`pinsr*`, PCLMULQDQ, AES-NI `aeskeygenassist`, and SHA-NI `sha1rnds4`. */
 function decodeThreeByte3A(
   cur: Cursor,
   offset: number,
@@ -3441,7 +3826,12 @@ function decodeThreeByte3A(
       if (op3 === 0x14) return decodeSseXmmGpr(cur, offset, pfx, "sse_shuffle", "pextrb", 32, true, 1, false, false, true, true);
       if (op3 === 0x15) return decodeSseXmmGpr(cur, offset, pfx, "sse_shuffle", "pextrw", 32, true, 2, false, false, true, true, true);
       if (op3 === 0x20) return decodeSseXmmGpr(cur, offset, pfx, "sse_shuffle", "pinsrb", 32, false, 1, true, false, true);
+      if (op3 === 0x44) return decodeSseXmmRm(cur, offset, pfx, "crypto", "pclmulqdq", 16, false, true, true, true, "none");
+      if (op3 === 0xdf) return decodeSseXmmRm(cur, offset, pfx, "crypto", "aeskeygenassist", 16, false, false, true, true, "none");
     }
+  }
+  if (!pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
+    if (op3 === 0xcc) return decodeSseXmmRm(cur, offset, pfx, "crypto", "sha1rnds4", 16, false, true, true, true, "none");
   }
   return failure(
     "undecodable",
@@ -5039,11 +5429,13 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
       const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
       if (op3 === 0xf0) return shape(true, true, false, true, false, true, false, false);
       if (op3 === 0xf1) return shape(true, true, false, true, false, false, false, false);
+      if (op3 >= 0xc8 && op3 <= 0xcd) return shape(true, true, false, false, false, false, false, false);
       return shape(true, true, false, false, false, false, false, true);
     }
     if (op2 === 0x3a) {
       const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
       if (op3 === 0x16 || op3 === 0x22) return shape(true, true, false, true, false, false, false, true);
+      if (op3 === 0xcc) return shape(true, true, false, false, false, false, false, false);
       return shape(true, true, false, false, false, false, false, true);
     }
     if (op2 === 0xf0) return shape(true, true, false, false, false, false, false, false);
@@ -5509,6 +5901,19 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_arith", opName: "sqrtsd", countForm: "any" },
   { opClass: "sse_arith", opName: "minsd", countForm: "any" },
   { opClass: "sse_arith", opName: "maxsd", countForm: "any" },
+  { opClass: "sse_fp", opName: "unpcklpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "unpckhpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "movmskpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "sqrtpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "addpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "mulpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "cvtpd2ps", countForm: "any" },
+  { opClass: "sse_fp", opName: "subpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "minpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "divpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "maxpd", countForm: "any" },
+  { opClass: "sse_fp", opName: "cmppd", countForm: "any" },
+  { opClass: "sse_fp", opName: "shufpd", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtsi2ss", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtss2si", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvttss2si", countForm: "any" },
@@ -5578,6 +5983,7 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_shuffle", opName: "punpckhqdq", countForm: "any" },
   { opClass: "sse_shuffle", opName: "unpcklps", countForm: "any" },
   { opClass: "sse_shuffle", opName: "unpckhps", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "pinsrw", countForm: "any" },
   { opClass: "sse_pack", opName: "packsswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packuswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packssdw", countForm: "any" },
@@ -5619,6 +6025,7 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_arith", opName: "pmaxuw", countForm: "any" },
   { opClass: "sse_arith", opName: "pmaxud", countForm: "any" },
   { opClass: "sse_arith", opName: "pmulld", countForm: "any" },
+  { opClass: "sse_arith", opName: "phminposuw", countForm: "any" },
   { opClass: "sse_cmp", opName: "ptest", countForm: "any" },
   { opClass: "sse_cmp", opName: "pcmpeqq", countForm: "any" },
   { opClass: "sse_cmp", opName: "pcmpgtq", countForm: "any" },
@@ -5639,6 +6046,21 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_cvt", opName: "roundss", countForm: "any" },
   { opClass: "sse_cvt", opName: "roundsd", countForm: "any" },
   { opClass: "crc32", opName: "crc32", countForm: "any" },
+  // Hardware crypto (AES-NI, PCLMULQDQ, SHA-NI)
+  { opClass: "crypto", opName: "aesenc", countForm: "any" },
+  { opClass: "crypto", opName: "aesenclast", countForm: "any" },
+  { opClass: "crypto", opName: "aesdec", countForm: "any" },
+  { opClass: "crypto", opName: "aesdeclast", countForm: "any" },
+  { opClass: "crypto", opName: "aesimc", countForm: "any" },
+  { opClass: "crypto", opName: "aeskeygenassist", countForm: "any" },
+  { opClass: "crypto", opName: "pclmulqdq", countForm: "any" },
+  { opClass: "crypto", opName: "sha1rnds4", countForm: "any" },
+  { opClass: "crypto", opName: "sha1nexte", countForm: "any" },
+  { opClass: "crypto", opName: "sha1msg1", countForm: "any" },
+  { opClass: "crypto", opName: "sha1msg2", countForm: "any" },
+  { opClass: "crypto", opName: "sha256rnds2", countForm: "any" },
+  { opClass: "crypto", opName: "sha256msg1", countForm: "any" },
+  { opClass: "crypto", opName: "sha256msg2", countForm: "any" },
 ];
 
 /**
@@ -5665,6 +6087,28 @@ export function x64DecodedForms(): readonly X64DecodedForm[] {
         out.push({ opClass, opName, countForm });
       }
     };
+    if (vf.layout === "shiftimm_evex") {
+      if (vf.opcode === 0x71) {
+        addForm(vf.opClass, "vpsrlw", "any");
+        addForm(vf.opClass, "vpsraw", "any");
+        addForm(vf.opClass, "vpsllw", "any");
+      } else if (vf.opcode === 0x72) {
+        addForm(vf.opClass, "vprord", "any");
+        addForm(vf.opClass, "vprold", "any");
+        addForm(vf.opClass, "vpsrld", "any");
+        addForm(vf.opClass, "vpsrad", "any");
+        addForm(vf.opClass, "vpslld", "any");
+        addForm(vf.opClass, "vprorq", "any");
+        addForm(vf.opClass, "vprolq", "any");
+        addForm(vf.opClass, "vpsraq", "any");
+      } else {
+        addForm(vf.opClass, "vpsrlq", "any");
+        addForm(vf.opClass, "vpsrldq", "any");
+        addForm(vf.opClass, "vpsllq", "any");
+        addForm(vf.opClass, "vpslldq", "any");
+      }
+      continue;
+    }
     if (vf.layout === "shiftimm_vex") {
       if (vf.opcode === 0x71) {
         addForm(vf.opClass, "vpsrlw", "imm");

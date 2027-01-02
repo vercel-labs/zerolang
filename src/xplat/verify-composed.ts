@@ -34,7 +34,7 @@ import {
   type PlacedCoreRange,
   type PortableCpuLevel,
 } from "./verify-core.ts";
-import { verifyWriteSafety } from "./write-safety.ts";
+import { isConditionalMemoryStore, verifyWriteSafety } from "./write-safety.ts";
 
 export type ComposedPlacement = {
   readonly rangeStart: number;
@@ -334,13 +334,15 @@ function verifyCatalogSliceStrictStackInit(
         nextInit.add(off);
       }
     }
-    for (let m = 0; m < insn.memAccess.length; m++) {
-      const ma = insn.memAccess[m]!;
-      if (ma.kind === "write" || ma.kind === "readwrite") {
-        const prov = evalAddrProv(st, ma.base, ma.index, ma.disp, ma.ripRelative, addrBaseDepth);
-        if (prov.kind === "stack" && Number.isFinite(prov.lo) && prov.lo === prov.hi && prov.lo >= -activeCheckDepth && prov.lo + ma.width <= 0) {
-          for (let off = prov.lo; off < prov.lo + ma.width; off++) {
-            nextInit.add(off);
+    if (!isConditionalMemoryStore(insn)) {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const ma = insn.memAccess[m]!;
+        if (ma.kind === "write" || ma.kind === "readwrite") {
+          const prov = evalAddrProv(st, ma.base, ma.index, ma.disp, ma.ripRelative, addrBaseDepth);
+          if (prov.kind === "stack" && Number.isFinite(prov.lo) && prov.lo === prov.hi && prov.lo >= -activeCheckDepth && prov.lo + ma.width <= 0) {
+            for (let off = prov.lo; off < prov.lo + ma.width; off++) {
+              nextInit.add(off);
+            }
           }
         }
       }

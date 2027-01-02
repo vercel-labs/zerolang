@@ -1869,6 +1869,23 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           break;
         }
       }
+      // Reject any direct cross-function branch (`jmp`/`jcc`) from outside `[funcStart, funcEnd)`
+      // targeting an interior offset `(funcStart, funcEnd)`: jump-table certification proves the
+      // dominating index guard from `funcStart`, so an external jump landing past the guard would
+      // bypass certification.
+      for (let ii = 0; ii < insns.length; ii++) {
+        const di = insns[ii]!;
+        if (di.offset >= funcStart && di.offset < funcEnd) continue;
+        if ((di.branchKind === "jmp" || di.branchKind === "jcc") && di.branchTarget !== null) {
+          if (di.branchTarget > funcStart && di.branchTarget < funcEnd) {
+            return fail(
+              "core-indirect-branch-forbidden",
+              di.offset,
+              `cross-function ${di.branchKind} at 0x${di.offset.toString(16)} into interior 0x${di.branchTarget.toString(16)} of jump-table-certified function [0x${funcStart.toString(16)}, 0x${funcEnd.toString(16)}) is forbidden`,
+            );
+          }
+        }
+      }
       const sliceInsns: DecodedInsn[] = [];
       const noreturnCallOffsets = new Set<number>();
       const tailCallOffsets = new Set<number>();
@@ -1931,7 +1948,6 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       for (let ci = 0; ci < cert.certifiedJumps.length; ci++) {
         const site = cert.certifiedJumps[ci]!;
         const absJmpOff = funcStart + site.jmpOffset;
-        const absLoadOff = funcStart + site.loadOffset;
         const absTargets: number[] = [];
         for (let ti = 0; ti < site.targetOffsets.length; ti++) {
           const absTarget = funcStart + site.targetOffsets[ti]!;
@@ -1945,7 +1961,9 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           absTargets.push(absTarget);
         }
         certifiedJumpTargets.set(absJmpOff, absTargets);
-        certifiedJumpLoadOffsets.add(absLoadOff);
+      }
+      for (let li = 0; li < cert.certifiedLoadOffsets.length; li++) {
+        certifiedJumpLoadOffsets.add(funcStart + cert.certifiedLoadOffsets[li]!);
       }
     }
 

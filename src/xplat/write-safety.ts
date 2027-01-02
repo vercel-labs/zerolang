@@ -20,7 +20,7 @@
  *
  * Strictly isolated under `src/xplat/` and statically typed for `scriptc --strict`.
  */
-import type { DecodedInsn } from "../arch/insn.ts";
+import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import {
   isPureScalarStructParam,
   type IntLimit,
@@ -1407,6 +1407,23 @@ function ptrRangesProvablyDisjoint(
   return a.hi + spanA <= b.lo || b.hi + spanB <= a.lo;
 }
 
+/**
+ * True iff `insn` performs a conditional memory store that may fail without writing to memory
+ * (AArch64 exclusive stores `stxr*`/`stlxr*`/`stxp`/`stlxp`, AArch64 `cas*`/`casp*`, and x86-64
+ * `cmpxchg*`). Such stores must never mark stack bytes as definitely initialized.
+ */
+export function isConditionalMemoryStore(insn: DecodedInsn): boolean {
+  const op = insn.opName;
+  return (
+    op.startsWith("stxr") ||
+    op.startsWith("stlxr") ||
+    op === "stxp" ||
+    op === "stlxp" ||
+    op.startsWith("cas") ||
+    op.startsWith("cmpxchg")
+  );
+}
+
 function markInitializedStackBytes(initBytes: Set<number>, lo: number, width: number): void {
   if (!Number.isInteger(lo) || !Number.isInteger(width) || width <= 0 || width > 64) return;
   for (let i = 0; i < width; i++) {
@@ -2280,7 +2297,7 @@ function isWriteOnlyParamNeverRead(
  */
 function checkAtomicNaturalAlign(
   isa: IsaId,
-  ma: { readonly base: string | null; readonly index: string | null; readonly scale: number; readonly disp: number; readonly ripRelative: boolean },
+  ma: MemAccess,
   addr: AbsVal,
   width: number,
   state: WsState,
@@ -4209,11 +4226,12 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             }
           }
           // Unconditionally clear EVERY tracked stack slot and saved slot overlapping this store before recording any exact slot.
+          const isCondStore = isConditionalMemoryStore(insn);
           if (addr.kind === "ptr" && addr.region === "stack") {
             invalidateOverlappingStackVals(next.stackVals, addr.lo, addr.hi + ma.width);
             invalidateOverlappingSavedSlots(next.savedSlots, addr.lo, addr.hi + ma.width);
             invalidateOverlappingSavedSlots(next.restorableSlots, addr.lo, addr.hi + ma.width);
-            if (addr.lo === addr.hi) {
+            if (addr.lo === addr.hi && !isCondStore) {
               markInitializedStackBytes(next.initStackBytes, addr.lo, ma.width);
             }
             if (
@@ -4224,7 +4242,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             ) {
               next.stackVals.set(-addr.lo, degradeForStackSpill(getReg(state, isa, insn.srcReg, curDepth)));
             }
-          } else if (addr.kind === "ptr" && addr.region === "caller_stack" && addr.lo === addr.hi) {
+          } else if (addr.kind === "ptr" && addr.region === "caller_stack" && addr.lo === addr.hi && !isCondStore) {
             const curSlice = next.callerStackSlices.get(addr.allocId);
             if (curSlice !== undefined) {
               const updatedInit = new Set<number>(curSlice.initBytes);
@@ -4892,16 +4910,31 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       const err = analyzeEntryFunction(comp[0]!, true, true, false);
       if (err !== null) return err;
     } else {
-      // Pure tail-call SCC (`depth === 0`): stabilize entry summaries across the SCC with widening
-      // before running the final enforcement pass over every member.
-      for (let round = 0; round < 6; round++) {
+      // Pure tail-call SCC (`depth === 0`): iterate entry summaries to a true fixpoint (widening
+      // after the first round) and fail closed if summaries do not converge within the cap.
+      // Never run the final enforcement pass using unconverged summaries.
+      const maxSccRounds = Math.min(MAX_ITERS_PER_FN, Math.max(comp.length * 4 + 8, 64));
+      let sccConverged = false;
+      for (let round = 0; round < maxSccRounds; round++) {
         sccSummaryChanged = false;
-        const widenNow = round >= 2;
+        const widenNow = round >= 1;
         for (let ci = 0; ci < comp.length; ci++) {
-          const err = analyzeEntryFunction(comp[ci]!, true, false, widenNow);
+          const fnOff = comp[ci]!;
+          if (fnOff !== 0 && !helperEntrySummaries.has(fnOff)) continue;
+          const err = analyzeEntryFunction(fnOff, true, false, widenNow);
           if (err !== null) return err;
         }
-        if (!sccSummaryChanged) break;
+        if (!sccSummaryChanged) {
+          sccConverged = true;
+          break;
+        }
+      }
+      if (!sccConverged) {
+        return fail(
+          "core-write-safety-nonconvergent",
+          comp[0]!,
+          `tail-call SCC entry summaries at 0x${comp[0]!.toString(16)} did not converge within ${String(maxSccRounds)} rounds`,
+        );
       }
       for (let ci = 0; ci < comp.length; ci++) {
         const err = analyzeEntryFunction(comp[ci]!, false, true, false);
