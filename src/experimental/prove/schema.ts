@@ -316,6 +316,7 @@ function importContractSignature(
         spanParam,
         fixedSpan,
         nullable: cp.nullable,
+        align: cp.align,
         abiReg: cp.reg,
       });
     } else if (cp.kind === "f32" || cp.kind === "f64" || cp.kind === "vec4f") {
@@ -394,7 +395,7 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
   for (let i = 0; i < arr.length; i++) {
     const obj = asObj(arr[i] as JsonValue);
     if (obj === null) return { ok: false, code: "spec-invalid", message: `params[${String(i)}] must be an object` };
-    const badKey = checkAllowedKeys(obj, ["name", "kind", "sort", "elem", "access", "span_param", "fixed_span", "nullable"], `params[${String(i)}]`);
+    const badKey = checkAllowedKeys(obj, ["name", "kind", "sort", "elem", "access", "span_param", "fixed_span", "nullable", "align"], `params[${String(i)}]`);
     if (badKey !== null) return { ok: false, code: "spec-invalid", message: badKey };
     const name = asString(objGet(obj, "name"));
     const kind = asString(objGet(obj, "kind"));
@@ -441,9 +442,18 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
       }
       const nullVal = objGet(obj, "nullable");
       const nullable = nullVal === null ? false : (asBool(nullVal) ?? false);
+      const alignVal = objGet(obj, "align");
+      let align = 1;
+      if (alignVal !== null && alignVal.kind !== "null") {
+        const a = asSafeInt(alignVal);
+        if (a === null || a < 1 || a > 4096 || (a & (a - 1)) !== 0) {
+          return { ok: false, code: "spec-invalid", message: `ptr param '${name}' align must be a power of two in [1, 4096]` };
+        }
+        align = a;
+      }
       const spanExpr: SpecSpanExpr | null =
         spanParam !== null ? { op: "param", name: spanParam } : fixedSpan !== null ? { op: "const", value: fixedSpan } : null;
-      out.push({ name, kind: "ptr", elem: eRaw, access: aRaw, spanExpr, spanParam, fixedSpan, nullable });
+      out.push({ name, kind: "ptr", elem: eRaw, access: aRaw, spanExpr, spanParam, fixedSpan, nullable, align });
     } else {
       return { ok: false, code: "spec-invalid", message: `params[${String(i)}].kind must be 'int', 'float', or 'ptr'` };
     }
@@ -1944,7 +1954,7 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
   const pmForLowering = asString(objGet(root, "proof_mode"));
   const isStaticTaintLowering =
     lowering === "static-taint-v1" &&
-    vForLowering === "SIDE_CHANNEL_PROVED" &&
+    (vForLowering === "SIDE_CHANNEL_PROVED" || vForLowering === "CONDITIONAL_PROVED") &&
     pmForLowering === "side-channel";
   if (
     !isStaticTaintLowering &&
@@ -2009,6 +2019,10 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "code",
   "proof_mode",
   "profile",
+  "abi",
+  "resolved_bindings",
+  "fp_env",
+  "caller_stack_window",
   "code_bytes",
   "insn_count",
   "code_sha256",
@@ -2016,6 +2030,7 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "rodata_va",
   "rodata_offset",
   "rodata_bytes",
+  "rodata_pie",
   "rodata_sha256",
   "elf_segment_align",
   "contract_sha256",
@@ -2179,11 +2194,13 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   }
   const isStaticTaintReceipt =
     proofMode === "side-channel" &&
-    verdict === "SIDE_CHANNEL_PROVED" &&
+    (verdict === "SIDE_CHANNEL_PROVED" || verdict === "CONDITIONAL_PROVED") &&
+    asString(objGet(root, "lowering")) === "static-taint-v1" &&
     solver === "not_applicable" &&
     solverMode === "not_applicable";
   if (
     okVal &&
+    !isStaticTaintReceipt &&
     (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "CONDITIONAL_PROVED") &&
     (solver === "none" || solverMode === "none" || solver === "not_applicable" || solverMode === "not_applicable")
   ) {
@@ -2214,6 +2231,10 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     !isNullableNonNegInt(objGet(root, "elf_segment_align"))
   ) {
     return { ok: false, code: "receipt-invalid", message: "missing or invalid nullable layout integer field (code_va, rodata_va, rodata_offset, rodata_bytes, elf_segment_align)" };
+  }
+  const rodataPieVal = objGet(root, "rodata_pie");
+  if (rodataPieVal !== null && rodataPieVal.kind !== "null" && rodataPieVal.kind !== "bool") {
+    return { ok: false, code: "receipt-invalid", message: "rodata_pie must be boolean or null when present" };
   }
   if (
     !isNullableSha256(objGet(root, "rodata_sha256")) ||
@@ -2715,6 +2736,17 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       }
       hasAssumedCallees = true;
     }
+    let hasCallerDisjointnessAssumed = false;
+    const rawLedgerForCond = asArr(objGet(root, "assumption_ledger"));
+    if (rawLedgerForCond !== null) {
+      for (let i = 0; i < rawLedgerForCond.length; i++) {
+        const le = asObj(rawLedgerForCond[i] ?? null);
+        if (le !== null && asString(objGet(le, "id")) === "caller_disjointness_assumed" && asBool(objGet(le, "attested")) === false) {
+          hasCallerDisjointnessAssumed = true;
+          break;
+        }
+      }
+    }
     if (hasAssumedCallees && okVal && verdict !== "CONDITIONAL_PROVED") {
       return {
         ok: false,
@@ -2722,11 +2754,31 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
         message: `receipt with assumed_callees and ok=true requires verdict 'CONDITIONAL_PROVED', got '${verdict}'`,
       };
     }
-    if (verdict === "CONDITIONAL_PROVED" && !hasAssumedCallees) {
+    if (hasCallerDisjointnessAssumed && okVal && verdict !== "CONDITIONAL_PROVED") {
       return {
         ok: false,
         code: "receipt-invalid",
-        message: "verdict 'CONDITIONAL_PROVED' on non-threads lowering requires non-empty assumed_callees",
+        message: `receipt with caller_disjointness_assumed and ok=true requires verdict 'CONDITIONAL_PROVED', got '${verdict}'`,
+      };
+    }
+    if (verdict === "CONDITIONAL_PROVED" && !hasAssumedCallees && !hasCallerDisjointnessAssumed) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: "verdict 'CONDITIONAL_PROVED' on non-threads lowering requires non-empty assumed_callees or caller_disjointness_assumed",
+      };
+    }
+    if (
+      okVal &&
+      (target === "linux-x86_64" || target === "linux-aarch64") &&
+      scChecked === true &&
+      asString(objGet(root, "contract_sha256")) === null &&
+      (!hasCallerDisjointnessAssumed || verdict !== "CONDITIONAL_PROVED")
+    ) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: "standalone native side-channel receipt without contract_sha256 requires verdict 'CONDITIONAL_PROVED' and caller_disjointness_assumed",
       };
     }
     for (let i = 0; i < THREADS_ONLY_RECEIPT_KEYS.length; i++) {

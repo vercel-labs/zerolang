@@ -66,13 +66,17 @@ zero coverage       (report|show|export) --project <dir> --with-proofs --proof <
 | `--profile <id>` | `zerolang-func-v2` (x86-64), contract profile or `zerolang-leaf-arm64-v1` (aarch64) | Static verifier profile (disallowed with `--smt-only`) |
 | `--smt-only` | off | Deprecated (prints a warning on `stderr` and produces unsealed receipts): skip `verifyLeafWithStates` on `linux-x86_64` or `linux-aarch64` and prove memory bounds in SMT |
 | `--fragment-exit <off>` | none | Repeatable relative exit offset for proving a routine fragment on `linux-x86_64` or `linux-aarch64` (disallowed with `--contract`) |
-| `--callee <spec>` | none | Repeatable call-target summary: on `linux-x86_64`, `<rel-off>:<hex>:<spec>[:<hints>][\|<nested>]` (recursively proves the callee and checks summary entailment, private stack bounds, and return-slot separation); on `wasm32`/`wasm64`, `<funcIdx\|export>:<spec>[:<hints>][\|<nested>]` (recursively proves the callee inside the module) or `assume:<funcIdx\|export>:<spec>[:<hints>]` (uses an assumed opaque callee summary recorded in `assumed_callees`) |
-| `--callee-tail <spec>` | none | Repeatable verified tail-call summary on `linux-x86_64` using the same syntax as `--callee` |
+| `--callee <spec>` | none | Repeatable call-target summary (up to transitive depth 32 with cycle checks): on `linux-x86_64` and `linux-aarch64`, `<rel-off>:<hex>:<spec>[:<hints>[:<contract>]][\|<nested>]` (recursively proves scalar, fold, memory-writing `frame_outside`, non-additive memory-reading, or FP callees via Hoare summaries) or `receipt:<rel-off>:<receipt>:<spec>[:<hints>[:<contract>]]` (reuses a strictly bound sealed receipt); on `wasm32`/`wasm64`, `<funcIdx\|export>:<spec>[:<hints>][\|<nested>]` (supports `i32`/`i64`/`f32`/`f64`/`v128`, multi-value returns, and ranked recursive callees via `recursion_ranking` in hints), `receipt:<funcIdx\|export>:<receipt>:<spec>[:<hints>]`, or `assume:<funcIdx\|export>:<spec>[:<hints>]` (recorded in `assumed_callees`) |
+| `--callee-tail <spec>` | none | Repeatable verified tail-call summary on `linux-x86_64` and `linux-aarch64` using the same syntax as `--callee` |
+| `--callee-key <path>` | evaluator key | Optional explicit HMAC evaluator key file used to verify `receipt:` callee seals |
 | `--mode <mode>` | `full` | Proof mode: `full`, `functional`, or `side-channel` |
 | `--ct-model <id>` | target default | Constant-time latency model: `x86_64-doitm-v1` and `x86_64-no-mul-v1` on `linux-x86_64`, `aarch64-dit-v1` on `linux-aarch64`, `wasm32-ct-v1` or `wasm32-ct-strict-v1` on `wasm32`, `wasm64-ct-v1` or `wasm64-ct-strict-v1` on `wasm64`, `wasm32-threads-ct-v1` on `wasm32-threads`, and `wasm64-threads-ct-v1` on `wasm64-threads` |
 | `--blocking-context <main\|worker>` | `main` | Threads lowering receipt and cache-key context (`main` or `worker`) |
 | `--concurrency-model <mode>` | `single-thread-atomics` | Threads lowering model: `single-thread-atomics` (unshared memory only) or `interference-havoc` (opt-in shared-memory trap-safety only) |
-| `--fp-model <refuse\|opaque-bv>` | `refuse` | WebAssembly floating-point lowering: `refuse` (fail closed on FP types/ops) or `opaque-bv` (opt-in sound bit-vector over-approximation of non-trapping FP ops with exact `f32`/`f64` memory bounds for trap-freedom and `frame_outside` span proofs; disables entry-witness path coverage (`mode: "routine-only"`) and keeps trapping scalar `trunc_f*` refused) |
+| `--fp-model <refuse\|opaque-bv\|ieee>` | `refuse` | Floating-point lowering: `refuse` (fail-closed default on native targets), `ieee` (exact IEEE-754 `QF_FPBV`/`QF_ABVFP` lowering for x86-64 SSE/AVX/FMA3/EVEX, AArch64 scalar/NEON, and Wasm), or `opaque-bv` (Wasm-only sound bit-vector over-approximation of non-trapping FP ops) |
+| `--rodata-hex "<hex>"` | none | Standalone read-only constant bytes for native PC-relative (`adr`/`adrp`, RIP-relative) loads without `--elf` (requires `--rodata-va`) |
+| `--rodata-va <int\|0xhex>` | none | Virtual address of `--rodata-hex` |
+| `--code-va <int\|0xhex>` | `0` | Virtual address of routine byte 0 when using `--rodata-hex` / `--rodata-va` |
 | `--solver <choice>` | `auto` | Solver plan: `auto`, `none`, `z3`, `bitwuzla`, or `portfolio` |
 | `--crosscheck-solver` | off | Run both `z3` and `bitwuzla` on every bitwuzla-eligible query and fail closed on disagreement |
 | `--timeout-ms <n>` | <Num>15000</Num> | Cumulative per-VC wall timeout in milliseconds (`100` to `60000`) |
@@ -114,9 +118,9 @@ A per-architecture hints file (`schema: "zerolang-proof-hints-v1"`) binds portab
 concrete machine locations and supplies loop cutpoints:
 
 - `target`: `"linux-x86_64"`, `"linux-aarch64"`, `"wasm32"`, or `"wasm64"`.
-- `reg_bindings`: maps each spec parameter name to a width-matched ABI register, or to a typed caller-stack slot (`stack:+<disp>` for `u8`, `stack_u64:+<disp>` for `u64` or pointer parameters on `linux-x86_64` and `linux-aarch64`).
-- `ret_bindings`: maps each spec return name to a width-matched ABI register, a status flag (for
-  `bool`), or `stack_u64:+<disp>` for 64-bit stack return slots (such as Go `ABI0`).
+- `reg_bindings`: maps each spec parameter name to a width-matched ABI register (GPRs, x86-64 `xmm0`..`xmm15`, AArch64 `s0`..`s31`/`d0`..`d31`/`v0`..`v31`), or to a typed caller-stack slot (`stack:+<disp>` for `u8`, `stack_u32:+<disp>` for `u32`, `stack_u64:+<disp>` for `u64`/pointer, `stack_f32:+<disp>` for `f32`, `stack_f64:+<disp>` for `f64` on `linux-x86_64` and `linux-aarch64`). Without explicit bindings, scalar arguments past 6 GPRs / 8 XMMs on SysV AMD64 fall back to 8-byte stack slots starting at `[rsp + 8]`, and past 8 GPRs / 8 FP registers on AAPCS64 fall back to 8-byte stack slots starting at `[sp + 0]`.
+- `ret_bindings`: maps each spec return name to a width-matched ABI register (GPR or FP/SIMD), a status flag (for
+  `bool`), or a typed stack return slot (`stack:+<disp>`, `stack_u32:+<disp>`, `stack_u64:+<disp>`, `stack_f32:+<disp>`, `stack_f64:+<disp>`, such as Go `ABI0`).
 - Opt-in `--abi <id>`, `--signature <id>`, and `--caller-stack-bytes <n>` flags work on `prove` to select foreign ABI verification and caller-stack windows (`sysv`, `aapcs64`, `go-internal`, `go-abi0`), binding `abi_id`, `signature_id`, and `caller_stack_bytes` into `elf_symbol.verification_subject_digest`.
 - `invariants`: list of cutpoint entries (`label`, `offset`, `expr`, `ranking`) for loops. Every
   loop requires both an inductive invariant (`expr`) and a strictly decreasing termination measure
@@ -398,12 +402,16 @@ malformed:
   `wasm32-threads`, and `wasm64-threads` (unshared linear memory only on threads targets) check
   constant-time execution and secret erasure when `spec.json` declares `secrets` and `--mode` is not
   `functional`.
-  - `linux-x86_64` and `linux-aarch64` require `--contract <path>`. On WebAssembly targets no
-    contract is required, and the spec and hints carry the bindings.
-  - The latency model comes from `--ct-model`: `x86_64-doitm-v1` (the default) or
-    `x86_64-no-mul-v1`, `aarch64-dit-v1`, `wasm32-ct-v1` or `wasm32-ct-strict-v1`,
-    `wasm64-ct-v1` or `wasm64-ct-strict-v1`, `wasm32-threads-ct-v1`, and `wasm64-threads-ct-v1`.
-    A model from another target is a usage error.
+  - `linux-x86_64` and `linux-aarch64` normally take `--contract <path>` for unconditional
+    `SIDE_CHANNEL_PROVED` / `PROVED` receipts. Standalone native CT checks without `--contract`
+    derive positional System V AMD64 / AAPCS64 ABI and pointer-region views strictly from
+    `spec.json` (zero input from untrusted `proof.json` hints), emit `caller_disjointness_assumed`
+    in `assumption_ledger`, and downgrade the verdict to `CONDITIONAL_PROVED`. On WebAssembly
+    targets no contract is required, and the spec and hints carry the bindings.
+  - The latency model comes from `--ct-model`: `x86_64-doitm-v1` (the default), `x86_64-doitm-v2`,
+    or `x86_64-no-mul-v1`, `aarch64-dit-v1` or `aarch64-dit-v2`, `wasm32-ct-v1` or
+    `wasm32-ct-strict-v1`, `wasm64-ct-v1` or `wasm64-ct-strict-v1`, `wasm32-threads-ct-v1`, and
+    `wasm64-threads-ct-v1`. A model from another target is a usage error.
   - On `linux-x86_64`, constant-time and secret-erasure proofs cover SSE2, AVX2, and AVX-512 SIMD
     routines (including high-bank `zmm16`–`zmm31` and `k0`–`k7`). `vzeroupper` clears taint in the
     upper 128..511 bits of `zmm0`–`zmm15` while preserving the low 128 bits and `zmm16`–`zmm31`.
@@ -412,14 +420,20 @@ malformed:
     secret opmasks on masked loads or stores are refused, and secret `vpsllvd` shift counts are
     refused under `x86_64-no-mul-v1` and permitted under `x86_64-doitm-v1`. Under `x86_64-doitm-v1`,
     receipts and `latency_table_sha256` bind `doitm_list_revision` (`"2024-03"`).
-  - Each proof covers one routine slice, and a `zero prove` run supplies no call-target context or
-    callee summaries. A call in a secret-annotated routine is refused as `ct-call-unsupported`, and
-    on `linux-x86_64` an indirect jump without verified jump-table targets is refused as
-    `ct-indirect-branch-unsupported`. In library interprocedural calls, callee summaries are keyed
-    by `(rangeId, entryOffset)` so an entry-0 summary is never reused for a call entering an
-    interior offset. On `linux-x86_64` and `linux-aarch64` the static leaf verifier runs first, and
-    it refuses a direct `call` because a standalone leaf has no call-target table, so such a routine
-    stops at `VERIFY_FAILED`.
+  - Memory-region erasure uses symbolic disjoint byte-interval maps across `linux-x86_64`,
+    `linux-aarch64`, and WebAssembly (supporting > 4 KiB fixed spans, concrete dynamic-span
+    intervals, `memory.fill` full-span wipes, and verified callee `secrets.erase.memory` span
+    clearing alongside Tier-2 SMT zeroing obligations).
+  - WebAssembly CT analysis admits function bodies up to 128 KiB (`MAX_WASM_CT_BODY_BYTES`) and
+    checks all multi-value return slots (`ret0..retN`).
+  - Library interprocedural CT summaries (`CalleeSideChannelSummary` on `linux-x86_64` and
+    `linux-aarch64` keyed by `(rangeId, entryOffset)` and pinned by `code_sha256` + timing-model
+    digests; `WasmCalleeSideChannelSummary` on WebAssembly keyed by `funcIndex` and pinned by
+    `bodySha256` + timing-model digests with call-graph acyclicity checks) compose direct calls
+    and tail calls while keeping indirect calls (`blr`, `call_indirect`, `return_call_indirect`)
+    and uncertified indirect jumps (`br` / `jmp_indirect`) refused fail-closed. A standalone
+    `zero prove` run supplies no call-target context or callee summaries, so calls are refused as
+    `ct-call-unsupported` / `ct-tail-call-unsupported`.
   - Constant-time checks assume the selected timing model. Receipts record
     `"cpu_timing_mode_attested": false` because `zero` does not attest host hardware MSR state.
     `wasm32` and `wasm64` receipts also record `"host_jit_erasure_unverified": true`, because a host

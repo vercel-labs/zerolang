@@ -113,6 +113,8 @@ export type SchedulerOptions = {
 
 export type WorkerState = "runnable" | "waiting" | "returned" | "trapped";
 
+export type WorkerTrapPhase = "start" | "prepare" | "export";
+
 export type WorkerSummary = {
   tid: number;
   exportName: string;
@@ -121,6 +123,7 @@ export type WorkerSummary = {
   values: WasmValue[];
   trap: TrapKind | null;
   trapDetail: string | null;
+  trapPhase: WorkerTrapPhase | null;
 };
 
 export type SchedulerStatus = "completed" | "deadlock" | "out-of-fuel" | "timeout" | "aborted-on-trap";
@@ -170,6 +173,7 @@ type WorkerSlot = {
   values: WasmValue[];
   trap: TrapKind | null;
   trapDetail: string | null;
+  trapPhase: WorkerTrapPhase | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -515,6 +519,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
       values: [],
       trap: null,
       trapDetail: null,
+      trapPhase: null,
     });
   }
 
@@ -693,6 +698,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
             w.state = "trapped";
             w.trap = "host-trap";
             w.trapDetail = `export '${w.exportName}' prepare failed after start: ${prep.detail}`;
+            w.trapPhase = "prepare";
             if (abortOnTrap) {
               finalStatus = "aborted-on-trap";
               break;
@@ -706,6 +712,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
         w.state = "trapped";
         w.trap = res.trap;
         w.trapDetail = res.detail;
+        w.trapPhase = w.runningStart ? "start" : "export";
         if (abortOnTrap) {
           finalStatus = "aborted-on-trap";
           break;
@@ -718,6 +725,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
         w.state = "trapped";
         w.trap = "host-trap";
         w.trapDetail = `unexpected stop (${res.reason}): ${res.detail}`;
+        w.trapPhase = w.runningStart ? "start" : "export";
         if (abortOnTrap) {
           finalStatus = "aborted-on-trap";
           break;
@@ -742,6 +750,7 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
       values: w.values,
       trap: w.trap,
       trapDetail: w.trapDetail,
+      trapPhase: w.trapPhase,
     });
     workerInstances.push(w.inst);
   }

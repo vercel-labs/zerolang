@@ -33,9 +33,12 @@ import {
   type EvidenceFact,
 } from "../../verify/assurance-policy.ts";
 import {
+  extractElf64RoLayoutForSlice,
   verifyProofReceiptSeal,
+  verifyReceiptRodataBinding,
   type ProofSealPayload,
   type SolverProvenance,
+  type StandaloneRodataInput,
 } from "./attestation.ts";
 import { computeStatementId } from "./statement.ts";
 import {
@@ -44,6 +47,8 @@ import {
   extractProofSubject,
   parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
+  parseCrosscheckFromReceipt,
+  parseNativeAbiAndBindingsFromReceipt,
   parseSideChannelFromReceipt,
   parseThreadsSealFromReceipt,
 } from "./coverage-bridge.ts";
@@ -86,6 +91,16 @@ export type ReceiptPolicyOptions = {
   readonly ciAttestationReplay?: CiAttestationReplayInput | null;
   /** True only when runtime hardware timing mode (DOITM / FEAT_DIT) was independently attested. */
   readonly hardwareTimingModeAttested?: boolean;
+  /** True only when the caller (e.g. `verify-receipt`) already verified any receipt rodata binding against live bytes. */
+  readonly rodataVerified?: boolean;
+  /** Optional explicit standalone rodata bytes + VAs when calling policy evaluation directly on a standalone-rodata receipt. */
+  readonly standaloneRodata?: StandaloneRodataInput | null;
+  /** Optional target ELF image bytes (used to verify standalone rodata layout and PIE mode when calling policy evaluation directly). */
+  readonly imageBytes?: readonly number[] | Uint8Array | null;
+  /** Optional target ELF PIE mode (`true` for `ET_DYN`, `false` for `ET_EXEC`) when verifying standalone rodata receipts. */
+  readonly imageIsPie?: boolean | null;
+  /** Optional verified contract rodata declaration (`{ sha256, bytes }`) for contract-backed rodata receipts. */
+  readonly contractRodata?: { readonly sha256: string | null; readonly bytes: number | null } | null;
 };
 
 export type ReceiptTranslationResult =
@@ -557,8 +572,10 @@ export function receiptToAssuranceInput(
   }
 
   const key = opts.evaluatorKey !== undefined ? opts.evaluatorKey : readEvaluatorKey();
+  const parsedCc = parseCrosscheckFromReceipt(root);
+  const parsedAbi = parseNativeAbiAndBindingsFromReceipt(root);
   let sealValid = false;
-  if (subject !== null && pathCoverage !== null && sc !== null && key !== null && key.length > 0) {
+  if (parsedCc.ok && parsedAbi.ok && subject !== null && pathCoverage !== null && sc !== null && key !== null && key.length > 0) {
     const sealPayload: ProofSealPayload = {
       schema,
       lowering,
@@ -568,7 +585,15 @@ export function receiptToAssuranceInput(
       target,
       proof_mode: proofMode,
       profile,
+      abi: parsedAbi.abi,
+      resolved_bindings: parsedAbi.resolvedBindings,
+      fp_env: parsedAbi.fpEnv,
+      caller_stack_window: parsedAbi.callerStackWindow,
       code_sha256: asString(objGet(root, "code_sha256")) ?? "",
+      code_va: asSafeInt(objGet(root, "code_va")),
+      rodata_va: asSafeInt(objGet(root, "rodata_va")),
+      rodata_bytes: asSafeInt(objGet(root, "rodata_bytes")),
+      rodata_pie: asBool(objGet(root, "rodata_pie")),
       rodata_sha256: asString(objGet(root, "rodata_sha256")),
       contract_sha256: asString(objGet(root, "contract_sha256")),
       spec_sha256: asString(objGet(root, "spec_sha256")) ?? "",
@@ -588,8 +613,32 @@ export function receiptToAssuranceInput(
       assumed_callees: assumedCalleesRes.callees,
       assumption_ledger: ledgerRes.ledger,
       solver_provenance: solverProvenance,
+      secondary_solver: parsedCc.secondarySolver,
+      secondary_solver_version: parsedCc.secondarySolverVersion,
+      crosscheck: parsedCc.crosscheck,
     };
     sealValid = verifyProofReceiptSeal(sealPayload, seal, key);
+    if (sealValid && opts.rodataVerified !== true) {
+      const elfRoLayout = extractElf64RoLayoutForSlice(opts.imageBytes, subject.slice_offset, subject.slice_length);
+      const roCheck = verifyReceiptRodataBinding({
+        codeVa: sealPayload.code_va ?? null,
+        rodataVa: sealPayload.rodata_va ?? null,
+        rodataBytes: sealPayload.rodata_bytes ?? null,
+        rodataSha256: sealPayload.rodata_sha256,
+        codeSliceLength: subject.slice_length,
+        receiptIsPie: sealPayload.rodata_pie ?? null,
+        callerStandalone: opts.standaloneRodata ?? null,
+        imageRoRegions: elfRoLayout !== null ? elfRoLayout.roRegions : null,
+        imageCodeVa: elfRoLayout !== null ? elfRoLayout.codeVa : null,
+        imageIsPie: opts.imageIsPie !== undefined && opts.imageIsPie !== null
+          ? opts.imageIsPie
+          : (elfRoLayout !== null ? elfRoLayout.isPie : null),
+        contractRodata: opts.contractRodata ?? null,
+      });
+      if (!roCheck.ok) {
+        sealValid = false;
+      }
+    }
   }
   if (!sealValid) {
     functional.push("contradiction_observed");
@@ -629,6 +678,10 @@ export function receiptToAssuranceInput(
       profile,
       proof_mode: proofMode,
       code_sha256: asString(objGet(root, "code_sha256")) ?? "",
+      code_va: asSafeInt(objGet(root, "code_va")),
+      rodata_va: asSafeInt(objGet(root, "rodata_va")),
+      rodata_bytes: asSafeInt(objGet(root, "rodata_bytes")),
+      rodata_pie: asBool(objGet(root, "rodata_pie")),
       rodata_sha256: asString(objGet(root, "rodata_sha256")),
       contract_sha256: asString(objGet(root, "contract_sha256")),
       spec_sha256: asString(objGet(root, "spec_sha256")) ?? "",

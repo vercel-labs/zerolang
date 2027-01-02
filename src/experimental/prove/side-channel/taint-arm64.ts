@@ -19,6 +19,7 @@
 import type { DecodedInsn, MemAccess } from "../../../arch/insn.ts";
 import type { RoutineContract } from "../../../catalog/schema.ts";
 import { checkDecodedArm64DitPreserved } from "../../../verify/arm64-dit-check.ts";
+import { resolveCallTarget, type CallContext, type CallTarget } from "../../../verify/calls.ts";
 import { buildCfg } from "../../../verify/cfg.ts";
 import {
   frameAccessRange,
@@ -30,6 +31,7 @@ import {
 } from "../../../verify/domain.ts";
 import { arm64GprIndex, arm64NormalizeReg } from "../../../verify/isa-arm64.ts";
 import type { LeafProfile } from "../../../verify/isa-profile.ts";
+import type { CertifiedJumpTable } from "../../../verify/jump-tables.ts";
 import { canonicalArm64RegBase, type ProofHints } from "../hints.ts";
 import type {
   RoutineSpec,
@@ -54,15 +56,31 @@ import {
   transferTablesArm64Sha256,
   type Arm64CtModelId,
 } from "./tables-arm64.ts";
+import {
+  BYTES_PER_TAINT_INTERVAL,
+  EMPTY_REGION_TAINT,
+  UNIFORM_REGION_TAINT,
+  firstUncoveredTaintedByte,
+  normalizeByteIntervals,
+  regionTaintAddRange,
+  regionTaintEquals,
+  regionTaintIsDirty,
+  regionTaintJoin,
+  regionTaintOverlapsRange,
+  regionTaintSubtractRange,
+  type ByteInterval as TaintByteInterval,
+  type RegionTaintMap,
+} from "./interval-map.ts";
 import type {
+  CalleeSideChannelSummary,
   DeclassifiedEntry,
+  SideChannelCallOptions,
   SideChannelResult,
   SideChannelViolation,
   Tier2EraseObligation,
 } from "./types.ts";
 
 const MAX_RPO_PASSES = 64;
-const MAX_FIXED_REGION_BYTES = 4096;
 const MAX_TAINT_TOTAL_BYTES = 16 * 1024 * 1024;
 const NUM_GPRS = 31;
 const NUM_VECS = 32;
@@ -83,9 +101,7 @@ type Arm64TaintState = {
   stack: Uint8Array;
   stackDirty: boolean;
   regions: Uint8Array;
-  regionBytes: Uint8Array[];
-  regionBytesDirty: boolean[];
-  regionHasBytes: boolean[];
+  regionMaps: RegionTaintMap[];
 };
 
 type ByteBudget = {
@@ -94,13 +110,101 @@ type ByteBudget = {
   exceeded: boolean;
 };
 
+function chargeArm64IntervalsBudget(budget: ByteBudget, map: RegionTaintMap): boolean {
+  if (map.uniform || map.intervals.length === 0) return true;
+  const bytes = map.intervals.length * BYTES_PER_TAINT_INTERVAL;
+  budget.allocated += bytes;
+  if (budget.allocated > budget.limit) {
+    budget.exceeded = true;
+    return false;
+  }
+  return true;
+}
+
 type RegionMeta = {
   regionId: string;
   paramName: string;
   writable: boolean;
   fixedSpan: number | null;
   spanParam: string | null;
+  spanParamRegIdx: number;
 };
+
+function resolveCanonicalArm64RegionSpan(
+  p: SpecParam & { kind: "ptr" },
+): { fixedSpan: number | null; spanParam: string | null } {
+  // Refuse conflicting dual span declarations fail-closed and follow canonical `spanExpr` order.
+  if (p.spanParam !== null && p.fixedSpan !== null) {
+    return { fixedSpan: null, spanParam: null };
+  }
+  if (p.spanExpr !== null) {
+    if (p.spanExpr.op === "const") return { fixedSpan: p.spanExpr.value, spanParam: null };
+    if (p.spanExpr.op === "param") return { fixedSpan: null, spanParam: p.spanExpr.name };
+    return { fixedSpan: null, spanParam: null };
+  }
+  return { fixedSpan: p.fixedSpan, spanParam: p.spanParam };
+}
+
+function hasOtherArm64SecretAlias(
+  regions: Uint8Array,
+  rIdx: number,
+  aliasMatrix: readonly (readonly boolean[])[],
+): boolean {
+  const row = aliasMatrix[rIdx] as readonly boolean[];
+  for (let j = 0; j < regions.length; j++) {
+    if (j !== rIdx && row[j] === true && (regions[j] as number) !== 0) return true;
+  }
+  return false;
+}
+
+function arm64FlowProvesLenCoversSpanParam(
+  flowState: FlowState,
+  lenRegIdx: number,
+  meta: RegionMeta,
+): boolean {
+  if (lenRegIdx < 0 || meta.spanParam === null) return false;
+  const lv = flowState.regs[lenRegIdx];
+  if (meta.regionId === flowState.lengthRegion && lv !== undefined && isInt(lv)) {
+    if (lv.minMinusLen !== null && lv.minMinusLen >= 0) return true;
+  }
+  if (meta.spanParamRegIdx >= 0 && flowState.written[meta.spanParamRegIdx] === false) {
+    if (lenRegIdx === meta.spanParamRegIdx) return true;
+    const diffs = flowState.regDiffs;
+    if (diffs !== undefined) {
+      for (let i = 0; i < diffs.length; i++) {
+        const d = diffs[i]!;
+        if (d.a === lenRegIdx && d.b === meta.spanParamRegIdx && d.delta >= 0) return true;
+        if (d.b === lenRegIdx && d.a === meta.spanParamRegIdx && d.delta <= 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function arm64CalleeOutputsOverlapErase(
+  calleeSecOuts: readonly SpecSecretOutput[],
+  ptrName: string,
+  eraseOff: SpecSecretEraseMemory["offBytes"],
+  eraseLen: SpecSecretEraseMemory["lenBytes"],
+): boolean {
+  for (let i = 0; i < calleeSecOuts.length; i++) {
+    const o = calleeSecOuts[i] as SpecSecretOutput;
+    if (o.ptr !== ptrName) continue;
+    if (
+      o.offBytes.kind === "const" &&
+      o.lenBytes.kind === "const" &&
+      eraseOff.kind === "const" &&
+      eraseLen.kind === "const"
+    ) {
+      const oEnd = o.offBytes.value + o.lenBytes.value;
+      const eEnd = eraseOff.value + eraseLen.value;
+      if (o.offBytes.value < eEnd && eraseOff.value < oEnd) return true;
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
 
 function allocU8(len: number, budget: ByteBudget): Uint8Array {
   if (len <= 0) return EMPTY_U8;
@@ -124,15 +228,9 @@ function allocZeroState(
   regionsMeta: readonly RegionMeta[],
   budget: ByteBudget,
 ): Arm64TaintState {
-  const regionBytes: Uint8Array[] = [];
-  const regionBytesDirty: boolean[] = [];
-  const regionHasBytes: boolean[] = [];
+  const regionMaps: RegionTaintMap[] = [];
   for (let i = 0; i < regionsMeta.length; i++) {
-    const r = regionsMeta[i] as RegionMeta;
-    const perByte = r.fixedSpan !== null && r.fixedSpan > 0 && r.fixedSpan <= MAX_FIXED_REGION_BYTES;
-    regionHasBytes.push(perByte);
-    regionBytes.push(EMPTY_U8);
-    regionBytesDirty.push(false);
+    regionMaps.push(EMPTY_REGION_TAINT);
   }
   return {
     gpr: allocU8(NUM_GPRS, budget),
@@ -142,20 +240,14 @@ function allocZeroState(
     stack: EMPTY_U8,
     stackDirty: false,
     regions: allocU8(regionsMeta.length, budget),
-    regionBytes,
-    regionBytesDirty,
-    regionHasBytes,
+    regionMaps,
   };
 }
 
 function cloneState(src: Arm64TaintState, budget: ByteBudget): Arm64TaintState {
-  const rb: Uint8Array[] = [];
-  const rbd: boolean[] = [];
-  const rhb: boolean[] = [];
-  for (let i = 0; i < src.regionBytes.length; i++) {
-    rb.push(src.regionBytes[i] as Uint8Array);
-    rbd.push(false);
-    rhb.push(src.regionHasBytes[i] === true);
+  const rm: RegionTaintMap[] = [];
+  for (let i = 0; i < src.regionMaps.length; i++) {
+    rm.push(src.regionMaps[i] as RegionTaintMap);
   }
   return {
     gpr: cloneU8(src.gpr, budget),
@@ -165,9 +257,7 @@ function cloneState(src: Arm64TaintState, budget: ByteBudget): Arm64TaintState {
     stack: src.stack,
     stackDirty: false,
     regions: cloneU8(src.regions, budget),
-    regionBytes: rb,
-    regionBytesDirty: rbd,
-    regionHasBytes: rhb,
+    regionMaps: rm,
   };
 }
 
@@ -176,28 +266,6 @@ function ensureStackWritable(st: Arm64TaintState, maxStack: number, budget: Byte
   st.stack = st.stack.length === 0 ? allocU8(maxStack, budget) : cloneU8(st.stack, budget);
   st.stackDirty = true;
   return st.stack;
-}
-
-function ensureRegionBytesWritable(
-  st: Arm64TaintState,
-  rIdx: number,
-  fixedSpan: number,
-  budget: ByteBudget,
-): Uint8Array {
-  if (st.regionBytesDirty[rIdx] === true) return st.regionBytes[rIdx] as Uint8Array;
-  const cur = st.regionBytes[rIdx] as Uint8Array;
-  let next: Uint8Array;
-  if (cur.length === 0) {
-    next = allocU8(fixedSpan, budget);
-    if (!budget.exceeded && (st.regions[rIdx] as number) !== 0) {
-      for (let i = 0; i < next.length; i++) next[i] = 1;
-    }
-  } else {
-    next = cloneU8(cur, budget);
-  }
-  st.regionBytes[rIdx] = next;
-  st.regionBytesDirty[rIdx] = true;
-  return next;
 }
 
 function joinStateInto(
@@ -245,50 +313,16 @@ function joinStateInto(
       }
     }
   }
-  for (let i = 0; i < dst.regions.length; i++) {
-    const prevReg = dst.regions[i] as number;
-    const srcReg = src.regions[i] as number;
-    const n = prevReg | srcReg;
-    if (n !== prevReg) { dst.regions[i] = n; changed = true; }
-    if (dst.regionHasBytes[i] === true && src.regionHasBytes[i] === true) {
-      const sb = src.regionBytes[i] as Uint8Array;
-      const db = dst.regionBytes[i] as Uint8Array;
-      if (sb.length === 0 && srcReg === 0) continue;
-      if (sb.length === 0 && srcReg !== 0) {
-        // Uniform secret 1 across whole span
-        if (db.length > 0) {
-          dst.regionBytes[i] = EMPTY_U8;
-          dst.regionBytesDirty[i] = false;
-          changed = true;
-        }
-        continue;
-      }
-      if (db.length === 0 && prevReg !== 0) {
-        // dst already uniform secret 1
-        continue;
-      }
-      if (db.length === 0) {
-        dst.regionBytes[i] = sb;
-        dst.regionBytesDirty[i] = false;
-        changed = true;
-      } else if (db !== sb) {
-        let needsWrite = false;
-        for (let k = 0; k < sb.length; k++) {
-          if (((db[k] as number) | (sb[k] as number)) !== (db[k] as number)) {
-            needsWrite = true;
-            break;
-          }
-        }
-        if (needsWrite) {
-          const span = (regionsMeta[i] as RegionMeta).fixedSpan ?? sb.length;
-          const w = ensureRegionBytesWritable(dst, i, span, budget);
-          if (budget.exceeded) return true;
-          for (let k = 0; k < w.length; k++) {
-            const n2 = (w[k] as number) | (sb[k] as number);
-            if (n2 !== w[k]) { w[k] = n2; changed = true; }
-          }
-        }
-      }
+  for (let i = 0; i < dst.regionMaps.length; i++) {
+    const dm = dst.regionMaps[i] as RegionTaintMap;
+    const sm = src.regionMaps[i] as RegionTaintMap;
+    if (dm === sm) continue;
+    const joined = regionTaintJoin(dm, sm, (regionsMeta[i] as RegionMeta).fixedSpan);
+    if (!regionTaintEquals(dm, joined)) {
+      if (!chargeArm64IntervalsBudget(budget, joined)) return true;
+      dst.regionMaps[i] = joined;
+      dst.regions[i] = regionTaintIsDirty(joined) ? 1 : 0;
+      changed = true;
     }
   }
   return changed;
@@ -649,29 +683,6 @@ function byteSpanCoversFullParam(
   return false;
 }
 
-function byteCoveredBySpans(
-  paramName: string,
-  byteIdx: number,
-  outputs: readonly SpecSecretOutput[],
-  erases: readonly SpecSecretEraseMemory[],
-): boolean {
-  for (let i = 0; i < outputs.length; i++) {
-    const o = outputs[i] as SpecSecretOutput;
-    if (o.ptr !== paramName) continue;
-    if (o.offBytes.kind === "const" && o.lenBytes.kind === "const") {
-      if (byteIdx >= o.offBytes.value && byteIdx < o.offBytes.value + o.lenBytes.value) return true;
-    }
-  }
-  for (let i = 0; i < erases.length; i++) {
-    const e = erases[i] as SpecSecretEraseMemory;
-    if (e.ptr !== paramName) continue;
-    if (e.offBytes.kind === "const" && e.lenBytes.kind === "const") {
-      if (byteIdx >= e.offBytes.value && byteIdx < e.offBytes.value + e.lenBytes.value) return true;
-    }
-  }
-  return false;
-}
-
 function resolveAccessOffset(flowState: FlowState, ptrVal: PtrVal, access: MemAccess): number | null {
   if (ptrVal.offLo !== ptrVal.offHi) return null;
   let off = ptrVal.offLo + access.disp;
@@ -713,17 +724,13 @@ function readMemTaint(
   const bases = ptrBases(val);
   if (bases.length === 1) {
     const rIdx = findRegionIndexById(regionsMeta, bases[0] as string);
-    if (rIdx >= 0 && st.regionHasBytes[rIdx] === true) {
-      const ba = st.regionBytes[rIdx] as Uint8Array;
+    if (rIdx >= 0) {
+      const meta = regionsMeta[rIdx] as RegionMeta;
       const off = resolveAccessOffset(flowState, val, access);
-      if (ba.length > 0 && off !== null && off + access.width <= ba.length) {
-        let t = 0;
-        for (let b = off; b < off + access.width; b++) t |= ba[b] as number;
-        const row = aliasMatrix[rIdx] as readonly boolean[];
-        for (let j = 0; j < regionsMeta.length; j++) {
-          if (j !== rIdx && row[j] === true && (st.regions[j] as number) !== 0) t = 1;
+      if (off !== null && (meta.fixedSpan === null || off + access.width <= meta.fixedSpan)) {
+        if (!hasOtherArm64SecretAlias(st.regions, rIdx, aliasMatrix)) {
+          return regionTaintOverlapsRange(st.regionMaps[rIdx] as RegionTaintMap, off, off + access.width) ? 1 : 0;
         }
-        return t;
       }
     }
   }
@@ -779,23 +786,14 @@ function writeMemTaint(
       for (let j = 0; j < regionsMeta.length; j++) {
         if (row[j] !== true) continue;
         const jMeta = regionsMeta[j] as RegionMeta;
-        const jSpan = jMeta.fixedSpan ?? 0;
-        const prevReg = st.regions[j] as number;
-        const prevBuf = st.regionBytes[j] as Uint8Array;
-        if (st.regionHasBytes[j] === true && jSpan > 0) {
-          const off = bases.length === 1 && j === rIdx ? resolveAccessOffset(flowState, val, access) : null;
-          if (off !== null && off + access.width <= jSpan) {
-            if (prevBuf.length === 0 && prevReg === 1) continue;
-            const ba = ensureRegionBytesWritable(st, j, jSpan, budget);
-            if (budget.exceeded) return;
-            for (let b = off; b < off + access.width; b++) ba[b] = 1;
-            st.regions[j] = 1;
-          } else {
-            st.regionBytes[j] = EMPTY_U8;
-            st.regionBytesDirty[j] = false;
-            st.regions[j] = 1;
-          }
+        const off = bases.length === 1 && j === rIdx ? resolveAccessOffset(flowState, val, access) : null;
+        if (off !== null && (jMeta.fixedSpan === null || off + access.width <= jMeta.fixedSpan)) {
+          const updated = regionTaintAddRange(st.regionMaps[j] as RegionTaintMap, off, off + access.width, jMeta.fixedSpan);
+          if (!chargeArm64IntervalsBudget(budget, updated)) return;
+          st.regionMaps[j] = updated;
+          st.regions[j] = 1;
         } else {
+          st.regionMaps[j] = UNIFORM_REGION_TAINT;
           st.regions[j] = 1;
         }
       }
@@ -803,24 +801,510 @@ function writeMemTaint(
     return;
   }
 
-  // Public store: exact strong update for unambiguous fixed-span region, singleton offset, no secret alias.
+  // Public store: exact strong interval subtraction for unambiguous region, singleton offset, no secret alias.
   if (bases.length === 1) {
     const rIdx = findRegionIndexById(regionsMeta, bases[0] as string);
-    if (rIdx >= 0 && st.regionHasBytes[rIdx] === true) {
+    if (rIdx >= 0) {
       const meta = regionsMeta[rIdx] as RegionMeta;
-      const span = meta.fixedSpan ?? 0;
+      const curMap = st.regionMaps[rIdx] as RegionTaintMap;
+      if (!regionTaintIsDirty(curMap)) return;
       const off = resolveAccessOffset(flowState, val, access);
-      if (span > 0 && off !== null && off + access.width <= span) {
-        if ((st.regions[rIdx] as number) === 0 && (st.regionBytes[rIdx] as Uint8Array).length === 0) return;
-        const ba = ensureRegionBytesWritable(st, rIdx, span, budget);
-        if (budget.exceeded) return;
-        for (let b = off; b < off + access.width; b++) ba[b] = 0;
-        let anyByte = 0;
-        for (let b = 0; b < ba.length; b++) anyByte |= ba[b] as number;
-        st.regions[rIdx] = anyByte;
+      if (off !== null && (meta.fixedSpan === null || off + access.width <= meta.fixedSpan)) {
+        if (!hasOtherArm64SecretAlias(st.regions, rIdx, aliasMatrix)) {
+          const updated = regionTaintSubtractRange(curMap, off, off + access.width, meta.fixedSpan);
+          if (!chargeArm64IntervalsBudget(budget, updated)) return;
+          st.regionMaps[rIdx] = updated;
+          st.regions[rIdx] = regionTaintIsDirty(updated) ? 1 : 0;
+        }
       }
     }
   }
+}
+
+/**
+ * Interprocedural CT summary helpers for AArch64 (`bl` direct calls and out-of-slice `b` tail calls).
+ *
+ * Precedent: Almeida, Barbosa, Barthe, Dupressoir, Emmi, "Verifying Constant-Time Implementations"
+ * (USENIX Security 2016, `ct-verif`) and Barthe et al. (CCS 2014) — modular constant-time summary
+ * composition keyed by `(rangeId, entryOffset)` and pinned by code/model digests.
+ */
+function findArm64CalleeSummary(
+  summaries: readonly CalleeSideChannelSummary[] | undefined,
+  rangeId: string,
+  entryOffset: number,
+): CalleeSideChannelSummary | null {
+  if (summaries === undefined) return null;
+  for (let i = 0; i < summaries.length; i++) {
+    const s = summaries[i] as CalleeSideChannelSummary;
+    if (s.rangeId === rangeId && (s.entryOffset ?? 0) === entryOffset) return s;
+  }
+  return null;
+}
+
+function arm64CallEntryOffset(insn: DecodedInsn, ctx: CallContext, target: CallTarget): number {
+  const rel = insn.branchTarget;
+  if (rel === null) return -1;
+  return ctx.callerVa + rel - target.entryVa;
+}
+
+function validateArm64CalleeSummary(
+  insn: DecodedInsn,
+  target: CallTarget,
+  summary: CalleeSideChannelSummary | null,
+  entryOffset: number,
+  model: Arm64CtModelId,
+  expectedLatSha: string,
+  expectedTransferSha: string,
+): SideChannelViolation | null {
+  const entry = entryOffset === 0 ? "" : " for entry +" + String(entryOffset);
+  if (summary === null) {
+    return fail(
+      "ct-callee-unverified",
+      insn,
+      "interprocedural",
+      target.rangeId,
+      `callee '${target.rangeId}' has no verified side-channel summary${entry} at 0x${insn.offset.toString(16)}`,
+    );
+  }
+  if (!summary.constantTime || summary.secretErasure !== "proved") {
+    return fail(
+      "ct-callee-unverified",
+      insn,
+      "interprocedural",
+      target.rangeId,
+      `callee '${target.rangeId}' is not proved constant-time and secret-erasing at 0x${insn.offset.toString(16)}`,
+    );
+  }
+  if (summary.codeSha256 !== target.contract.code_sha256) {
+    return fail(
+      "ct-callee-unverified",
+      insn,
+      "interprocedural",
+      target.rangeId,
+      `callee '${target.rangeId}' summary code_sha256 disagrees with pinned contract at 0x${insn.offset.toString(16)}`,
+    );
+  }
+  if (
+    summary.model !== model ||
+    summary.latencyTableSha256 !== expectedLatSha ||
+    summary.transferTablesSha256 !== expectedTransferSha
+  ) {
+    return fail(
+      "ct-callee-model-mismatch",
+      insn,
+      "interprocedural",
+      target.rangeId,
+      `callee '${target.rangeId}' summary timing model or table digest disagrees with caller model '${model}' at 0x${insn.offset.toString(16)}`,
+    );
+  }
+  return null;
+}
+
+function arm64ContractParamWidth(cp: RoutineContract["abi"]["params"][number]): number {
+  if (cp.kind === "int") return cp.width;
+  if (cp.kind === "f32") return 32;
+  if (cp.kind === "f64") return 64;
+  if (cp.kind === "vec4f") return 128;
+  return 64;
+}
+
+function arm64ContractReturnWidth(cr: RoutineContract["abi"]["returns"][number]): number {
+  if (cr.kind === "int") return cr.width;
+  if (cr.kind === "f32") return 32;
+  if (cr.kind === "f64") return 64;
+  if (cr.kind === "vec4f") return 128;
+  return 64;
+}
+
+function checkArm64CallSiteAndArgs(
+  pre: Arm64TaintState,
+  insn: DecodedInsn,
+  flowState: FlowState,
+  target: CallTarget,
+  summary: CalleeSideChannelSummary,
+  regionsMeta: readonly RegionMeta[],
+  aliasMatrix: readonly (readonly boolean[])[],
+  isTailCall: boolean,
+): SideChannelViolation | null {
+  const calleeParams = target.contract.abi.params;
+  const calleeParamGprs = new Set<number>();
+  const calleeParamVecs = new Map<number, boolean>();
+  for (let i = 0; i < calleeParams.length; i++) {
+    const cp = calleeParams[i] as (typeof calleeParams)[number];
+    const gIdx = parseArm64Gpr(cp.reg);
+    if (gIdx >= 0) {
+      calleeParamGprs.add(gIdx);
+      continue;
+    }
+    const vp = parseArm64Vec(cp.reg, arm64ContractParamWidth(cp));
+    if (vp !== null) {
+      const prev = calleeParamVecs.get(vp.idx) === true;
+      calleeParamVecs.set(vp.idx, prev || vp.is128);
+    }
+  }
+
+  // 1. Cleanliness check: every non-parameter GPR, NEON vector lane, PSTATE flag, FPSR.QC, and stack byte must be Public.
+  const kindLabel = isTailCall ? "tail-call" : "call";
+  for (let g = 0; g < NUM_GPRS; g++) {
+    if (calleeParamGprs.has(g)) continue;
+    const mask = pre.gpr[g] as number;
+    if (mask !== 0) {
+      return fail(
+        "ct-callee-dirty-call-site",
+        insn,
+        "interprocedural",
+        `x${String(g)}:${formatArm64GprLanes(mask)}`,
+        `non-parameter register 'x${String(g)}' holds secret taint at ${kindLabel} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
+    }
+  }
+  for (let v = 0; v < NUM_VECS; v++) {
+    const lo = pre.vec[v * VEC_LANES] as number;
+    const hi = pre.vec[v * VEC_LANES + 1] as number;
+    const isParamVec = calleeParamVecs.has(v);
+    const paramIs128 = calleeParamVecs.get(v) === true;
+    if (!isParamVec && lo !== 0) {
+      return fail(
+        "ct-callee-dirty-call-site",
+        insn,
+        "interprocedural",
+        `v${String(v)}:bits[0..63]`,
+        `non-parameter vector register 'v${String(v)}' low 64 bits hold secret taint at ${kindLabel} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
+    }
+    if ((!isParamVec || !paramIs128) && hi !== 0) {
+      return fail(
+        "ct-callee-dirty-call-site",
+        insn,
+        "interprocedural",
+        `v${String(v)}:bits[64..127]`,
+        `vector register 'v${String(v)}' upper 64 bits hold secret taint at ${kindLabel} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
+    }
+  }
+  for (let f = 0; f < ARM64_FLAG_COUNT; f++) {
+    if ((pre.flags[f] as number) !== 0) {
+      const fname = ARM64_FLAG_NAMES[f] as string;
+      return fail(
+        "ct-callee-dirty-call-site",
+        insn,
+        "interprocedural",
+        "flag:" + fname,
+        `PSTATE flag '${fname}' holds secret taint at ${kindLabel} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
+    }
+  }
+  if (pre.fpsrQc !== 0) {
+    return fail(
+      "ct-callee-dirty-call-site",
+      insn,
+      "interprocedural",
+      "fpsr.qc",
+      `sticky saturation flag 'FPSR.QC' holds secret taint at ${kindLabel} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+    );
+  }
+  if (pre.stack.length > 0) {
+    let firstDirty = -1;
+    let lastDirty = -1;
+    for (let d = 1; d <= pre.stack.length; d++) {
+      if ((pre.stack[d - 1] as number) !== 0) {
+        if (firstDirty < 0) firstDirty = d;
+        lastDirty = d;
+      } else if (firstDirty >= 0) {
+        break;
+      }
+    }
+    if (firstDirty >= 0) {
+      return fail(
+        isTailCall ? "ct-secret-stack-not-erased" : "ct-callee-dirty-call-site",
+        insn,
+        isTailCall ? "secret-erasure" : "interprocedural",
+        `stack[depth=${String(firstDirty)}..${String(lastDirty)}]`,
+        `stack depth [${String(firstDirty)}..${String(lastDirty)}] holds secret taint at ${kindLabel} to '${target.rangeId}' (0x${insn.offset.toString(16)})`,
+      );
+    }
+  }
+
+  // 2. Argument classification check: secret values or secret pointees require matching callee secret scope.
+  const calleeSecParams = summary.secrets !== null ? summary.secrets.params : [];
+  for (let i = 0; i < calleeParams.length; i++) {
+    const cp = calleeParams[i] as (typeof calleeParams)[number];
+    let acceptsValue = false;
+    let acceptsPointee = false;
+    for (let j = 0; j < calleeSecParams.length; j++) {
+      const sp = calleeSecParams[j] as (typeof calleeSecParams)[number];
+      if (sp.name === cp.name) {
+        if (sp.scope === "value" || sp.scope === "both") acceptsValue = true;
+        if (sp.scope === "pointee" || sp.scope === "both") acceptsPointee = true;
+      }
+    }
+    const gIdx = parseArm64Gpr(cp.reg);
+    if (gIdx >= 0) {
+      if ((pre.gpr[gIdx] as number) !== 0 && !acceptsValue) {
+        return fail(
+          "ct-callee-secret-arg",
+          insn,
+          "interprocedural",
+          `${target.rangeId}:${cp.name}`,
+          `secret value in '${cp.reg}' passed to public parameter '${cp.name}' of '${target.rangeId}' at 0x${insn.offset.toString(16)}`,
+        );
+      }
+      if (cp.kind === "ptr" || cp.kind === "struct_ptr") {
+        const rv = flowState.regs[gIdx];
+        if (rv !== undefined && isPtr(rv)) {
+          const bases = ptrBases(rv);
+          let pointeeSecret = false;
+          let anyStackTainted = false;
+          for (let sb = 0; sb < pre.stack.length; sb++) {
+            if ((pre.stack[sb] as number) !== 0) { anyStackTainted = true; break; }
+          }
+          let anyRegionTainted = false;
+          for (let rj = 0; rj < regionsMeta.length; rj++) {
+            if ((pre.regions[rj] as number) !== 0) { anyRegionTainted = true; break; }
+          }
+          for (let b = 0; b < bases.length; b++) {
+            const base = bases[b] as string;
+            if (base === "rodata" || base.startsWith("rodata:")) continue;
+            if (base === "stack" || base === "frame") {
+              if (anyStackTainted) pointeeSecret = true;
+              continue;
+            }
+            const rIdx = findRegionIndexById(regionsMeta, base);
+            if (rIdx >= 0) {
+              const row = aliasMatrix[rIdx] as readonly boolean[];
+              for (let j = 0; j < regionsMeta.length; j++) {
+                if (row[j] === true && (pre.regions[j] as number) !== 0) pointeeSecret = true;
+              }
+            } else if (anyRegionTainted || anyStackTainted) {
+              pointeeSecret = true;
+            }
+          }
+          if (pointeeSecret && !acceptsPointee) {
+            return fail(
+              "ct-callee-secret-arg",
+              insn,
+              "interprocedural",
+              `${target.rangeId}:*${cp.name}`,
+              `pointer to secret memory passed in '${cp.reg}' to public pointee parameter '${cp.name}' of '${target.rangeId}' at 0x${insn.offset.toString(16)}`,
+            );
+          }
+        }
+      }
+      continue;
+    }
+    const vp = parseArm64Vec(cp.reg, arm64ContractParamWidth(cp));
+    if (vp !== null) {
+      const vt = (pre.vec[vp.idx * VEC_LANES] as number) | (vp.is128 ? (pre.vec[vp.idx * VEC_LANES + 1] as number) : 0);
+      if (vt !== 0 && !acceptsValue) {
+        return fail(
+          "ct-callee-secret-arg",
+          insn,
+          "interprocedural",
+          `${target.rangeId}:${cp.name}`,
+          `secret vector value in '${cp.reg}' passed to public parameter '${cp.name}' of '${target.rangeId}' at 0x${insn.offset.toString(16)}`,
+        );
+      }
+    }
+  }
+  return null;
+}
+
+function applyArm64CalleeSummaryToState(
+  pre: Arm64TaintState,
+  insn: DecodedInsn,
+  flowState: FlowState,
+  target: CallTarget,
+  validSum: CalleeSideChannelSummary,
+  regionsMeta: readonly RegionMeta[],
+  aliasMatrix: readonly (readonly boolean[])[],
+  enforceCt: boolean,
+  isTailCall: boolean,
+  budget: ByteBudget,
+  transitiveDeclassified: DeclassifiedEntry[] | null,
+): { ok: true; state: Arm64TaintState } | SideChannelViolation {
+  const next = cloneState(pre, budget);
+  if (budget.exceeded) {
+    return fail("ct-analysis-budget", insn, "taint-fixpoint", "byte-budget", `taint buffer budget exceeded (${String(budget.limit)} bytes)`);
+  }
+
+  // Callee guarantees erasure of every clobbered GPR, NEON vector, PSTATE flag, and FPSR.QC.
+  for (let i = 0; i < target.contract.abi.clobbers.length; i++) {
+    const cl = (target.contract.abi.clobbers[i] as string).toLowerCase();
+    if (cl === "flags") {
+      for (let f = 0; f < ARM64_FLAG_COUNT; f++) next.flags[f] = 0;
+      continue;
+    }
+    const gIdx = parseArm64Gpr(cl);
+    if (gIdx >= 0) { next.gpr[gIdx] = 0; continue; }
+    const vp = parseArm64Vec(cl, 128);
+    if (vp !== null) {
+      next.vec[vp.idx * VEC_LANES] = 0;
+      next.vec[vp.idx * VEC_LANES + 1] = 0;
+    }
+  }
+  if (!isTailCall) {
+    // `bl` writes the public return address into x30 (LR).
+    next.gpr[30] = 0;
+  }
+  next.fpsrQc = 0;
+
+  // Apply callee return classifications (both "secret" and "declassified" stay Secret in caller!).
+  const calleeSecRets = validSum.secrets !== null ? validSum.secrets.returns : [];
+  for (let i = 0; i < target.contract.abi.returns.length; i++) {
+    const cr = target.contract.abi.returns[i] as (typeof target.contract.abi.returns)[number];
+    let cls: SpecSecretClassification = "public";
+    let reason: string | null = null;
+    for (let j = 0; j < calleeSecRets.length; j++) {
+      const sr = calleeSecRets[j] as (typeof calleeSecRets)[number];
+      if (sr.name === cr.name) { cls = sr.classification; reason = sr.reason; break; }
+    }
+    const crWidth = arm64ContractReturnWidth(cr);
+    const gIdx = parseArm64Gpr(cr.reg);
+    if (gIdx >= 0) {
+      next.gpr[gIdx] = cls === "public" ? 0 : widthToArm64GprLanes(crWidth);
+    } else {
+      const vp = parseArm64Vec(cr.reg, crWidth);
+      if (vp !== null) {
+        const t = cls === "public" ? 0 : 1;
+        next.vec[vp.idx * VEC_LANES] = t;
+        next.vec[vp.idx * VEC_LANES + 1] = vp.is128 ? t : 0;
+      }
+    }
+    if (enforceCt && cls === "declassified" && reason !== null && transitiveDeclassified !== null) {
+      transitiveDeclassified.push({ target: `callee:${target.rangeId}:return:${cr.name}`, reason });
+    }
+  }
+
+  // Propagate callee secret outputs into caller memory regions & log transitive declassifications.
+  const calleeSecOuts = validSum.secrets !== null ? validSum.secrets.outputs : [];
+  for (let i = 0; i < calleeSecOuts.length; i++) {
+    const co = calleeSecOuts[i] as SpecSecretOutput;
+    for (let p = 0; p < target.contract.abi.params.length; p++) {
+      const cp = target.contract.abi.params[p] as (typeof target.contract.abi.params)[number];
+      if (cp.name === co.ptr) {
+        const gIdx = parseArm64Gpr(cp.reg);
+        const rv = gIdx >= 0 ? flowState.regs[gIdx] : undefined;
+        if (rv !== undefined && isPtr(rv)) {
+          const bases = ptrBases(rv);
+          for (let b = 0; b < bases.length; b++) {
+            const rIdx = findRegionIndexById(regionsMeta, bases[b] as string);
+            if (rIdx >= 0) {
+              const row = aliasMatrix[rIdx] as readonly boolean[];
+              for (let j = 0; j < regionsMeta.length; j++) {
+                if (row[j] !== true) continue;
+                const jMeta = regionsMeta[j] as RegionMeta;
+                if (
+                  bases.length === 1 &&
+                  j === rIdx &&
+                  rv.offLo === rv.offHi &&
+                  co.offBytes.kind === "const" &&
+                  co.lenBytes.kind === "const" &&
+                  rv.offLo + co.offBytes.value >= 0 &&
+                  (jMeta.fixedSpan === null || rv.offLo + co.offBytes.value + co.lenBytes.value <= jMeta.fixedSpan)
+                ) {
+                  const start = rv.offLo + co.offBytes.value;
+                  const end = start + co.lenBytes.value;
+                  const updated = regionTaintAddRange(next.regionMaps[j] as RegionTaintMap, start, end, jMeta.fixedSpan);
+                  if (!chargeArm64IntervalsBudget(budget, updated)) {
+                    return fail("ct-analysis-budget", insn, "taint-fixpoint", "byte-budget", `taint buffer budget exceeded (${String(budget.limit)} bytes)`);
+                  }
+                  next.regionMaps[j] = updated;
+                  next.regions[j] = 1;
+                } else {
+                  next.regions[j] = 1;
+                  next.regionMaps[j] = UNIFORM_REGION_TAINT;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (enforceCt && co.classification === "declassified" && co.reason !== null && transitiveDeclassified !== null) {
+      transitiveDeclassified.push({ target: `callee:${target.rangeId}:output:${co.ptr}`, reason: co.reason });
+    }
+  }
+
+  // Strong-clear memory spans independently proved zeroed by the callee (`secretErasure === "proved"`).
+  // Precedent: Almeida et al. (ct-verif, USENIX Security 2016) & LLVM MemorySSA / GCC IPA-modref.
+  const calleeErases = validSum.secrets !== null ? validSum.secrets.erase.memory : [];
+  if (validSum.constantTime && validSum.secretErasure === "proved" && calleeErases.length > 0) {
+    for (let i = 0; i < calleeErases.length; i++) {
+      const em = calleeErases[i] as SpecSecretEraseMemory;
+      if (arm64CalleeOutputsOverlapErase(calleeSecOuts, em.ptr, em.offBytes, em.lenBytes)) continue;
+      let cp: (typeof target.contract.abi.params)[number] | null = null;
+      for (let p = 0; p < target.contract.abi.params.length; p++) {
+        const cand = target.contract.abi.params[p] as (typeof target.contract.abi.params)[number];
+        if (cand.name === em.ptr) { cp = cand; break; }
+      }
+      if (cp === null || (cp.kind !== "ptr" && cp.kind !== "struct_ptr")) continue;
+      const gIdx = parseArm64Gpr(cp.reg);
+      const rv = gIdx >= 0 ? flowState.regs[gIdx] : undefined;
+      if (rv === undefined || !isPtr(rv)) continue;
+      const bases = ptrBases(rv);
+      if (bases.length !== 1) continue;
+      const rIdx = findRegionIndexById(regionsMeta, bases[0] as string);
+      if (rIdx < 0) continue;
+      const meta = regionsMeta[rIdx] as RegionMeta;
+      if (!meta.writable) continue;
+      if (hasOtherArm64SecretAlias(next.regions, rIdx, aliasMatrix)) continue;
+
+      if (
+        rv.offLo === rv.offHi &&
+        em.offBytes.kind === "const" &&
+        em.lenBytes.kind === "const" &&
+        em.lenBytes.value > 0
+      ) {
+        const start = rv.offLo + em.offBytes.value;
+        const end = start + em.lenBytes.value;
+        const curMap = next.regionMaps[rIdx] as RegionTaintMap;
+        if (meta.fixedSpan !== null && start === 0 && end >= meta.fixedSpan) {
+          next.regions[rIdx] = 0;
+          next.regionMaps[rIdx] = EMPTY_REGION_TAINT;
+        } else if (
+          start >= 0 &&
+          (meta.fixedSpan === null || end <= meta.fixedSpan) &&
+          regionTaintIsDirty(curMap)
+        ) {
+          const updated = regionTaintSubtractRange(curMap, start, end, meta.fixedSpan);
+          if (!chargeArm64IntervalsBudget(budget, updated)) {
+            return fail("ct-analysis-budget", insn, "taint-fixpoint", "byte-budget", `taint buffer budget exceeded (${String(budget.limit)} bytes)`);
+          }
+          next.regionMaps[rIdx] = updated;
+          next.regions[rIdx] = regionTaintIsDirty(updated) ? 1 : 0;
+        }
+      } else if (
+        rv.offLo === 0 &&
+        rv.offHi === 0 &&
+        em.offBytes.kind === "const" &&
+        em.offBytes.value === 0 &&
+        em.lenBytes.kind === "param" &&
+        meta.spanParam !== null
+      ) {
+        let lpRegIdx = -1;
+        for (let p = 0; p < target.contract.abi.params.length; p++) {
+          const cand = target.contract.abi.params[p] as (typeof target.contract.abi.params)[number];
+          if (cand.name === em.lenBytes.name && cand.kind === "int") {
+            lpRegIdx = parseArm64Gpr(cand.reg);
+            break;
+          }
+        }
+        if (arm64FlowProvesLenCoversSpanParam(flowState, lpRegIdx, meta)) {
+          next.regions[rIdx] = 0;
+          next.regionMaps[rIdx] = EMPTY_REGION_TAINT;
+        }
+      }
+    }
+  }
+
+  if (enforceCt && transitiveDeclassified !== null) {
+    for (let i = 0; i < validSum.declassified.length; i++) {
+      const d = validSum.declassified[i] as DeclassifiedEntry;
+      transitiveDeclassified.push({ target: `callee:${target.rangeId}:${d.target}`, reason: d.reason });
+    }
+  }
+
+  return { ok: true, state: next };
 }
 
 function stepArm64Insn(
@@ -833,13 +1317,113 @@ function stepArm64Insn(
   aliasMatrix: readonly (readonly boolean[])[],
   enforceCt: boolean,
   budget: ByteBudget,
+  contract: RoutineContract,
+  callOpts: SideChannelCallOptions | null,
+  tailCallOffsets: ReadonlySet<number>,
+  certifiedJtOffsets: ReadonlySet<number>,
+  expectedLatSha: string,
+  expectedTransferSha: string,
+  transitiveDeclassified: DeclassifiedEntry[] | null,
 ): { ok: true; state: Arm64TaintState } | SideChannelViolation {
   const op = insn.opName;
 
-  if (op === "bl" || op === "blr") {
-    return fail("ct-call-unsupported", insn, "constant-time", op, `calls inside secret-annotated AArch64 routines are not yet supported at offset 0x${insn.offset.toString(16)}`);
+  if (op === "blr" || insn.opClass === "call_indirect") {
+    return fail(
+      "ct-call-unsupported",
+      insn,
+      "constant-time",
+      op,
+      `indirect calls ('${op}') inside secret-annotated AArch64 routines are not supported at offset 0x${insn.offset.toString(16)}`,
+    );
+  }
+  if (op === "bl") {
+    const callCtx = callOpts?.callCtx ?? null;
+    if (callCtx === null) {
+      return fail(
+        "ct-call-unsupported",
+        insn,
+        "constant-time",
+        op,
+        `calls inside secret-annotated AArch64 routines require a verified CallContext and calleeSummaries at offset 0x${insn.offset.toString(16)}`,
+      );
+    }
+    const resolved = resolveCallTarget(insn, callCtx, "call", contract);
+    if (!resolved.ok) {
+      return fail("ct-callee-unverified", insn, "interprocedural", resolved.violation.code, resolved.violation.message);
+    }
+    const target = resolved.target;
+    const entryOffset = arm64CallEntryOffset(insn, callCtx, target);
+    const summary = findArm64CalleeSummary(callOpts?.calleeSummaries, target.rangeId, entryOffset);
+    const sumErr = validateArm64CalleeSummary(insn, target, summary, entryOffset, model, expectedLatSha, expectedTransferSha);
+    if (sumErr !== null) return sumErr;
+    const validSum = summary as CalleeSideChannelSummary;
+    if (enforceCt) {
+      const siteErr = checkArm64CallSiteAndArgs(pre, insn, flowState, target, validSum, regionsMeta, aliasMatrix, false);
+      if (siteErr !== null) return siteErr;
+    }
+    return applyArm64CalleeSummaryToState(
+      pre,
+      insn,
+      flowState,
+      target,
+      validSum,
+      regionsMeta,
+      aliasMatrix,
+      enforceCt,
+      false,
+      budget,
+      transitiveDeclassified,
+    );
+  }
+  if (op === "b" && tailCallOffsets.has(insn.offset)) {
+    const callCtx = callOpts?.callCtx ?? null;
+    if (callCtx === null) {
+      return fail(
+        "ct-call-unsupported",
+        insn,
+        "constant-time",
+        "tail-call",
+        `tail calls inside secret-annotated AArch64 routines require a verified CallContext and calleeSummaries at offset 0x${insn.offset.toString(16)}`,
+      );
+    }
+    const resolved = resolveCallTarget(insn, callCtx, "tail-call", contract);
+    if (!resolved.ok) {
+      return fail("ct-callee-unverified", insn, "interprocedural", resolved.violation.code, resolved.violation.message);
+    }
+    const target = resolved.target;
+    const entryOffset = arm64CallEntryOffset(insn, callCtx, target);
+    const summary = findArm64CalleeSummary(callOpts?.calleeSummaries, target.rangeId, entryOffset);
+    const sumErr = validateArm64CalleeSummary(insn, target, summary, entryOffset, model, expectedLatSha, expectedTransferSha);
+    if (sumErr !== null) return sumErr;
+    const validSum = summary as CalleeSideChannelSummary;
+    if (enforceCt) {
+      const siteErr = checkArm64CallSiteAndArgs(pre, insn, flowState, target, validSum, regionsMeta, aliasMatrix, true);
+      if (siteErr !== null) return siteErr;
+    }
+    return applyArm64CalleeSummaryToState(
+      pre,
+      insn,
+      flowState,
+      target,
+      validSum,
+      regionsMeta,
+      aliasMatrix,
+      enforceCt,
+      true,
+      budget,
+      transitiveDeclassified,
+    );
   }
   if (op === "br") {
+    if (!certifiedJtOffsets.has(insn.offset)) {
+      return fail(
+        "ct-indirect-branch-unsupported",
+        insn,
+        "constant-time",
+        "br",
+        `indirect branch '${op}' requires a certified jump table at offset 0x${insn.offset.toString(16)}`,
+      );
+    }
     const tgt = insn.srcReg ?? (insn.readsRegs[0] as string | undefined) ?? null;
     if (enforceCt && tgt !== null && readRegTaint(pre, tgt, 64) !== 0) {
       return fail("ct-secret-indirect-branch", insn, "constant-time", tgt, `indirect branch '${op}' uses secret target register '${tgt}' at offset 0x${insn.offset.toString(16)}`);
@@ -1032,6 +1616,7 @@ export function verifySideChannelArm64(
   hints: ProofHints | null,
   profile: LeafProfile,
   model: Arm64CtModelId = "aarch64-dit-v1",
+  callOpts: SideChannelCallOptions | null = null,
 ): SideChannelResult {
   const secrets = spec.secrets ?? null;
   if (secrets === null) {
@@ -1041,10 +1626,132 @@ export function verifySideChannelArm64(
     return fail("ct-unmodeled-insn", null, "decode", "empty", "missing AArch64 instructions or FlowStates");
   }
 
+  const indexOf = new Map<number, number>();
+  let byteLength = 0;
+  for (let i = 0; i < insns.length; i++) {
+    const ins = insns[i] as DecodedInsn;
+    indexOf.set(ins.offset, i);
+    const end = ins.offset + ins.length;
+    if (end > byteLength) byteLength = end;
+  }
+
+  const expectedLatSha = latencyTableArm64Sha256(model);
+  const expectedTransferSha = transferTablesArm64Sha256();
+  const tailCallOffsets = new Set<number>();
+  const verifiedDitCallees = new Set<number>();
+  const callCtx = callOpts?.callCtx ?? null;
+  if (callCtx !== null) {
+    for (let i = 0; i < insns.length; i++) {
+      const ins = insns[i] as DecodedInsn;
+      const isDirectCall = ins.opName === "bl" && ins.branchTarget !== null;
+      const isExternalTail =
+        ins.opName === "b" && ins.branchTarget !== null && (ins.branchTarget < 0 || ins.branchTarget >= byteLength);
+      if (isExternalTail) tailCallOffsets.add(ins.offset);
+      if (isDirectCall || isExternalTail) {
+        const kind: "call" | "tail-call" = isExternalTail ? "tail-call" : "call";
+        const resolved = resolveCallTarget(ins, callCtx, kind, contract);
+        if (resolved.ok) {
+          const entryOffset = arm64CallEntryOffset(ins, callCtx, resolved.target);
+          const summary = findArm64CalleeSummary(callOpts?.calleeSummaries, resolved.target.rangeId, entryOffset);
+          const sumErr = validateArm64CalleeSummary(
+            ins,
+            resolved.target,
+            summary,
+            entryOffset,
+            model,
+            expectedLatSha,
+            expectedTransferSha,
+          );
+          // Only callees independently proved CT under the exact same AArch64 DIT model and digests
+          // are admitted as DIT-preserving external call/tail-call targets in `arm64-dit-check`.
+          if (sumErr === null && ins.branchTarget !== null) {
+            verifiedDitCallees.add(ins.branchTarget);
+          }
+        }
+      }
+    }
+  }
+
+  const certifiedJumpTables = callOpts?.certifiedJumpTables ?? null;
+  const certifiedJtOffsets = new Set<number>();
+  let cfgJumpTargets: Map<number, number[]> | null = null;
+  if (certifiedJumpTables !== null && certifiedJumpTables.length > 0) {
+    cfgJumpTargets = new Map<number, number[]>();
+    for (let t = 0; t < certifiedJumpTables.length; t++) {
+      const jt = certifiedJumpTables[t] as CertifiedJumpTable;
+      certifiedJtOffsets.add(jt.jmpOffset);
+      const srcIdx = indexOf.get(jt.jmpOffset);
+      if (srcIdx === undefined) continue;
+      const dstIndices: number[] = [];
+      for (let d = 0; d < jt.targetOffsets.length; d++) {
+        const dstIdx = indexOf.get(jt.targetOffsets[d] as number);
+        if (dstIdx !== undefined) dstIndices.push(dstIdx);
+      }
+      cfgJumpTargets.set(srcIdx, dstIndices);
+    }
+  }
+
   // Statically discharge PSTATE.DIT preservation and CFG closure before taint fixpoint (`P3.2`).
-  const ditCheck = checkDecodedArm64DitPreserved(insns, { flowStates });
+  const ditCheck = checkDecodedArm64DitPreserved(insns, {
+    flowStates,
+    verifiedCallees: verifiedDitCallees.size > 0 ? verifiedDitCallees : undefined,
+    certifiedJumpTables: certifiedJumpTables !== null && certifiedJumpTables.length > 0 ? certifiedJumpTables : undefined,
+  });
   if (!ditCheck.ok) {
     const badInsn = insns.find((ins) => ins.offset === ditCheck.offset) ?? insns[0] ?? null;
+    if (ditCheck.code === "dit-unclosed-cfg" && badInsn !== null) {
+      if (badInsn.opName === "blr" || badInsn.opClass === "call_indirect") {
+        return fail(
+          "ct-call-unsupported",
+          badInsn,
+          "constant-time",
+          badInsn.opName,
+          `indirect calls ('${badInsn.opName}') inside secret-annotated AArch64 routines are not supported at offset 0x${badInsn.offset.toString(16)}`,
+        );
+      }
+      const isDirectCall = badInsn.opName === "bl";
+      const isExternalTail =
+        badInsn.opName === "b" &&
+        badInsn.branchTarget !== null &&
+        (badInsn.branchTarget < 0 || badInsn.branchTarget >= byteLength);
+      if (isDirectCall || isExternalTail) {
+        if (callCtx === null) {
+          return fail(
+            "ct-call-unsupported",
+            badInsn,
+            "constant-time",
+            isExternalTail ? "tail-call" : badInsn.opName,
+            `${isExternalTail ? "tail calls" : "calls"} inside secret-annotated AArch64 routines require a verified CallContext and calleeSummaries at offset 0x${badInsn.offset.toString(16)}`,
+          );
+        }
+        const kind: "call" | "tail-call" = isExternalTail ? "tail-call" : "call";
+        const resolved = resolveCallTarget(badInsn, callCtx, kind, contract);
+        if (!resolved.ok) {
+          return fail("ct-callee-unverified", badInsn, "interprocedural", resolved.violation.code, resolved.violation.message);
+        }
+        const entryOffset = arm64CallEntryOffset(badInsn, callCtx, resolved.target);
+        const summary = findArm64CalleeSummary(callOpts?.calleeSummaries, resolved.target.rangeId, entryOffset);
+        const sumErr = validateArm64CalleeSummary(
+          badInsn,
+          resolved.target,
+          summary,
+          entryOffset,
+          model,
+          expectedLatSha,
+          expectedTransferSha,
+        );
+        if (sumErr !== null) return sumErr;
+      }
+      if (badInsn.opName === "br" && !certifiedJtOffsets.has(badInsn.offset)) {
+        return fail(
+          "ct-indirect-branch-unsupported",
+          badInsn,
+          "constant-time",
+          "br",
+          `indirect branch 'br' requires a certified jump table at offset 0x${badInsn.offset.toString(16)}`,
+        );
+      }
+    }
     return fail("ct-dit-not-preserved", badInsn, ditCheck.code, "dit", ditCheck.message);
   }
 
@@ -1085,12 +1792,24 @@ export function verifySideChannelArm64(
     if (rv === undefined || !isPtr(rv)) {
       return fail("ct-unmapped-secret-region", null, "entry-binding", p.name, `pointer parameter '${p.name}' (${p.abiReg}) has no entry pointer region in FlowState`);
     }
+    const spanInfo = resolveCanonicalArm64RegionSpan(p);
+    let spanParamRegIdx = -1;
+    if (spanInfo.spanParam !== null) {
+      for (let j = 0; j < spec.params.length; j++) {
+        const sp = spec.params[j] as SpecParam;
+        if (sp.name === spanInfo.spanParam && sp.kind === "int" && sp.abiReg !== undefined) {
+          spanParamRegIdx = arm64GprIndex(arm64NormalizeReg(sp.abiReg));
+          break;
+        }
+      }
+    }
     regionsMeta.push({
       regionId: rv.base,
       paramName: p.name,
       writable: p.access !== "read",
-      fixedSpan: p.fixedSpan,
-      spanParam: p.spanParam,
+      fixedSpan: spanInfo.fixedSpan,
+      spanParam: spanInfo.spanParam,
+      spanParamRegIdx,
     });
   }
 
@@ -1148,24 +1867,22 @@ export function verifySideChannelArm64(
       for (let j = 0; j < regionsMeta.length; j++) {
         if (row[j] !== true) continue;
         entry.regions[j] = 1;
-        entry.regionBytes[j] = EMPTY_U8;
-        entry.regionBytesDirty[j] = false;
+        entry.regionMaps[j] = UNIFORM_REGION_TAINT;
       }
     }
   }
 
-  // Build CFG + RPO
-  const indexOf = new Map<number, number>();
-  let byteLength = 0;
-  for (let i = 0; i < insns.length; i++) {
-    const ins = insns[i] as DecodedInsn;
-    indexOf.set(ins.offset, i);
-    const end = ins.offset + ins.length;
-    if (end > byteLength) byteLength = end;
-  }
-  const cfgRes = buildCfg(insns, indexOf, byteLength);
+  // Build CFG + RPO (including verified tail-call offsets and certified jump-table targets)
+  const cfgRes = buildCfg(
+    insns,
+    indexOf,
+    byteLength,
+    tailCallOffsets.size > 0 ? tailCallOffsets : null,
+    cfgJumpTargets,
+  );
   if (!cfgRes.ok) {
-    return fail("ct-unmodeled-insn", insns[0] as DecodedInsn, "cfg", cfgRes.violation.code, cfgRes.violation.message);
+    const code = cfgRes.violation.code === "unproven-indirect-jump" ? "ct-indirect-branch-unsupported" : "ct-unmodeled-insn";
+    return fail(code, insns[0] as DecodedInsn, "cfg", cfgRes.violation.code, cfgRes.violation.message);
   }
   const cfg = cfgRes.cfg;
   const { reachable, rpo } = computeRpo(cfg.succ, insns.length);
@@ -1196,7 +1913,24 @@ export function verifySideChannelArm64(
       }
       const insn = insns[idx] as DecodedInsn;
       const fs = flowStates[idx] as FlowState;
-      const stepRes = stepArm64Insn(inStates[idx] as Arm64TaintState, insn, fs, model, maxStack, regionsMeta, aliasMatrix, false, byteBudget);
+      const stepRes = stepArm64Insn(
+        inStates[idx] as Arm64TaintState,
+        insn,
+        fs,
+        model,
+        maxStack,
+        regionsMeta,
+        aliasMatrix,
+        false,
+        byteBudget,
+        contract,
+        callOpts,
+        tailCallOffsets,
+        certifiedJtOffsets,
+        expectedLatSha,
+        expectedTransferSha,
+        null,
+      );
       if (!stepRes.ok) return stepRes;
       const succs = cfg.succ[idx] as number[];
       for (let s = 0; s < succs.length; s++) {
@@ -1259,10 +1993,28 @@ export function verifySideChannelArm64(
     if (!reachable[idx] || hasInState[idx] !== true) continue;
     const insn = insns[idx] as DecodedInsn;
     const fs = flowStates[idx] as FlowState;
-    const checked = stepArm64Insn(inStates[idx] as Arm64TaintState, insn, fs, model, maxStack, regionsMeta, aliasMatrix, true, byteBudget);
+    const checked = stepArm64Insn(
+      inStates[idx] as Arm64TaintState,
+      insn,
+      fs,
+      model,
+      maxStack,
+      regionsMeta,
+      aliasMatrix,
+      true,
+      byteBudget,
+      contract,
+      callOpts,
+      tailCallOffsets,
+      certifiedJtOffsets,
+      expectedLatSha,
+      expectedTransferSha,
+      declassified,
+    );
     if (!checked.ok) return checked;
 
-    if (insn.opName === "ret" || insn.opName === "retaa" || insn.opName === "retab") {
+    const isTailExit = insn.opName === "b" && tailCallOffsets.has(insn.offset);
+    if (insn.opName === "ret" || insn.opName === "retaa" || insn.opName === "retab" || isTailExit) {
       const st = checked.state;
 
       // 1. Return registers classification and declared return-lane exemption
@@ -1360,27 +2112,35 @@ export function verifySideChannelArm64(
         }
       }
 
-      // 6. Writable parameter memory regions
+      // 6. Writable parameter memory regions via symbolic byte-interval coverage
       for (let r = 0; r < regionsMeta.length; r++) {
         const meta = regionsMeta[r] as RegionMeta;
         if (!meta.writable) continue;
-        if (st.regionHasBytes[r] === true) {
-          const ba = st.regionBytes[r] as Uint8Array;
-          if (ba.length === 0) {
-            if ((st.regions[r] as number) !== 0 && !byteSpanCoversFullParam(meta, secrets.outputs, secrets.erase.memory)) {
-              return fail("ct-secret-mem-not-erased", insn, "secret-erasure", `region:${meta.paramName}`, `writable parameter '${meta.paramName}' retains secret taint and is not fully covered by secrets.outputs and secrets.erase.memory at offset 0x${insn.offset.toString(16)}`);
-            }
-            continue;
-          }
-          for (let k = 0; k < ba.length; k++) {
-            if ((ba[k] as number) !== 0 && !byteCoveredBySpans(meta.paramName, k, secrets.outputs, secrets.erase.memory)) {
-              return fail("ct-secret-mem-not-erased", insn, "secret-erasure", `${meta.paramName}[${String(k)}]`, `writable parameter '${meta.paramName}' byte ${String(k)} retains secret taint and is neither declared in secrets.outputs nor in secrets.erase.memory at offset 0x${insn.offset.toString(16)}`);
-            }
-          }
-        } else if ((st.regions[r] as number) !== 0) {
+        const rmap = st.regionMaps[r] as RegionTaintMap;
+        if (!regionTaintIsDirty(rmap)) continue;
+        if (rmap.uniform) {
           if (!byteSpanCoversFullParam(meta, secrets.outputs, secrets.erase.memory)) {
             return fail("ct-secret-mem-not-erased", insn, "secret-erasure", `region:${meta.paramName}`, `writable parameter '${meta.paramName}' retains secret taint and is not fully covered by secrets.outputs and secrets.erase.memory at offset 0x${insn.offset.toString(16)}`);
           }
+          continue;
+        }
+        if (byteSpanCoversFullParam(meta, secrets.outputs, secrets.erase.memory)) continue;
+        const rawCovered: TaintByteInterval[] = [];
+        for (let oi = 0; oi < secrets.outputs.length; oi++) {
+          const o = secrets.outputs[oi] as SpecSecretOutput;
+          if (o.ptr === meta.paramName && o.offBytes.kind === "const" && o.lenBytes.kind === "const") {
+            rawCovered.push({ start: o.offBytes.value, end: o.offBytes.value + o.lenBytes.value });
+          }
+        }
+        for (let ei = 0; ei < secrets.erase.memory.length; ei++) {
+          const e = secrets.erase.memory[ei] as SpecSecretEraseMemory;
+          if (e.ptr === meta.paramName && e.offBytes.kind === "const" && e.lenBytes.kind === "const") {
+            rawCovered.push({ start: e.offBytes.value, end: e.offBytes.value + e.lenBytes.value });
+          }
+        }
+        const uncovered = firstUncoveredTaintedByte(rmap, normalizeByteIntervals(rawCovered));
+        if (uncovered >= 0) {
+          return fail("ct-secret-mem-not-erased", insn, "secret-erasure", `${meta.paramName}[${String(uncovered)}]`, `writable parameter '${meta.paramName}' byte ${String(uncovered)} retains secret taint and is neither declared in secrets.outputs nor in secrets.erase.memory at offset 0x${insn.offset.toString(16)}`);
         }
       }
     }

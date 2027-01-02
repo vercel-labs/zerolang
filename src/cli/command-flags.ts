@@ -5,8 +5,8 @@
  * also accepts `--json`.
  */
 const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
-  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "trust-local-receipt", "jobs", "cache-dir", "memory-subregions", "memory-subregions-file", "compact", "no-compact"]],
-  ["audit", ["project", "source", "range", "fuzz-report", "compact", "no-compact"]],
+  ["verify", ["project", "layout", "max-bss-bytes", "max-image-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "trust-local-receipt", "jobs", "cache-dir", "memory-subregions", "memory-subregions-file", "compact", "no-compact"]],
+  ["audit", ["project", "source", "range", "fuzz-report", "max-image-bytes", "compact", "no-compact"]],
   ["verify-leaf", ["hex", "file", "elf", "pe", "macho", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "calls", "elf-calls", "caller-va", "target", "profile", "max-leaf-bytes", "contract", "rodata-hex", "rodata-va", "code-va", "full", "cache-dir", "scope", "second-checker", "compact", "no-compact"]],
   ["infer-contract", ["hex", "file", "elf", "pe", "macho", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "target", "profile", "id", "overrides", "calls", "caller-va"]],
   ["symbols", ["elf", "pe", "macho", "wasm", "match", "extract", "symbol-va", "out", "raw", "wasm-features", "compact", "no-compact"]],
@@ -29,9 +29,9 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["catalog search", ["catalog-dir", "target", "profile", "domain", "q", "limit", "compact", "no-compact", "help"]],
   ["catalog show", ["catalog-dir", "id", "target", "hex", "out", "compact", "no-compact", "help"]],
   ["catalog dependents", ["catalog-dir", "digest", "id", "compact", "no-compact", "help"]],
-  ["create", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "intent-file", "tests-file", "compact", "no-compact"]],
-  ["init", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "intent-file", "tests-file", "compact", "no-compact"]],
-  ["new", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "intent-file", "tests-file", "compact", "no-compact"]],
+  ["create", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "max-image-bytes", "intent-file", "tests-file", "compact", "no-compact"]],
+  ["init", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "max-image-bytes", "intent-file", "tests-file", "compact", "no-compact"]],
+  ["new", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "max-image-bytes", "intent-file", "tests-file", "compact", "no-compact"]],
   ["observe", ["project", "range", "flow", "compact", "no-compact"]],
   ["read", ["project", "range", "flow", "compact", "no-compact"]],
   ["edit", ["project", "range", "offset", "expected", "new", "compact", "no-compact"]],
@@ -61,7 +61,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["skills", ["all"]],
   ["host-features", []],
   ["project-abi", ["project", "abi", "compact", "no-compact"]],
-  ["project-range", ["project", "add", "offset", "capacity", "kind", "compact", "no-compact"]],
+  ["project-range", ["project", "add", "offset", "capacity", "kind", "max-image-bytes", "compact", "no-compact"]],
   ["project-syscalls", ["project", "allow-syscalls", "compact", "no-compact"]],
   ["offset", ["project", "range", "file", "at", "expected", "new", "target", "wasm-features", "compact", "no-compact"]],
   ["wasm-patch-check", ["wasm", "fingerprint", "replacement", "fallback-call-placeholder", "target"]],
@@ -76,11 +76,11 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   [
     "prove",
     [
-      "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-tail",
-      "caller-stack-bytes", "clear-cache", "concurrency-model", "contract", "crosscheck-solver",
+      "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-key", "callee-tail",
+      "caller-stack-bytes", "clear-cache", "code-va", "concurrency-model", "contract", "crosscheck-solver",
       "ct-model", "dir", "elf", "emit-smt2", "equiv-orig", "fp-model", "fragment-exit", "func", "hex", "hints",
       "jobs", "length", "macho", "manifest", "mode", "no-cache", "no-persistent-z3", "offset", "out", "ownership", "pe", "profile",
-      "rely-guarantee", "require-trusted-solver", "rlimit", "routine", "seed", "signature", "smt-only",
+      "rely-guarantee", "require-trusted-solver", "rlimit", "rodata-hex", "rodata-va", "routine", "seed", "signature", "smt-only",
       "solver", "spec", "symbol", "symbol-va", "target", "timeout-ms", "wasm", "wasm-features",
     ],
   ],
@@ -95,11 +95,11 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   [
     "verify-receipt",
     [
-      "allow-conditional", "arch", "contract", "dir", "expected-statement-id", "hex", "hints",
+      "allow-conditional", "arch", "code-va", "contract", "dir", "expected-statement-id", "hex", "hints",
       "hw-attestation", "hw-attestation-clock-utc", "hw-attestation-keyring", "key", "no-cache-hit",
       "policy", "receipt", "require-bti", "require-ct",
       "require-dit", "require-functional", "require-ibt", "require-secret-erasure",
-      "require-shstk", "require-trusted-solver", "routine", "spec", "wasm",
+      "require-shstk", "require-trusted-solver", "rodata-hex", "rodata-va", "routine", "spec", "wasm",
     ],
   ],
 ]);

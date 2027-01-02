@@ -53,14 +53,18 @@ import {
   isTrivialTwoWayTautology,
   tryHoistGuardedMemStore,
 } from "./cfg-merge.ts";
-import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import { DEFAULT_X64_FP_ENV, fpNanBvConstraint, lowerFpSpecExprToSmt, type FpEnvAssumption } from "./fp-smt.ts";
 import type { FpRoundingMode } from "./fp-ieee.ts";
 import { isX64FpMnemonic, stepX64FpInsn } from "./smt-fp-native.ts";
 import { buildUnrolledFoldChainParts } from "./unrolled-fold-split.ts";
 import {
   MAX_CUTPOINTS,
   canonicalX64RegBase,
+  extendedStackLocSort,
+  extendedStackLocWidth,
   findDeltaRegCycle,
+  findOverlappingStackSpan,
+  isStackParamLoc,
   parseExtendedParamLoc,
   subRegForSort,
   validateX64LocForSort,
@@ -1180,6 +1184,7 @@ function lowerVecExpr(
         defCount: s.defs.length,
         pathSnapshot: s.path.slice(),
       });
+      if (s.roTableLemmas !== null) attachX64RoTableLemmas(s, boundAddr, expr.bytes);
       const rawBits = expr.bytes * 8;
       let raw: string;
       if (maskExpr !== undefined && broadcastMaskBits !== undefined) {
@@ -2319,6 +2324,829 @@ function parseVecRegIndex(name: string): number {
   return Number.isInteger(idx) && idx >= 0 && idx < 32 ? idx : -1;
 }
 
+/**
+ * General Hoare callee summary engine for x86-64 (ported from `smt-wasm32.ts:2807-3050`,
+ * Hoare 1969 / Boogie): checks callee `requires`, implicit parameter bounds, pointer safety
+ * & disjointness, and stack-frame bounds in a dedicated pre-call VC snapshot before any
+ * post-call havocs; havocs clobbered registers/flags and modified memory; and assumes callee
+ * `ensures` (including `frame_outside`, `mem_unchanged_all`, quantifiers, FP, and folds)
+ * guarded by the call's preconditions inside an isolated callee frame.
+ */
+function isValidX64FpEnv(env: FpEnvAssumption): boolean {
+  if (env.register !== "MXCSR") return false;
+  const rm = env.rounding_mode;
+  if (rm !== "RNE" && rm !== "RTP" && rm !== "RTN" && rm !== "RTZ") return false;
+  if (
+    typeof env.flush_to_zero !== "boolean" ||
+    typeof env.denormals_are_zero !== "boolean" ||
+    typeof env.exceptions_masked !== "boolean"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function fpEnvsEqual(a: FpEnvAssumption, b: FpEnvAssumption): boolean {
+  return (
+    a.register === b.register &&
+    a.rounding_mode === b.rounding_mode &&
+    a.flush_to_zero === b.flush_to_zero &&
+    a.denormals_are_zero === b.denormals_are_zero &&
+    a.exceptions_masked === b.exceptions_masked
+  );
+}
+
+function specExprUsesFp(expr: SpecExpr): boolean {
+  if (
+    expr.op === "fp_bin" ||
+    expr.op === "fp_fma" ||
+    expr.op === "fp_un" ||
+    expr.op === "fp_cmp" ||
+    expr.op === "fp_pred" ||
+    expr.op === "fp_cast" ||
+    expr.op === "vec4f_lane"
+  ) {
+    return true;
+  }
+  if (expr.op === "lit") return expr.sort === "f32" || expr.sort === "f64" || expr.sort === "vec4f";
+  if (expr.op === "not" || expr.op === "bitnot" || expr.op === "zext" || expr.op === "sext" || expr.op === "trunc") {
+    return specExprUsesFp(expr.x);
+  }
+  if (expr.op === "and" || expr.op === "or") {
+    for (let i = 0; i < expr.args.length; i++) {
+      if (specExprUsesFp(expr.args[i] as SpecExpr)) return true;
+    }
+    return false;
+  }
+  if (expr.op === "ite") {
+    return specExprUsesFp(expr.cond) || specExprUsesFp(expr.thenExpr) || specExprUsesFp(expr.elseExpr);
+  }
+  if (expr.op === "cmp" || expr.op === "bin") {
+    return specExprUsesFp(expr.a) || specExprUsesFp(expr.b);
+  }
+  if (expr.op === "load") return specExprUsesFp(expr.off);
+  if (expr.op === "quant") {
+    return specExprUsesFp(expr.lo) || specExprUsesFp(expr.hi) || specExprUsesFp(expr.body);
+  }
+  if (expr.op === "fold_at") return specExprUsesFp(expr.index);
+  if (expr.op === "frame_outside") return specExprUsesFp(expr.off) || specExprUsesFp(expr.len);
+  if (expr.op === "vec_broadcast_eq") return specExprUsesFp(expr.value);
+  return false;
+}
+
+function routineSpecUsesFp(sp: RoutineSpec): boolean {
+  if (sp.fpEnv !== undefined && sp.fpEnv !== null) return true;
+  for (let i = 0; i < sp.params.length; i++) {
+    if ((sp.params[i] as SpecParam).kind === "float") return true;
+  }
+  for (let i = 0; i < sp.returns.length; i++) {
+    const s = (sp.returns[i] as SpecResult).sort;
+    if (s === "f32" || s === "f64" || s === "vec4f") return true;
+  }
+  for (let i = 0; i < sp.lets.length; i++) {
+    const l = sp.lets[i] as (typeof sp.lets)[number];
+    if (l.sort === "f32" || l.sort === "f64" || l.sort === "vec4f" || specExprUsesFp(l.expr)) return true;
+  }
+  for (let i = 0; i < sp.requires.length; i++) {
+    if (specExprUsesFp(sp.requires[i] as SpecExpr)) return true;
+  }
+  for (let i = 0; i < sp.ensures.length; i++) {
+    if (specExprUsesFp(sp.ensures[i] as SpecExpr)) return true;
+  }
+  return false;
+}
+
+function checkX64CalleeFpEnvCompatibility(
+  callerSpec: RoutineSpec,
+  summary: CalleeSummaryHint,
+  activeRm: FpRoundingMode | undefined,
+  allowX64Fp: boolean,
+): { ok: true } | { ok: false; code: string; message: string } {
+  if (callerSpec.fpEnv !== undefined && callerSpec.fpEnv !== null && !isValidX64FpEnv(callerSpec.fpEnv)) {
+    return {
+      ok: false,
+      code: "prove-fp-env-mismatch",
+      message: `caller declares unsupported x86-64 FP environment (register=${String(callerSpec.fpEnv.register)}, rounding_mode=${String(callerSpec.fpEnv.rounding_mode)})`,
+    };
+  }
+  const callerFpEnv: FpEnvAssumption = callerSpec.fpEnv ?? DEFAULT_X64_FP_ENV;
+
+  const hoare = summary.hoare;
+  if (hoare !== undefined) {
+    const cSpec = hoare.spec;
+    if (cSpec.fpEnv !== undefined && cSpec.fpEnv !== null && !isValidX64FpEnv(cSpec.fpEnv)) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} declares unsupported x86-64 FP environment (register=${String(cSpec.fpEnv.register)}, rounding_mode=${String(cSpec.fpEnv.rounding_mode)})`,
+      };
+    }
+    if (hoare.fpEnv !== undefined && hoare.fpEnv !== null && !isValidX64FpEnv(hoare.fpEnv)) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} summary carries unsupported x86-64 FP environment (register=${String(hoare.fpEnv.register)}, rounding_mode=${String(hoare.fpEnv.rounding_mode)})`,
+      };
+    }
+    if (
+      hoare.fpEnv !== undefined &&
+      hoare.fpEnv !== null &&
+      cSpec.fpEnv !== undefined &&
+      cSpec.fpEnv !== null &&
+      !fpEnvsEqual(hoare.fpEnv, cSpec.fpEnv)
+    ) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} summary FP environment (${hoare.fpEnv.rounding_mode}) disagrees with callee spec FP environment (${cSpec.fpEnv.rounding_mode})`,
+      };
+    }
+    const calleeSpecUsesFp =
+      (hoare.fpEnv !== undefined && hoare.fpEnv !== null) || routineSpecUsesFp(cSpec);
+    if ((calleeSpecUsesFp || hoare.fpEnvDependent === true) && !allowX64Fp) {
+      return {
+        ok: false,
+        code: "prove-fp-refused",
+        message: `callee at ${String(summary.target)} uses floating-point semantics, which is refused under fpModel='refuse'`,
+      };
+    }
+    if (hoare.fpEnvDependent === false && !calleeSpecUsesFp) {
+      return { ok: true };
+    }
+    // Enforce exact FP-environment match whenever the callee uses FP OR its FP-environment
+    // dependence is unattested (`fpEnvDependent === undefined`), failing closed on any mismatch.
+    const calleeFpEnv: FpEnvAssumption = hoare.fpEnv ?? cSpec.fpEnv ?? DEFAULT_X64_FP_ENV;
+    if (
+      calleeFpEnv.flush_to_zero !== false ||
+      calleeFpEnv.denormals_are_zero !== false ||
+      calleeFpEnv.exceptions_masked !== true
+    ) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} FP environment requires IEEE non-flushing masked-exception MXCSR mode`,
+      };
+    }
+    if (
+      !fpEnvsEqual(callerFpEnv, calleeFpEnv) ||
+      (activeRm !== undefined && activeRm !== calleeFpEnv.rounding_mode)
+    ) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} FP environment (${calleeFpEnv.rounding_mode}, ftz=${String(calleeFpEnv.flush_to_zero)}, daz=${String(calleeFpEnv.denormals_are_zero)}, masked=${String(calleeFpEnv.exceptions_masked)}) does not match caller FP environment (${activeRm ?? callerFpEnv.rounding_mode}, ftz=${String(callerFpEnv.flush_to_zero)}, daz=${String(callerFpEnv.denormals_are_zero)}, masked=${String(callerFpEnv.exceptions_masked)})`,
+      };
+    }
+    return { ok: true };
+  }
+
+  let legacyUsesFp = false;
+  for (let i = 0; i < summary.requires.length; i++) {
+    if (specExprUsesFp(summary.requires[i] as SpecExpr)) {
+      legacyUsesFp = true;
+      break;
+    }
+  }
+  if (!legacyUsesFp) {
+    for (let i = 0; i < summary.ensures.length; i++) {
+      if (specExprUsesFp(summary.ensures[i] as SpecExpr)) {
+        legacyUsesFp = true;
+        break;
+      }
+    }
+  }
+  if (legacyUsesFp) {
+    if (!allowX64Fp) {
+      return {
+        ok: false,
+        code: "prove-fp-refused",
+        message: `callee at ${String(summary.target)} uses floating-point semantics, which is refused under fpModel='refuse'`,
+      };
+    }
+    if (
+      !fpEnvsEqual(callerFpEnv, DEFAULT_X64_FP_ENV) ||
+      (activeRm !== undefined && activeRm !== DEFAULT_X64_FP_ENV.rounding_mode)
+    ) {
+      return {
+        ok: false,
+        code: "prove-fp-env-mismatch",
+        message: `callee at ${String(summary.target)} legacy FP summary lacks explicit FP environment matching caller (${activeRm ?? callerFpEnv.rounding_mode})`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+function applyX64HoareCalleeSummary(
+  st: SymState,
+  summary: CalleeSummaryHint,
+  baseCtx: LowerCtx,
+  isCall: boolean,
+  siteOffset: number,
+  preCallSink: PreCallObligation[] | null,
+): { ok: true } | { ok: false; code: string; message: string } {
+  const hoare = summary.hoare;
+  if (hoare === undefined) {
+    return { ok: false, code: "prove-lower-error", message: "missing Hoare summary payload" };
+  }
+  const fpCompat = checkX64CalleeFpEnvCompatibility(baseCtx.spec, summary, st.fpRoundingMode, true);
+  if (!fpCompat.ok) return fpCompat;
+  const cSpec = hoare.spec;
+  const cHints = hoare.hints;
+  const cBindings = buildBindings(cSpec, cHints);
+  if (!cBindings.ok) return cBindings;
+
+  const curRsp = st.regs.get("rsp") as string;
+  const callerPrivBytes = baseCtx.spec.stackBytes + baseCtx.spec.redZoneBytes;
+  const callerPrivLo = callerPrivBytes > 0 ? "(bvsub s0_rsp " + bv64Int(callerPrivBytes) + ")" : null;
+  const retSlotLo = isCall ? "(bvsub " + curRsp + " " + bv64Int(8) + ")" : null;
+  const calleePrivBytes = Math.max(cSpec.stackBytes + cSpec.redZoneBytes, summary.stackBytes ?? 0);
+  const calleeRsp = isCall ? (retSlotLo as string) : curRsp;
+  const calleePrivLo = calleePrivBytes > 0 ? "(bvsub " + calleeRsp + " " + bv64Int(calleePrivBytes) + ")" : null;
+
+  // Reject any callee stack return binding overlapping the 8-byte x86-64 return-address slot [rsp, rsp + 8).
+  for (const [resName, retLoc] of cBindings.retBindings.entries()) {
+    const retExt = parseExtendedParamLoc(retLoc);
+    if (retExt !== null && (retExt.kind === "stack_u8" || retExt.kind === "stack_u64") && retExt.disp < 8) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: `callee stack return '${resName}' at '${retLoc}' overlaps the 8-byte x86-64 return-address slot [rsp, rsp + 8)`,
+      };
+    }
+  }
+
+  // Model CALL's 8-byte return-address push BEFORE binding callee entry memory and stack parameters,
+  // so callee stack reads and entry memory observe post-CALL memory rather than stale pre-CALL bytes.
+  const retAddrSym = retSlotLo === null ? null : "ra_" + String(st.nextSym.n);
+  let pushMem: string | null = null;
+  if (retSlotLo !== null && retAddrSym !== null) {
+    st.nextSym.n += 1;
+    const raDecl = "(declare-const " + retAddrSym + " (_ BitVec 64))";
+    st.decls.push(raDecl);
+    chargeChars(st.termBudget, raDecl.length);
+    let m = st.mem;
+    for (let b = 0; b < 8; b++) {
+      m = "(store " + m + " " + retSlotByteAddr(retSlotLo, b) + " " + retAddrByte(retAddrSym, b) + ")";
+    }
+    pushMem = bindMem(st, m);
+  }
+  const calleeEntryMem = pushMem ?? st.mem;
+
+  const calleePreRegs = new Map(st.regs);
+  calleePreRegs.set("rsp", calleeRsp);
+  const calleePreState: SymState = {
+    ...st,
+    mem: calleeEntryMem,
+    regs: calleePreRegs,
+    vecs: st.vecs !== null ? new Map(st.vecs) : null,
+    kregs: st.kregs !== null ? st.kregs.slice() : null,
+  };
+
+  // Resolve callee parameter terms from the post-CALL entry state (GPR, XMM/FP, stack_u8/u64, minusReg).
+  const cParamTerms = new Map<string, string>();
+  for (let i = 0; i < cSpec.params.length; i++) {
+    const p = cSpec.params[i] as SpecParam;
+    const regName = cBindings.paramBindings.get(p.name);
+    if (regName === undefined) {
+      return { ok: false, code: "prove-callee-binding-mismatch", message: `callee param '${p.name}' has no register binding` };
+    }
+    const extLoc = parseExtendedParamLoc(regName);
+    let pTerm: string | null = null;
+    if (extLoc !== null) {
+      if (extLoc.kind === "stack_u8" || extLoc.kind === "stack_u64") {
+        if (extLoc.disp < 8) {
+          return {
+            ok: false,
+            code: "prove-callee-binding-mismatch",
+            message: `callee stack param '${p.name}' at '${regName}' overlaps the 8-byte x86-64 return-address slot [rsp, rsp + 8)`,
+          };
+        }
+        const width = extLoc.kind === "stack_u64" ? 8 : 1;
+        const addr = "(bvadd " + calleeRsp + " " + bv64Int(extLoc.disp) + ")";
+        st.memAccesses.push({
+          addr,
+          width,
+          requiredAlign: 1,
+          write: false,
+          declCount: st.decls.length,
+          defCount: st.defs.length,
+          pathSnapshot: st.path.slice(),
+        });
+        pTerm =
+          extLoc.kind === "stack_u8"
+            ? "(select " + calleeEntryMem + " " + addr + ")"
+            : readStackU64(calleeEntryMem, calleeRsp, extLoc.disp);
+      } else if (extLoc.kind === "vec_lane0") {
+        const vSym = calleePreState.vecs?.get("xmm" + String(extLoc.vecIdx)) ?? null;
+        if (vSym === null) return { ok: false, code: "prove-callee-binding-mismatch", message: `callee vector location '${regName}' unavailable` };
+        pTerm = "((_ extract 7 0) " + vSym + ")";
+      } else {
+        return { ok: false, code: "prove-callee-binding-mismatch", message: `callee extended parameter location '${regName}' is not supported in Hoare summaries` };
+      }
+    } else {
+      const raw = readReg(calleePreState, regName);
+      if (raw === null) {
+        return { ok: false, code: "prove-callee-binding-mismatch", message: `invalid callee parameter register '${regName}' for '${p.name}'` };
+      }
+      const minus = cBindings.paramDelta.get(p.name);
+      if (minus !== undefined) {
+        const mTerm = readReg(calleePreState, minus);
+        if (mTerm === null) {
+          return { ok: false, code: "prove-callee-binding-mismatch", message: `invalid callee minus_reg '${minus}' for '${p.name}'` };
+        }
+        pTerm = "(bvsub " + raw + " " + mTerm + ")";
+      } else {
+        pTerm = raw;
+      }
+    }
+    cParamTerms.set(p.name, pTerm);
+  }
+
+  const readCalleeParamU64 = (name: string): string | null => {
+    const p = cSpec.params.find((x) => x.name === name);
+    const t = cParamTerms.get(name);
+    if (p === undefined || t === undefined) return null;
+    if (p.kind === "ptr") return t;
+    if (p.kind !== "int") return null;
+    if (p.sort === "u64") return t;
+    const w = p.sort === "u32" ? 32 : 8;
+    return "((_ zero_extend " + String(64 - w) + ") " + t + ")";
+  };
+
+  const lowerCalleeSpan64 = (span: SpecSpanExpr): { term: string; noOverflow: string[] } | null => {
+    if (span.op === "const") {
+      if (!Number.isSafeInteger(span.value) || span.value < 0) return null;
+      return { term: bv64Int(span.value), noOverflow: [] };
+    }
+    if (span.op === "param") {
+      const t = readCalleeParamU64(span.name);
+      return t === null ? null : { term: t, noOverflow: [] };
+    }
+    const a = lowerCalleeSpan64(span.a);
+    const b = lowerCalleeSpan64(span.b);
+    if (a === null || b === null) return null;
+    const noOverflow = [...a.noOverflow, ...b.noOverflow];
+    if (span.op === "add") {
+      const term = "(bvadd " + a.term + " " + b.term + ")";
+      noOverflow.push("(bvuge " + term + " " + a.term + ")");
+      return { term, noOverflow };
+    }
+    if (span.op === "sub") {
+      const term = "(bvsub " + a.term + " " + b.term + ")";
+      noOverflow.push("(bvuge " + a.term + " " + b.term + ")");
+      return { term, noOverflow };
+    }
+    const term = "(bvmul " + a.term + " " + b.term + ")";
+    noOverflow.push("(= ((_ extract 127 64) (bvmul ((_ zero_extend 64) " + a.term + ") ((_ zero_extend 64) " + b.term + "))) #x0000000000000000)");
+    return { term, noOverflow };
+  };
+
+  const effectiveCalleeSpec: RoutineSpec = {
+    ...cSpec,
+    stackBytes: calleePrivBytes,
+    redZoneBytes: 0,
+  };
+  const callSeq = st.nextSym.n;
+  st.nextSym.n += 1;
+  const cFoldFnNames = new Map<string, string>();
+  const cLetTerms = new Map<string, string>();
+  const calleeCw = hoare.callerStackWindow ?? null;
+  const calleePreCtx: LowerCtx = {
+    spec: effectiveCalleeSpec,
+    entryState: calleePreState,
+    curState: calleePreState,
+    paramBindings: cBindings.paramBindings,
+    paramTerms: cParamTerms,
+    paramDelta: cBindings.paramDelta,
+    retBindings: cBindings.retBindings,
+    retDelta: cBindings.retDelta,
+    retExprs: cBindings.retExprs,
+    letTerms: cLetTerms,
+    vars: new Map<string, string>(),
+    accTerm: null,
+    elemTerm: null,
+    elem2Term: null,
+    accSort: null,
+    elemSort: null,
+    foldFnNames: cFoldFnNames,
+    nextQuantId: baseCtx.nextQuantId,
+    termBudget: st.termBudget,
+    callerStackWindow: calleeCw,
+  };
+
+  const preGoals: string[] = [];
+
+  // Declare callee-scoped fold UFs and axioms against pre-call memory.
+  for (let i = 0; i < cSpec.folds.length; i++) {
+    const f = cSpec.folds[i] as SpecFold;
+    const fnName = "cfold_" + String(callSeq) + "_" + String(i);
+    cFoldFnNames.set(f.name, fnName);
+    const fnDecl = "(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")";
+    st.decls.push(fnDecl);
+    chargeChars(st.termBudget, fnDecl.length);
+    const cntTerm = readCalleeParamU64(f.count);
+    const ptrTerm = cParamTerms.get(f.ptr) ?? null;
+    if (cntTerm === null || ptrTerm === null) {
+      return { ok: false, code: "prove-callee-binding-mismatch", message: `callee fold '${f.name}' missing pointer or count binding` };
+    }
+    const ptr2Term = f.ptr2 !== undefined && f.ptr2 !== null ? (cParamTerms.get(f.ptr2) ?? null) : null;
+    if (f.ptr2 !== undefined && f.ptr2 !== null && ptr2Term === null) {
+      return { ok: false, code: "prove-callee-binding-mismatch", message: `callee fold '${f.name}' missing secondary pointer '${f.ptr2}' binding` };
+    }
+    preGoals.push("(bvult " + cntTerm + " #xffffffffffffffff)");
+    const initLow = lowerExprChecked(f.init, calleePreCtx);
+    if (initLow === null) return { ok: false, code: "prove-lower-error", message: `cannot lower callee fold '${f.name}' init` };
+    if (initLow.safe !== "true") preGoals.push(initLow.safe);
+    const baseAx = "(= (" + fnName + " " + bv64Int(0) + ") " + initLow.term + ")";
+    st.path.push(baseAx);
+    chargeChars(st.termBudget, baseAx.length);
+    const elemWidth = f.elem === "u8" ? 1 : 8;
+    const stepIdx = "cfn_" + String(callSeq) + "_" + String(i);
+    const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
+    calleePreCtx.accTerm = "(" + fnName + " " + stepIdx + ")";
+    calleePreCtx.elemTerm = loadMem(calleePreState.mem, "(bvadd " + ptrTerm + " " + stepOff + ")", elemWidth);
+    calleePreCtx.elem2Term = ptr2Term !== null ? loadMem(calleePreState.mem, "(bvadd " + ptr2Term + " " + stepOff + ")", elemWidth) : null;
+    calleePreCtx.accSort = f.sort;
+    calleePreCtx.elemSort = f.elem === "u8" ? "u8" : "u64";
+    const stepLow = lowerExprChecked(f.step, calleePreCtx);
+    calleePreCtx.accTerm = null;
+    calleePreCtx.elemTerm = null;
+    calleePreCtx.elem2Term = null;
+    calleePreCtx.accSort = null;
+    calleePreCtx.elemSort = null;
+    if (stepLow === null) return { ok: false, code: "prove-lower-error", message: `cannot lower callee fold '${f.name}' step` };
+    if (stepLow.safe !== "true") {
+      preGoals.push("(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") " + stepLow.safe + "))");
+    }
+    const stepAx = "(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") (= (" + fnName + " (bvadd " + stepIdx + " " + bv64Int(1) + ")) " + stepLow.term + ")))";
+    st.path.push(stepAx);
+    chargeChars(st.termBudget, stepAx.length);
+  }
+
+  // Lower callee `spec.lets` into fresh SSA constants before checking `requires`.
+  for (let i = 0; i < cSpec.lets.length; i++) {
+    const l = cSpec.lets[i] as (typeof cSpec.lets)[number];
+    const lt = lowerExprChecked(l.expr, calleePreCtx);
+    if (lt === null) return { ok: false, code: "prove-lower-error", message: `cannot lower callee let '${l.name}'` };
+    if (lt.safe !== "true") preGoals.push(lt.safe);
+    const letSym = "clet_" + String(callSeq) + "_" + String(i);
+    const lDecl = "(declare-const " + letSym + " " + smtSortOf(l.sort) + ")";
+    const lDef = "(= " + letSym + " " + lt.term + ")";
+    st.decls.push(lDecl);
+    st.defs.push(lDef);
+    chargeChars(st.termBudget, lDecl.length + lDef.length);
+    cLetTerms.set(l.name, letSym);
+  }
+
+  // Lower callee `spec.requires` in pre-call state (before any post-call havocs).
+  const reqGuardParts: string[] = [];
+  for (let i = 0; i < cSpec.requires.length; i++) {
+    const req = lowerExprChecked(cSpec.requires[i] as SpecExpr, calleePreCtx);
+    if (req === null) return { ok: false, code: "prove-lower-error", message: `cannot lower callee requires[${String(i)}]` };
+    if (req.safe !== "true") {
+      preGoals.push(req.safe);
+      reqGuardParts.push(req.safe);
+    }
+    preGoals.push(req.term);
+    reqGuardParts.push(req.term);
+  }
+
+  // Stack / return-address slot invariants.
+  const hasCalleePtrParam = cSpec.params.some((p) => p.kind === "ptr");
+  if (!isCall) {
+    preGoals.push("(= " + curRsp + " s0_rsp)");
+    if (st.mem !== "s0_mem") {
+      for (let rb = 0; rb < 8; rb++) {
+        const ra = rb === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(rb) + ")";
+        preGoals.push("(= (select " + st.mem + " " + ra + ") (select s0_mem " + ra + "))");
+      }
+    }
+  } else {
+    preGoals.push("(bvuge " + curRsp + " " + bv64Int(8) + ")");
+    preGoals.push(
+      callerPrivLo !== null
+        ? "(and (bvuge " + (retSlotLo as string) + " " + callerPrivLo + ") (bvule " + curRsp + " s0_rsp))"
+        : "false",
+    );
+    st.memAccesses.push({
+      addr: retSlotLo as string,
+      width: 8,
+      requiredAlign: 1,
+      write: true,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+  }
+  if (calleePrivBytes > 0 || hasCalleePtrParam) {
+    preGoals.push("(bvuge " + calleeRsp + " " + bv64Int(calleePrivBytes + 16) + ")");
+    preGoals.push("(bvule " + calleeRsp + " #xffffffffffff0000)");
+  }
+  if (calleePrivLo !== null) {
+    preGoals.push(
+      callerPrivLo !== null
+        ? "(and (bvuge " + calleePrivLo + " " + callerPrivLo + ") (bvule " + calleeRsp + " s0_rsp))"
+        : "false",
+    );
+    st.memAccesses.push({
+      addr: calleePrivLo,
+      width: calleePrivBytes,
+      requiredAlign: 1,
+      write: false,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+    st.memAccesses.push({
+      addr: calleePrivLo,
+      width: calleePrivBytes,
+      requiredAlign: 1,
+      write: true,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+  }
+  const calleeCwHiOff =
+    calleeCw !== null && calleeCw.windowBytes > 0 ? calleeCw.forbiddenPrefixBytes + calleeCw.windowBytes : 0;
+  if (calleeCw !== null && calleeCw.windowBytes > 0) {
+    const cwLo =
+      calleeCw.forbiddenPrefixBytes === 0
+        ? calleeRsp
+        : "(bvadd " + calleeRsp + " " + bv64Int(calleeCw.forbiddenPrefixBytes) + ")";
+    const cwHi = "(bvadd " + calleeRsp + " " + bv64Int(calleeCwHiOff) + ")";
+    preGoals.push("(bvuge " + cwLo + " " + calleeRsp + ")");
+    preGoals.push("(bvuge " + cwHi + " " + cwLo + ")");
+    st.memAccesses.push({
+      addr: cwLo,
+      width: calleeCw.windowBytes,
+      requiredAlign: 1,
+      write: false,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+    if (calleeCw.writable) {
+      st.memAccesses.push({
+        addr: cwLo,
+        width: calleeCw.windowBytes,
+        requiredAlign: 1,
+        write: true,
+        declCount: st.decls.length,
+        defCount: st.defs.length,
+        pathSnapshot: st.path.slice(),
+      });
+    }
+  }
+  // Check every callee parameter's implicit preconditions (int bounds, float finite_only, ptr span/non-null/stack-sep/memAccess).
+  const calleeStackLo = calleePrivLo ?? calleeRsp;
+  const calleeRetHi = isCall ? curRsp : "(bvadd " + curRsp + " " + bv64Int(8) + ")";
+  const calleeDisjointHi =
+    calleeCwHiOff > 8 ? "(bvadd " + calleeRsp + " " + bv64Int(calleeCwHiOff) + ")" : calleeRetHi;
+  const x64PtrIntervals = new Map<string, { base: string; span: string; end: string }>();
+  for (let i = 0; i < cSpec.params.length; i++) {
+    const p = cSpec.params[i] as SpecParam;
+    const pTerm = cParamTerms.get(p.name) as string;
+    if (p.kind === "int") {
+      if (p.min !== null) {
+        const g = "(bvuge " + pTerm + " " + u65ToSmt(p.min, p.sort) + ")";
+        preGoals.push(g);
+        reqGuardParts.push(g);
+      }
+      if (p.max !== null) {
+        const g = "(bvule " + pTerm + " " + u65ToSmt(p.max, p.sort) + ")";
+        preGoals.push(g);
+        reqGuardParts.push(g);
+      }
+    } else if (p.kind === "float") {
+      if (p.finiteOnly === true) {
+        if (p.sort === "vec4f") {
+          for (let lane = 0; lane < 4; lane++) {
+            const fp = "((_ to_fp 8 24) ((_ extract " + String(lane * 32 + 31) + " " + String(lane * 32) + ") " + pTerm + "))";
+            const g = "(and (not (fp.isNaN " + fp + ")) (not (fp.isInfinite " + fp + ")))";
+            preGoals.push(g);
+            reqGuardParts.push(g);
+          }
+        } else {
+          const eb = p.sort === "f32" ? "8 24" : "11 53";
+          const fp = "((_ to_fp " + eb + ") " + pTerm + ")";
+          const g = "(and (not (fp.isNaN " + fp + ")) (not (fp.isInfinite " + fp + ")))";
+          preGoals.push(g);
+          reqGuardParts.push(g);
+        }
+      }
+    } else {
+      let spanTerm: string | null = null;
+      if (p.spanExpr !== null) {
+        const spRes = lowerCalleeSpan64(p.spanExpr);
+        if (spRes === null) {
+          return { ok: false, code: "prove-callee-binding-mismatch", message: `callee pointer '${p.name}' spanExpr cannot be lowered` };
+        }
+        for (let k = 0; k < spRes.noOverflow.length; k++) {
+          preGoals.push(spRes.noOverflow[k] as string);
+          reqGuardParts.push(spRes.noOverflow[k] as string);
+        }
+        spanTerm = spRes.term;
+      } else if (p.spanParam !== null) {
+        spanTerm = readCalleeParamU64(p.spanParam);
+      } else if (p.fixedSpan !== null) {
+        spanTerm = bv64Int(p.fixedSpan);
+      }
+      if (spanTerm === null) {
+        return { ok: false, code: "prove-callee-binding-mismatch", message: `callee pointer '${p.name}' has no bounded span` };
+      }
+      if (!p.nullable) {
+        const nn = "(not (= " + pTerm + " " + bv64Int(0) + "))";
+        preGoals.push(nn);
+        reqGuardParts.push(nn);
+      }
+      const reqAlign = p.align !== undefined && p.align > 1 ? p.align : 1;
+      if (reqAlign > 1) {
+        const alignPred = "(= (bvand " + pTerm + " " + bv64Int(reqAlign - 1) + ") " + bv64Int(0) + ")";
+        const alignGoal = p.nullable ? "(or (= " + pTerm + " " + bv64Int(0) + ") " + alignPred + ")" : alignPred;
+        preGoals.push(alignGoal);
+        reqGuardParts.push(alignGoal);
+      }
+      const endExpr = "(bvadd " + pTerm + " " + spanTerm + ")";
+      const noWrap = "(bvuge " + endExpr + " " + pTerm + ")";
+      const sepStk = "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + pTerm + " " + calleeDisjointHi + ") (= " + spanTerm + " " + bv64Int(0) + "))";
+      preGoals.push(noWrap);
+      preGoals.push(sepStk);
+      reqGuardParts.push(noWrap);
+      reqGuardParts.push(sepStk);
+      x64PtrIntervals.set(p.name, { base: pTerm, span: spanTerm, end: endExpr });
+      if (p.access === "read" || p.access === "readwrite") {
+        st.memAccesses.push({
+          addr: pTerm,
+          width: 0,
+          widthExpr: spanTerm,
+          requiredAlign: reqAlign,
+          write: false,
+          declCount: st.decls.length,
+          defCount: st.defs.length,
+          pathSnapshot: st.path.slice(),
+        });
+      }
+      if (p.access === "write" || p.access === "readwrite") {
+        st.memAccesses.push({
+          addr: pTerm,
+          width: 0,
+          widthExpr: spanTerm,
+          requiredAlign: reqAlign,
+          write: true,
+          declCount: st.decls.length,
+          defCount: st.defs.length,
+          pathSnapshot: st.path.slice(),
+        });
+      }
+    }
+  }
+  for (let i = 0; i < cSpec.disjointPairs.length; i++) {
+    const pair = cSpec.disjointPairs[i] as [string, string];
+    const a = x64PtrIntervals.get(pair[0]);
+    const b = x64PtrIntervals.get(pair[1]);
+    if (a === undefined || b === undefined) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: `callee memory.disjoint_pairs references unbound pointer '${pair[0]}' or '${pair[1]}'`,
+      };
+    }
+    const disj =
+      "(or (= " + a.span + " " + bv64Int(0) + ") (= " + b.span + " " + bv64Int(0) + ") (bvule " + a.end + " " + b.base + ") (bvule " + b.end + " " + a.base + "))";
+    preGoals.push(disj);
+    reqGuardParts.push(disj);
+  }
+
+  // Record pre-call VC snapshot STRICTLY BEFORE any post-call havocs or assumed postconditions.
+  if (preCallSink !== null) {
+    if (preGoals.length > 0) {
+      preCallSink.push({
+        siteOffset,
+        target: summary.target,
+        isCall,
+        decls: st.decls.slice(),
+        defs: st.defs.slice(),
+        path: st.path.slice(),
+        goals: preGoals,
+      });
+    }
+  } else {
+    for (let i = 0; i < preGoals.length; i++) st.safetyObligations.push(preGoals[i] as string);
+  }
+
+  const calleeEntryState: SymState = calleePreState;
+
+  // Havoc clobbered registers, vector/FP registers, opmasks, and flags.
+  const provesMemUnchangedAll = cSpec.ensures.some((e) => e.op === "mem_unchanged_all");
+  const hasWritableCalleeCw = calleeCw !== null && calleeCw.writable && calleeCw.windowBytes > 0;
+  const needMemHavoc = !provesMemUnchangedAll || calleePrivBytes > 0 || hasWritableCalleeCw;
+  for (let i = 0; i < summary.clobbers.length; i++) {
+    const cl = summary.clobbers[i] as string;
+    if (cl === "mem" || cl === "flags" || cl === "rflags" || cl === "eflags") {
+      continue;
+    } else if (/^k[0-7]$/.test(cl)) {
+      if (st.kregs !== null) {
+        const ki = Number(cl.slice(1));
+        if (ki >= 0 && ki < 8) st.kregs[ki] = freshUndefBv(st, 64);
+      }
+    } else {
+      const vecIdx = parseVecRegIndex(cl);
+      if (vecIdx >= 0) {
+        if (st.vecs !== null && st.vecBits > 0) {
+          const vn = "xmm" + String(vecIdx);
+          if (st.vecs.has(vn)) st.vecs.set(vn, freshUndefBv(st, st.vecBits));
+        }
+      } else {
+        const info = lookupSubReg(cl);
+        if (info !== null) {
+          if (info.base !== "rsp") st.regs.set(info.base, freshUndefBv(st, 64));
+        } else {
+          return {
+            ok: false,
+            code: "prove-unmodeled-clobber",
+            message: `callee summary clobber '${cl}' is not modeled by the prover`,
+          };
+        }
+      }
+    }
+  }
+  st.cf = freshUndefBool(st);
+  st.zf = freshUndefBool(st);
+  st.sf = freshUndefBool(st);
+  st.of = freshUndefBool(st);
+
+  if (needMemHavoc) {
+    const postMemSym = "um_" + String(st.nextSym.n);
+    st.nextSym.n += 1;
+    const mDecl = "(declare-const " + postMemSym + " (Array (_ BitVec 64) (_ BitVec 8)))";
+    st.decls.push(mDecl);
+    chargeChars(st.termBudget, mDecl.length);
+    st.mem = postMemSym;
+    if (retSlotLo !== null && retAddrSym !== null) {
+      for (let b = 0; b < 8; b++) {
+        const eq = "(= (select " + st.mem + " " + retSlotByteAddr(retSlotLo, b) + ") " + retAddrByte(retAddrSym, b) + ")";
+        st.path.push(eq);
+        chargeChars(st.termBudget, eq.length);
+      }
+    }
+  } else {
+    st.mem = calleeEntryMem;
+  }
+
+  // Assume callee `ensures` guarded by call preconditions in an isolated post-call callee frame.
+  const calleePostRegs = new Map(st.regs);
+  calleePostRegs.set("rsp", calleeRsp);
+  const calleePostState: SymState = {
+    ...st,
+    regs: calleePostRegs,
+  };
+  const calleePostCtx: LowerCtx = {
+    ...calleePreCtx,
+    entryState: calleeEntryState,
+    curState: calleePostState,
+    vars: new Map<string, string>(),
+  };
+  const reqGuard =
+    reqGuardParts.length === 0
+      ? null
+      : reqGuardParts.length === 1
+        ? (reqGuardParts[0] as string)
+        : "(and " + reqGuardParts.join(" ") + ")";
+  const guardEnsTerm = (reqG: string | null, term: string): string => {
+    if (reqG === null) return term;
+    // Keep top-level `(forall ((v S)) (=> G B))` at top level as `(forall ((v S)) (=> (and reqG G) B))`
+    // (first-order logic equivalence since `v` is fresh and not free in `reqG`) so Z3 E-matching
+    // triggers on `frame_outside` / `mem_unchanged_all` / quantified postconditions immediately.
+    if (term.startsWith("(forall ((")) {
+      const bindersEnd = term.indexOf(")) ");
+      if (bindersEnd > 0) {
+        const prefix = term.slice(0, bindersEnd + 3);
+        const body = term.slice(bindersEnd + 3, term.length - 1);
+        if (body.startsWith("(=> ")) {
+          return prefix + "(=> " + reqG + " " + body + "))";
+        }
+        return prefix + "(=> " + reqG + " " + body + "))";
+      }
+    }
+    return "(=> " + reqG + " " + term + ")";
+  };
+  for (let i = 0; i < cSpec.ensures.length; i++) {
+    const ens = lowerExprChecked(cSpec.ensures[i] as SpecExpr, calleePostCtx);
+    if (ens === null) {
+      return { ok: false, code: "prove-lower-error", message: `cannot lower callee ensures[${String(i)}]` };
+    }
+    if (ens.safe !== "true") {
+      st.safetyObligations.push(reqGuard !== null ? "(=> " + reqGuard + " " + ens.safe + ")" : ens.safe);
+    }
+    const guarded = guardEnsTerm(reqGuard, ens.term);
+    st.path.push(guarded);
+    chargeChars(st.termBudget, guarded.length);
+  }
+  return { ok: true };
+}
+
 function applyCalleeSummary(
   st: SymState,
   summary: CalleeSummaryHint,
@@ -2334,6 +3162,9 @@ function applyCalleeSummary(
       pathLen: st.path.length,
     };
     st.overApproximated = true;
+  }
+  if (summary.hoare !== undefined) {
+    return applyX64HoareCalleeSummary(st, summary, baseCtx, isCall, siteOffset, preCallSink);
   }
   const curRsp = st.regs.get("rsp") as string;
   const callerPrivBytes = baseCtx.spec.stackBytes + baseCtx.spec.redZoneBytes;
@@ -2465,6 +3296,11 @@ function applyCalleeSummary(
           return { ok: false, code: "prove-callee-binding-mismatch", message: `callee pointer '${ip.reg}' has no bounded span` };
         }
         if (!ip.nullable) preGoals.push("(not (= " + argTerm + " " + bv64Int(0) + "))");
+        const ipAlign = ip.align !== undefined && ip.align > 1 ? ip.align : 1;
+        if (ipAlign > 1) {
+          const alignPred = "(= (bvand " + argTerm + " " + bv64Int(ipAlign - 1) + ") " + bv64Int(0) + ")";
+          preGoals.push(ip.nullable ? "(or (= " + argTerm + " " + bv64Int(0) + ") " + alignPred + ")" : alignPred);
+        }
         const endExpr = "(bvadd " + argTerm + " " + spanTerm + ")";
         preGoals.push("(bvuge " + endExpr + " " + argTerm + ")");
         // Match the isolated callee proof's `[privLo, s0_rsp + 8)` separation for every pointer
@@ -2481,7 +3317,7 @@ function applyCalleeSummary(
             addr: argTerm,
             width: 0,
             widthExpr: spanTerm,
-            requiredAlign: 1,
+            requiredAlign: ipAlign,
             write: false,
             declCount: st.decls.length,
             defCount: st.defs.length,
@@ -2493,7 +3329,7 @@ function applyCalleeSummary(
             addr: argTerm,
             width: 0,
             widthExpr: spanTerm,
-            requiredAlign: 1,
+            requiredAlign: ipAlign,
             write: true,
             declCount: st.decls.length,
             defCount: st.defs.length,
@@ -2648,7 +3484,13 @@ function applyCalleeSummary(
 
 function evalDecodedX64MemAddr(st: SymState, ins: DecodedInsn): string | null {
   const m = ins.memAccess[0];
-  if (m === undefined || m.ripRelative) return null;
+  if (m === undefined) return null;
+  if (m.ripRelative) {
+    if (st.codeVa === null) return null;
+    const va = st.codeVa + ins.offset + ins.length + m.disp;
+    if (!Number.isSafeInteger(va) || va < 0) return null;
+    return x64RelocVaExpr(va, st.isPie);
+  }
   let addr: string | null = null;
   if (m.base !== null) {
     const b = readReg(st, m.base);
@@ -2701,32 +3543,62 @@ function stepIrInsn(
         },
         readGpr: (r) => readReg(sFp, r),
         writeGpr: (r, val) => writeReg(sFp, r, val),
-        loadMemOperand: (di, bw) => {
+        readKmask: (kIdx) => {
+          if (sFp.kregs === null || kIdx < 1 || kIdx >= sFp.kregs.length) return null;
+          return sFp.kregs[kIdx] ?? null;
+        },
+        loadMemOperand: (di, bw, elemBytes) => {
           const addr = evalDecodedX64MemAddr(sFp, di);
           if (addr === null) return null;
+          const hasMask = di.evexMask !== undefined && di.evexMask >= 1 && di.evexMask <= 7 && elemBytes !== undefined;
+          let maskExpr: string | undefined;
+          if (hasMask) {
+            if (sFp.kregs === null) return null;
+            maskExpr = sFp.kregs[di.evexMask as number];
+            if (maskExpr === undefined) return null;
+          }
           sFp.memAccesses.push({
             addr,
             width: bw,
             requiredAlign: insnReqAlign,
             write: false,
+            maskExpr,
+            elemBytes: hasMask ? elemBytes : undefined,
             declCount: sFp.decls.length,
             defCount: sFp.defs.length,
             pathSnapshot: sFp.path.slice(),
           });
+          if (sFp.roTableLemmas !== null) attachX64RoTableLemmas(sFp, addr, bw);
+          if (maskExpr !== undefined && elemBytes !== undefined) {
+            return loadMemBytesLeMasked(sFp.mem, addr, bw, maskExpr, elemBytes);
+          }
           return loadMemBytesLe(sFp.mem, addr, bw);
         },
-        storeMemOperand: (di, val, bw) => {
+        storeMemOperand: (di, val, bw, elemBytes) => {
           const addr = evalDecodedX64MemAddr(sFp, di);
           if (addr === null) return false;
+          const hasMask = di.evexMask !== undefined && di.evexMask >= 1 && di.evexMask <= 7 && elemBytes !== undefined;
+          let maskExpr: string | undefined;
+          if (hasMask) {
+            if (sFp.kregs === null) return false;
+            maskExpr = sFp.kregs[di.evexMask as number];
+            if (maskExpr === undefined) return false;
+          }
           sFp.memAccesses.push({
             addr,
             width: bw,
             requiredAlign: insnReqAlign,
             write: true,
+            maskExpr,
+            elemBytes: hasMask ? elemBytes : undefined,
             declCount: sFp.decls.length,
             defCount: sFp.defs.length,
             pathSnapshot: sFp.path.slice(),
           });
+          if (maskExpr !== undefined && elemBytes !== undefined) {
+            sFp.mem = storeMemBytesLeMasked(sFp, sFp.mem, addr, val, bw, maskExpr, elemBytes);
+            return true;
+          }
           const nextMem = "x64_fpm_" + String(sFp.nextSym.n);
           sFp.nextSym.n += 1;
           sFp.decls.push("(declare-const " + nextMem + " (Array (_ BitVec 64) (_ BitVec 8)))");
@@ -3872,8 +4744,11 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       if (loc === "sf") return { term: ctx.curState.sf, safe: "true" };
       if (loc === "of") return { term: ctx.curState.of, safe: "true" };
       const retExt = parseExtendedParamLoc(loc);
-      if (retExt !== null && retExt.kind === "stack_u64") {
-        return { term: readStackU64(ctx.curState.mem, "s0_rsp", retExt.disp), safe: "true" };
+      if (isStackParamLoc(retExt)) {
+        const sw = extendedStackLocWidth(retExt) as 1 | 4 | 8;
+        const entryRsp = ctx.entryState.regs.get("rsp") as string;
+        const addr = retExt.disp === 0 ? entryRsp : "(bvadd " + entryRsp + " " + bv64Int(retExt.disp) + ")";
+        return { term: loadMemBytesLe(ctx.curState.mem, addr, sw), safe: "true" };
       }
       const t = readReg(ctx.curState, loc);
       if (t === null) return null;
@@ -4330,8 +5205,13 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
 
   const paramBindings = new Map<string, string>();
   const usedParamBases = new Map<string, string>();
+  const usedParamStackSpans: { lo: number; hi: number; name: string }[] = [];
   let nextXmmParamIdx = 0;
   let nextGprParamIdx = 0;
+  // System V AMD64 ABI §3.2.3: arguments exceeding 6 GPRs (`rdi..r9`) or 8 XMMs (`xmm0..xmm7`)
+  // are passed in declaration order on the stack in 8-byte slots starting at `[rsp + 8]`
+  // (leaving `[rsp + 0, rsp + 8)` strictly reserved for the return address).
+  let nextStackDisp = 8;
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
     if (p.kind === "float") {
@@ -4339,14 +5219,47 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       const laneTag = p.sort === "vec4f" ? "" : p.sort === "f32" ? "_d0" : "_q0";
       let rawReg: string;
       if (p.abiReg !== undefined) {
+        if (hintReg !== undefined && isStackParamLoc(parseExtendedParamLoc(hintReg))) {
+          return {
+            ok: false,
+            code: "prove-contract-reg-conflict",
+            message: `hint location '${hintReg}' conflicts with contract register '${p.abiReg}' for parameter '${p.name}'`,
+          };
+        }
         rawReg = p.abiReg;
       } else if (hintReg !== undefined) {
         rawReg = hintReg;
       } else if (nextXmmParamIdx < 8) {
         rawReg = "xmm" + String(nextXmmParamIdx);
         nextXmmParamIdx += 1;
+      } else if (p.sort === "f32" || p.sort === "f64") {
+        if (nextStackDisp > 4096) {
+          return { ok: false, code: "prove-abi-overflow", message: `float param '${p.name}' exceeds 4096-byte SysV AMD64 stack argument ceiling` };
+        }
+        rawReg = (p.sort === "f32" ? "stack_f32:+" : "stack_f64:+") + String(nextStackDisp);
+        nextStackDisp += 8;
       } else {
         return { ok: false, code: "prove-abi-overflow", message: `float param '${p.name}' exceeds 8 SysV AMD64 XMM argument registers (xmm0..xmm7)` };
+      }
+      const fpExt = parseExtendedParamLoc(rawReg);
+      if (isStackParamLoc(fpExt)) {
+        const reqSort = extendedStackLocSort(fpExt);
+        if (reqSort !== p.sort) {
+          return { ok: false, code: "prove-invalid-bindings", message: `float param '${p.name}': '${rawReg}' requires a ${String(reqSort)} parameter` };
+        }
+        const sw = extendedStackLocWidth(fpExt) as 1 | 4 | 8;
+        const overlap = findOverlappingStackSpan(usedParamStackSpans, fpExt.disp, fpExt.disp + sw);
+        if (overlap !== null) {
+          return {
+            ok: false,
+            code: "prove-duplicate-reg-binding",
+            message: `stack location '${rawReg}' overlaps parameter '${overlap}' and '${p.name}'`,
+          };
+        }
+        usedParamStackSpans.push({ lo: fpExt.disp, hi: fpExt.disp + sw, name: p.name });
+        usedParamBases.set(fpExt.key, p.name);
+        paramBindings.set(p.name, rawReg);
+        continue;
       }
       const xm = rawReg.match(/^xmm(\d+)(?:_[dq]0)?$/);
       if (xm === null || Number(xm[1]) > 15) {
@@ -4398,11 +5311,16 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
     } else if (gprSlot < ABI_PARAM_REGS.length) {
       chosenReg = subRegForSort(ABI_PARAM_REGS[gprSlot] as string, pSort);
     } else {
-      return {
-        ok: false,
-        code: "prove-abi-overflow",
-        message: `parameter '${p.name}' at index ${String(i)} exceeds the ${String(ABI_PARAM_REGS.length)} System V x86-64 register arguments and has no explicit register binding`,
-      };
+      if (nextStackDisp > 4096) {
+        return {
+          ok: false,
+          code: "prove-abi-overflow",
+          message: `parameter '${p.name}' at index ${String(i)} exceeds the 4096-byte System V x86-64 stack argument ceiling`,
+        };
+      }
+      chosenReg =
+        (pSort === "u8" ? "stack:+" : pSort === "u32" ? "stack_u32:+" : "stack_u64:+") + String(nextStackDisp);
+      nextStackDisp += 8;
     }
 
     const chosenExt = parseExtendedParamLoc(chosenReg);
@@ -4415,14 +5333,25 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
             message: `parameter '${p.name}': '${chosenReg}' requires a pointer parameter with fixed_span 16`,
           };
         }
-      } else if (chosenExt.kind === "stack_u64") {
-        if (pSort !== "u64") {
+      } else if (isStackParamLoc(chosenExt)) {
+        const reqSort = extendedStackLocSort(chosenExt);
+        if (pSort !== reqSort) {
           return {
             ok: false,
             code: "prove-invalid-bindings",
-            message: `parameter '${p.name}': '${chosenReg}' requires a u64 or ptr parameter`,
+            message: `parameter '${p.name}': '${chosenReg}' requires a ${String(reqSort)} parameter`,
           };
         }
+        const sw = extendedStackLocWidth(chosenExt) as 1 | 4 | 8;
+        const overlap = findOverlappingStackSpan(usedParamStackSpans, chosenExt.disp, chosenExt.disp + sw);
+        if (overlap !== null) {
+          return {
+            ok: false,
+            code: "prove-duplicate-reg-binding",
+            message: `stack location '${chosenReg}' overlaps parameter '${overlap}' and '${p.name}'`,
+          };
+        }
+        usedParamStackSpans.push({ lo: chosenExt.disp, hi: chosenExt.disp + sw, name: p.name });
       } else {
         if (p.kind !== "int" || p.sort !== "u8") {
           return {
@@ -4467,6 +5396,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
 
   const retBindings = new Map<string, string>();
   const usedRetLocs = new Map<string, string>();
+  const usedRetStackSpans: { lo: number; hi: number; name: string }[] = [];
   for (let i = 0; i < spec.returns.length; i++) {
     const r = spec.returns[i] as SpecResult;
     if (r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f") {
@@ -4474,6 +5404,22 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       const hintLoc = hintRetMap.get(r.name);
       const laneTag = r.sort === "vec4f" ? "" : r.sort === "f32" ? "_d0" : "_q0";
       const rawLoc = r.abiReg ?? hintLoc ?? "xmm0";
+      const retFpExt = parseExtendedParamLoc(rawLoc);
+      if (isStackParamLoc(retFpExt)) {
+        const reqSort = extendedStackLocSort(retFpExt);
+        if (reqSort !== r.sort) {
+          return { ok: false, code: "prove-invalid-bindings", message: `float result '${r.name}': '${rawLoc}' requires a ${String(reqSort)} result` };
+        }
+        const sw = extendedStackLocWidth(retFpExt) as 1 | 4 | 8;
+        const overlap = findOverlappingStackSpan(usedRetStackSpans, retFpExt.disp, retFpExt.disp + sw);
+        if (overlap !== null) {
+          return { ok: false, code: "prove-duplicate-reg-binding", message: `return stack location '${rawLoc}' overlaps results ('${overlap}' and '${r.name}')` };
+        }
+        usedRetStackSpans.push({ lo: retFpExt.disp, hi: retFpExt.disp + sw, name: r.name });
+        usedRetLocs.set(retFpExt.key, r.name);
+        retBindings.set(r.name, rawLoc);
+        continue;
+      }
       const xm = rawLoc.match(/^xmm(\d+)(?:_[dq]0)?$/);
       if (xm === null || Number(xm[1]) > 15) {
         return { ok: false, code: "prove-invalid-bindings", message: `float result '${r.name}': invalid XMM register '${rawLoc}'` };
@@ -4537,11 +5483,12 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
     }
 
     const retExt = parseExtendedParamLoc(chosenLoc);
+    const reqRetStackSort = isStackParamLoc(retExt) ? extendedStackLocSort(retExt) : null;
     const retSortCheck =
-      retExt !== null && retExt.kind === "stack_u64"
-        ? r.sort === "u64"
+      reqRetStackSort !== null && retExt !== null
+        ? r.sort === reqRetStackSort
           ? { ok: true as const, key: retExt.key }
-          : { ok: false as const, message: `'${chosenLoc}' requires a u64 result` }
+          : { ok: false as const, message: `'${chosenLoc}' requires a ${reqRetStackSort} result` }
         : validateX64LocForSort(chosenLoc, r.sort, true);
     if (!retSortCheck.ok) {
       return {
@@ -4549,6 +5496,18 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
         code: "prove-invalid-bindings",
         message: `result '${r.name}': ${retSortCheck.message}`,
       };
+    }
+    if (isStackParamLoc(retExt)) {
+      const sw = extendedStackLocWidth(retExt) as 1 | 4 | 8;
+      const overlap = findOverlappingStackSpan(usedRetStackSpans, retExt.disp, retExt.disp + sw);
+      if (overlap !== null) {
+        return {
+          ok: false,
+          code: "prove-duplicate-reg-binding",
+          message: `return stack location '${chosenLoc}' overlaps results ('${overlap}' and '${r.name}')`,
+        };
+      }
+      usedRetStackSpans.push({ lo: retExt.disp, hi: retExt.disp + sw, name: r.name });
     }
     const locKey = retSortCheck.key;
     const prevRet = usedRetLocs.get(locKey);
@@ -4656,6 +5615,38 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
   }
 
   return { ok: true, paramBindings, paramDelta: hintParamMinus, retBindings, retDelta: hintRetMinus, retExprs };
+}
+
+/**
+ * Resolves the exact parameter and return register/stack bindings that `emitX64ProofVcs`
+ * uses for `(spec, hints)` so native receipts can seal and verify them against ABI mismatches.
+ */
+export function resolveX64Bindings(
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+): {
+  reg_bindings: { param: string; reg: string; minus_reg?: string }[];
+  ret_bindings: { result: string; loc: string; minus_param?: string }[];
+} | null {
+  const b = buildBindings(spec, hints);
+  if (!b.ok) return null;
+  const regBindings: { param: string; reg: string; minus_reg?: string }[] = [];
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    const reg = b.paramBindings.get(p.name);
+    if (reg === undefined) continue;
+    const minus = b.paramDelta.get(p.name);
+    regBindings.push(minus !== undefined ? { param: p.name, reg, minus_reg: minus } : { param: p.name, reg });
+  }
+  const retBindings: { result: string; loc: string; minus_param?: string }[] = [];
+  for (let i = 0; i < spec.returns.length; i++) {
+    const r = spec.returns[i] as SpecResult;
+    const loc = b.retBindings.get(r.name);
+    if (loc === undefined) continue;
+    const minus = b.retDelta.get(r.name);
+    retBindings.push(minus !== undefined ? { result: r.name, loc, minus_param: minus } : { result: r.name, loc });
+  }
+  return { reg_bindings: regBindings, ret_bindings: retBindings };
 }
 
 function x64StaticSuccs(
@@ -4966,9 +5957,10 @@ function mergeX64Bucket(
   const keyOrder: string[] = [];
   for (let i = 0; i < states.length; i++) {
     const s = states[i] as SymState;
+    const exitKey = s.loc.kind === "returned" ? (s.loc.exitedViaCall === true ? "call" : "ret") : "at";
     const key = s.overApproximated
       ? "approx:" + String(i)
-      : String(s.vecBits) + ":" + (s.vecs !== null ? "1" : "0") + ":" + (s.kregs !== null ? "1" : "0") + ":" + (s.fpRoundingMode ?? "");
+      : exitKey + ":" + String(s.vecBits) + ":" + (s.vecs !== null ? "1" : "0") + ":" + (s.kregs !== null ? "1" : "0") + ":" + (s.fpRoundingMode ?? "");
     let grp = byKey.get(key);
     if (grp === undefined) {
       grp = [s];
@@ -9756,6 +10748,58 @@ export type ProveCallerStackWindow = {
   writable: boolean;
 };
 
+/**
+ * Rejects any read-only constant region that overlaps the routine's own instruction bytes
+ * `[codeVa, codeVa + codeBytes.length)` or conflicts with another overlapping read-only region.
+ * Without this check, untrusted standalone `--rodata-hex` bytes placed over `[codeVa, ...)` would
+ * become contradictory solver assumptions when a routine reads from its own code range.
+ */
+export function validateRoRegionsAgainstCode(
+  codeVa: number,
+  codeBytes: readonly number[],
+  roRegions: readonly { va: number; bytes: readonly number[] | Uint8Array }[],
+): { ok: true } | { ok: false; code: string; message: string } {
+  const codeLo = codeVa;
+  const codeHi = codeVa + codeBytes.length;
+  if (!Number.isSafeInteger(codeLo) || codeLo < 0 || !Number.isSafeInteger(codeHi)) {
+    return { ok: false, code: "prove-rodata-code-overlap", message: "invalid code VA range for rodata validation" };
+  }
+  for (let i = 0; i < roRegions.length; i++) {
+    const reg = roRegions[i]!;
+    const regLo = reg.va;
+    const regHi = reg.va + reg.bytes.length;
+    if (!Number.isSafeInteger(regLo) || regLo < 0 || !Number.isSafeInteger(regHi)) {
+      return { ok: false, code: "prove-rodata-code-overlap", message: `rodata region ${String(i)} has invalid VA range` };
+    }
+    if (reg.bytes.length > 0 && codeBytes.length > 0 && regLo < codeHi && codeLo < regHi) {
+      return {
+        ok: false,
+        code: "prove-rodata-code-overlap",
+        message: `rodata region [0x${regLo.toString(16)}, 0x${regHi.toString(16)}) overlaps routine code [0x${codeLo.toString(16)}, 0x${codeHi.toString(16)})`,
+      };
+    }
+    for (let j = 0; j < i; j++) {
+      const prev = roRegions[j]!;
+      const prevLo = prev.va;
+      const prevHi = prev.va + prev.bytes.length;
+      if (reg.bytes.length > 0 && prev.bytes.length > 0 && regLo < prevHi && prevLo < regHi) {
+        const ovLo = Math.max(regLo, prevLo);
+        const ovHi = Math.min(regHi, prevHi);
+        for (let va = ovLo; va < ovHi; va++) {
+          if ((reg.bytes[va - regLo] as number) !== (prev.bytes[va - prevLo] as number)) {
+            return {
+              ok: false,
+              code: "prove-rodata-conflict",
+              message: `overlapping rodata regions disagree at VA 0x${va.toString(16)}`,
+            };
+          }
+        }
+      }
+    }
+  }
+  return { ok: true };
+}
+
 export function emitX64ProofVcs(
   bytes: readonly number[],
   spec: RoutineSpec,
@@ -9809,6 +10853,10 @@ export function emitX64ProofVcs(
   let smtJtCtx: X64SmtJumpTableCtx | null = null;
   const roTables: { va: number; entrySize: number; bytes: readonly number[] }[] = [];
   if (jumpTableCtx !== null) {
+    const roCheck = validateRoRegionsAgainstCode(jumpTableCtx.codeVa, bytes, jumpTableCtx.roRegions);
+    if (!roCheck.ok) {
+      return { ok: false, code: roCheck.code, message: roCheck.message };
+    }
     const indexOf = new Map<number, number>();
     for (let i = 0; i < decoded.insns.length; i++) {
       indexOf.set((decoded.insns[i] as DecodedInsn).offset, i);
@@ -9856,6 +10904,21 @@ export function emitX64ProofVcs(
           roTables.push({ va: tbl.tableVa, entrySize: tbl.entrySize, bytes: slice });
           break;
         }
+      }
+    }
+    // Also expose standalone read-only constant regions (e.g. RIP-relative rodata loads without jump tables),
+    // pinning concrete bytes up to the deterministic `MAX_X64_JT_PINNED_BYTES` budget.
+    for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
+      const reg = jumpTableCtx.roRegions[r]!;
+      if (reg.bytes.length === 0) continue;
+      const spanKey = String(reg.va) + ":" + String(reg.bytes.length);
+      if (seenTableSpans.has(spanKey)) continue;
+      if (totalPinnedBytes + reg.bytes.length <= MAX_X64_JT_PINNED_BYTES) {
+        seenTableSpans.add(spanKey);
+        totalPinnedBytes += reg.bytes.length;
+        const slice: number[] = [];
+        for (let b = 0; b < reg.bytes.length; b++) slice.push(reg.bytes[b] as number);
+        roTables.push({ va: reg.va, entrySize: 1, bytes: slice });
       }
     }
     smtJtCtx = { codeVa: jumpTableCtx.codeVa, isPie: jumpTableCtx.isPie === true, tablesByJmpOffset };
@@ -9909,7 +10972,22 @@ export function emitX64ProofVcs(
     if (allowX64Fp && isX64FpMnemonic(ins.opName)) {
       usesVector = true;
       const di = decodedByOffset.get(ins.offset);
-      if (di !== undefined && di.memAccess.some((m) => m.kind === "write")) memWritten = true;
+      if (di !== undefined) {
+        if (di.memAccess.some((m) => m.kind === "write")) memWritten = true;
+        if (di.opWidth === 256 || di.srcWidth === 256) needsYmm256 = true;
+        if (di.opWidth === 512 || di.srcWidth === 512) needsZmm512 = true;
+        if (di.evexMask !== undefined && di.evexMask >= 1) usesKmask = true;
+        for (let r = 0; r < di.readsRegs.length; r++) {
+          const rn = di.readsRegs[r] as string;
+          if (rn.startsWith("ymm")) needsYmm256 = true;
+          if (rn.startsWith("zmm") || vecRegIdxNum(rn) >= 16) needsZmm512 = true;
+        }
+        for (let r = 0; r < di.writesRegs.length; r++) {
+          const rn = di.writesRegs[r] as string;
+          if (rn.startsWith("ymm")) needsYmm256 = true;
+          if (rn.startsWith("zmm") || vecRegIdxNum(rn) >= 16) needsZmm512 = true;
+        }
+      }
     }
     if (ins.opName !== "ret") {
       if (ins.opName === "push" || ins.opName === "pop" || ins.opName === "call" || ins.opName === "leave") {
@@ -10116,8 +11194,29 @@ export function emitX64ProofVcs(
     const regName = paramBindings.get(p.name);
     if (regName === undefined) continue;
     const extLoc: ExtendedParamLoc | null = parseExtendedParamLoc(regName);
-    if (extLoc !== null && extLoc.kind !== "stack_u8" && extLoc.kind !== "stack_u64") {
+    if (extLoc !== null && !isStackParamLoc(extLoc)) {
       if (extLoc.minBits > effVecBits) effVecBits = extLoc.minBits;
+    }
+  }
+  if (hints !== null && hints.calleeSummaries !== undefined) {
+    for (let i = 0; i < hints.calleeSummaries.length; i++) {
+      const cs = hints.calleeSummaries[i] as CalleeSummaryHint;
+      if (cs.hoare !== undefined) {
+        const hs = cs.hoare.spec;
+        if (
+          hs.params.some((p) => p.kind === "float") ||
+          hs.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f")
+        ) {
+          if (effVecBits < 128) effVecBits = 128;
+        }
+      }
+      for (let j = 0; j < cs.clobbers.length; j++) {
+        const cl = cs.clobbers[j] as string;
+        if (cl.startsWith("zmm")) effVecBits = 512;
+        else if (cl.startsWith("ymm") && effVecBits < 256) effVecBits = 256;
+        else if (cl.startsWith("xmm") && effVecBits < 128) effVecBits = 128;
+        else if (/^k[0-7]$/.test(cl)) usesKmask = true;
+      }
     }
   }
   const nextSym = { n: 0 };
@@ -10172,16 +11271,12 @@ export function emitX64ProofVcs(
         const fullLut = rep128 === 1 ? lut128 : "((_ repeat " + String(rep128) + ") " + lut128 + ")";
         preAsserts.push("(= " + vSym + " " + fullLut + ")");
         pTerm = ptrSym;
-      } else if (extLoc.kind === "stack_u8") {
+      } else if (isStackParamLoc(extLoc)) {
+        const sw = extendedStackLocWidth(extLoc) as 1 | 4 | 8;
         const addr = extLoc.disp === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(extLoc.disp) + ")";
-        const addrHi = "(bvadd s0_rsp " + bv64Int(extLoc.disp + 1) + ")";
+        const addrHi = "(bvadd s0_rsp " + bv64Int(extLoc.disp + sw) + ")";
         extStackReadRegions.push({ lo: addr, hi: addrHi });
-        pTerm = "(select s0_mem " + addr + ")";
-      } else if (extLoc.kind === "stack_u64") {
-        const addr = extLoc.disp === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(extLoc.disp) + ")";
-        const addrHi = "(bvadd s0_rsp " + bv64Int(extLoc.disp + 8) + ")";
-        extStackReadRegions.push({ lo: addr, hi: addrHi });
-        pTerm = readStackU64("s0_mem", "s0_rsp", extLoc.disp);
+        pTerm = sw === 1 ? "(select s0_mem " + addr + ")" : loadMemBytesLe("s0_mem", addr, sw);
       }
     } else {
       const raw = readReg(entry.st, regName);
@@ -10306,15 +11401,16 @@ export function emitX64ProofVcs(
   const privBytes = spec.stackBytes + spec.redZoneBytes;
   const hasPtrParam = spec.params.some((p) => p.kind === "ptr");
   const privLo = privBytes > 0 ? "(bvsub s0_rsp " + bv64Int(privBytes) + ")" : "s0_rsp";
-  const callerWindowTop =
-    callerStackWindow !== null && callerStackWindow.windowBytes > 0
-      ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
+  const forbiddenPrefix =
+    callerStackWindow !== null && callerStackWindow.forbiddenPrefixBytes > 8
+      ? callerStackWindow.forbiddenPrefixBytes
       : 8;
-  const retAddrHi = "(bvadd s0_rsp " + bv64Int(callerWindowTop) + ")";
+  const retAddrHi = "(bvadd s0_rsp " + bv64Int(forbiddenPrefix) + ")";
   // Every x86-64 function entry has an 8-byte caller return-address slot at `[s0_rsp, s0_rsp + 8)`
-  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)` and optional foreign ABI
-  // caller stack window `[s0_rsp + forbiddenPrefixBytes, s0_rsp + callerWindowTop)`). Non-empty caller
-  // buffer pointers must never alias this stack region.
+  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)`). Non-empty pointer
+  // parameters (both read-only and writable) are ONLY excluded from `[privLo, retAddrHi)` — never
+  // from any caller stack-argument or foreign ABI caller window (`extStackReadRegions` or
+  // `--caller-stack-bytes`), which live in `s0_mem` so aliasing stores and loads are faithfully modeled.
   if (
     privBytes > 0 ||
     hasPtrParam ||
@@ -10359,6 +11455,11 @@ export function emitX64ProofVcs(
     if (p.kind !== "ptr") continue;
     const pTerm = paramTerm(p.name);
     if (pTerm === null) continue;
+    const pAlign = p.align !== undefined && p.align > 1 ? p.align : 1;
+    if (pAlign > 1) {
+      const alignPred = "(= (bvand " + pTerm + " " + bv64Int(pAlign - 1) + ") " + bv64Int(0) + ")";
+      preAsserts.push(p.nullable ? "(or (= " + pTerm + " " + bv64Int(0) + ") " + alignPred + ")" : alignPred);
+    }
     const spanInfo = ptrSpanTerms.get(p.name);
     const spanTerm = spanInfo !== undefined ? spanInfo.span : null;
     if (spanTerm === null) continue;
@@ -11082,11 +12183,21 @@ export function emitX64ProofVcs(
     return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
   }
 
+  if (spec.fpEnv !== undefined && spec.fpEnv !== null && !isValidX64FpEnv(spec.fpEnv)) {
+    return {
+      ok: false,
+      code: "prove-fp-env-mismatch",
+      message: `caller declares unsupported x86-64 FP environment (register=${String(spec.fpEnv.register)}, rounding_mode=${String(spec.fpEnv.rounding_mode)})`,
+    };
+  }
+  const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
   let calleeCtx: CalleeExecCtx | null = null;
   if (hints !== null && hints.calleeSummaries !== undefined && hints.calleeSummaries.length > 0) {
     const byTarget = new Map<number, CalleeSummaryHint>();
     for (let i = 0; i < hints.calleeSummaries.length; i++) {
       const cs = hints.calleeSummaries[i] as CalleeSummaryHint;
+      const fpCompat = checkX64CalleeFpEnvCompatibility(spec, cs, activeFpRm, allowX64Fp);
+      if (!fpCompat.ok) return fpCompat;
       byTarget.set(cs.target, cs);
     }
     calleeCtx = { byTarget, baseCtx: ctxBase, preCallSink: [] };
@@ -11133,7 +12244,6 @@ export function emitX64ProofVcs(
     entry.st.isPie = smtJtCtx.isPie;
   }
   if (roTableLemmas.length > 0) entry.st.roTableLemmas = roTableLemmas;
-  const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
   entry.st.fpRoundingMode = activeFpRm;
   const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, fpDecodedByOffset);
   if (!entryRun.ok) return entryRun;

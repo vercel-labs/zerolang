@@ -38,6 +38,8 @@ import {
   MAX_BSS_BYTES,
   MAX_HARDENING_IMAGE_BYTES,
   MAX_IMAGE_BYTES,
+  MAX_IMAGE_BYTES_USAGE,
+  parseMaxImageBytes,
   verifyElfHardening,
   type ElfCetPolicy,
   type ElfLayout,
@@ -3233,9 +3235,9 @@ type ElfFileRead =
 
 /**
  * Opens an ELF path non-blocking, refuses non-regular files, checks `fstat` size before
- * allocating, and reads at most `MAX_IMAGE_BYTES + 1` bytes.
+ * allocating, and reads at most `maxBytes + 1` bytes.
  */
-function readElfFileBounded(path: string): ElfFileRead {
+function readElfFileBounded(path: string, maxBytes: number = MAX_IMAGE_BYTES): ElfFileRead {
   let fd = -1;
   try {
     fd = openSync(path, ELF_OPEN_FLAGS);
@@ -3247,23 +3249,28 @@ function readElfFileBounded(path: string): ElfFileRead {
     if (stat.isFile() === false) {
       return { ok: false, kind: "unreadable", detail: `cannot read ${path}: not a regular file` };
     }
-    if (stat.size > MAX_IMAGE_BYTES) {
+    if (stat.size > maxBytes) {
       return { ok: false, kind: "too-large", size: stat.size };
     }
-    const limit = MAX_IMAGE_BYTES + 1;
+    const limit = maxBytes + 1;
     const chunk = Buffer.alloc(65536);
-    const out: number[] = [];
-    while (out.length < limit) {
-      const remaining = limit - out.length;
+    const parts: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
       const want = remaining < chunk.length ? remaining : chunk.length;
       const n = readSync(fd, chunk, 0, want, null);
       if (n <= 0) break;
-      for (let i = 0; i < n; i++) {
-        out.push(chunk[i] as number);
-      }
+      parts.push(Buffer.from(chunk.subarray(0, n)));
+      total += n;
     }
-    if (out.length > MAX_IMAGE_BYTES) {
-      return { ok: false, kind: "too-large", size: out.length };
+    if (total > maxBytes) {
+      return { ok: false, kind: "too-large", size: total };
+    }
+    const joined = Buffer.concat(parts, total);
+    const out = new Array<number>(joined.length);
+    for (let i = 0; i < joined.length; i++) {
+      out[i] = joined[i] as number;
     }
     return { ok: true, bytes: out };
   } catch {
@@ -3435,14 +3442,9 @@ function verifyElfCommand(args: readonly string[]): number {
   }
   let maxImageBytes: number = layout === "hardening" ? MAX_HARDENING_IMAGE_BYTES : MAX_IMAGE_BYTES;
   if (maxImageArg !== null) {
-    if (layout !== "hardening") {
-      return usageError("--max-image-bytes is only supported with --layout hardening");
-    }
-    const parsedMax = parseNonNegInt(maxImageArg);
-    if (parsedMax === null || parsedMax < MAX_IMAGE_BYTES || parsedMax > MAX_HARDENING_IMAGE_BYTES) {
-      return usageError(
-        `--max-image-bytes must be an integer between ${String(MAX_IMAGE_BYTES)} and ${String(MAX_HARDENING_IMAGE_BYTES)}`,
-      );
+    const parsedMax = parseMaxImageBytes(maxImageArg);
+    if (parsedMax === null) {
+      return usageError(MAX_IMAGE_BYTES_USAGE);
     }
     maxImageBytes = parsedMax;
   }
@@ -3564,7 +3566,8 @@ function verifyElfCommand(args: readonly string[]): number {
 
   let imageBytes: number[];
   if (fileArg !== null) {
-    const textRes = readHexFileBoundedForElf(fileArg);
+    const hexBound = Math.min(4 * maxImageBytes, MAX_HARDENING_HEX_SOURCE_BYTES);
+    const textRes = readHexFileBoundedForElf(fileArg, hexBound);
     if (textRes.ok === false) {
       return usageError(textRes.detail);
     }
@@ -3572,12 +3575,12 @@ function verifyElfCommand(args: readonly string[]): number {
     if (parsedHex.ok === false) {
       return usageError(`${fileArg}: ${parsedHex.error.message}`);
     }
-    if (parsedHex.bytes.length > MAX_IMAGE_BYTES) {
-      return usageError(`${fileArg}: packed image (${String(parsedHex.bytes.length)} bytes) exceeds ${String(MAX_IMAGE_BYTES)}-byte bound`);
+    if (parsedHex.bytes.length > maxImageBytes) {
+      return usageError(`${fileArg}: packed image (${String(parsedHex.bytes.length)} bytes) exceeds ${String(maxImageBytes)}-byte bound`);
     }
     imageBytes = parsedHex.bytes;
   } else {
-    const read = readElfFileBounded(elfArg as string);
+    const read = readElfFileBounded(elfArg as string, maxImageBytes);
     if (read.ok === false) {
       if (read.kind === "unreadable") {
         return usageError(read.detail);
@@ -3585,7 +3588,7 @@ function verifyElfCommand(args: readonly string[]): number {
       const refused: ElfVerifyResult = {
         ok: false,
         code: "elf-layout",
-        message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
+        message: "the image is " + String(read.size) + " bytes, past the " + String(maxImageBytes) + "-byte bound",
         offset: null,
         bytesHex: null,
         violatedInvariant: "image bound",
@@ -3641,6 +3644,7 @@ function verifyElfCommand(args: readonly string[]): number {
       verdict = verifyElfAgainstProject(imageBytes, projectArg, {
         layout,
         maxBssBytes,
+        maxImageBytes,
         cet,
         btiPac,
         requireGuardGaps,
@@ -3656,6 +3660,7 @@ function verifyElfCommand(args: readonly string[]): number {
       profile: profileArg,
       allowSyscalls: allowSyscallsArg,
       maxBssBytes,
+      maxImageBytes,
       cet,
       btiPac,
       requireGuardGaps,
@@ -4969,10 +4974,19 @@ function auditCommand(args: readonly string[]): number {
   const sourceArg = flagValue(args, "--source");
   const rangeArg = flagValue(args, "--range");
   const fuzzReportArg = flagValue(args, "--fuzz-report");
+  const maxImageArg = flagValue(args, "--max-image-bytes");
   if (projectArg === null) {
     return usageError("audit needs --project <dir>");
   }
-  const loaded = loadProject(projectArg);
+  let maxImageBytes: number | undefined = undefined;
+  if (maxImageArg !== null) {
+    const parsedMax = parseMaxImageBytes(maxImageArg);
+    if (parsedMax === null) {
+      return usageError(MAX_IMAGE_BYTES_USAGE);
+    }
+    maxImageBytes = parsedMax;
+  }
+  const loaded = loadProject(projectArg, { maxImageBytes, allowMissingSpecFiles: true });
   if (loaded.ok === false) {
     process.stdout.write(JSON.stringify({ ok: false, code: loaded.code, message: loaded.message }, null, 2) + "\n");
     return EXIT_REJECTED;
@@ -5022,6 +5036,7 @@ function projectVerifyCommand(args: readonly string[]): number {
   const projectArg = flagValue(args, "--project");
   const layoutArg = flagValue(args, "--layout");
   const maxBssArg = flagValue(args, "--max-bss-bytes");
+  const maxImageArg = flagValue(args, "--max-image-bytes");
   const cetArg = flagValue(args, "--cet");
   const btiPacArg = flagValue(args, "--bti-pac");
   const indirectArg = flagValue(args, "--indirect-targets");
@@ -5054,6 +5069,14 @@ function projectVerifyCommand(args: readonly string[]): number {
       );
     }
     maxBssBytes = parsedBss;
+  }
+  let maxImageBytes: number | undefined = undefined;
+  if (maxImageArg !== null) {
+    const parsedMax = parseMaxImageBytes(maxImageArg);
+    if (parsedMax === null) {
+      return usageError(MAX_IMAGE_BYTES_USAGE);
+    }
+    maxImageBytes = parsedMax;
   }
   let cet: ElfCetPolicy = "optional";
   if (cetArg !== null) {
@@ -5111,6 +5134,7 @@ function projectVerifyCommand(args: readonly string[]): number {
       verifierVersion: VERSION,
       layout,
       maxBssBytes,
+      maxImageBytes,
       requireGuardGaps,
       cet,
       btiPac,

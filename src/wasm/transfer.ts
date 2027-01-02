@@ -1585,8 +1585,9 @@ export function evalI32Sub(
     const lo = a.lo - b.hi;
     const hi = a.hi - b.lo;
     let maxMinusLen: number | null = null;
-    if (a.maxMinusLen !== null && b.lo === b.hi) {
-      maxMinusLen = a.maxMinusLen - b.lo;
+    if (a.maxMinusLen !== null) {
+      const next = a.maxMinusLen - b.lo;
+      if (Number.isSafeInteger(next)) maxMinusLen = next;
     } else if (a.kind === "len") {
       maxMinusLen = -b.lo;
     }
@@ -1607,7 +1608,7 @@ export function evalI32Sub(
   // Since `a.kind === "len"` holds exact entry length `L` and `b <= L + b.maxMinusLen <= L`,
   // `a - b >= -b.maxMinusLen >= 0` cannot underflow, `a - b <= a.hi - b.lo`, and `(a - b) - L <= -b.lo`.
   if (a.kind === "len" && (b.kind === "int" || b.kind === "len") && b.maxMinusLen !== null && b.maxMinusLen <= 0) {
-    const lo = -b.maxMinusLen;
+    const lo = b.maxMinusLen === 0 ? 0 : -b.maxMinusLen;
     const rawHi = a.hi >= b.lo ? a.hi - b.lo : 0;
     const hi = rawHi >= lo ? rawHi : lo;
     const out = makeInt(lo, hi, -b.lo, -1, 0, -1, al, t);
@@ -1627,11 +1628,17 @@ export function evalI32Sub(
   if (rel !== null && localVersions !== null && aFreshLocal && bFreshLocal) {
     const d = getDiffUpper(rel, b.localIdx, a.localIdx, localVersions);
     if (d !== null && d <= 0) {
-      const lo = -d;
+      const lo = d === 0 ? 0 : -d;
       const bLo = b.kind === "int" || b.kind === "len" ? b.lo : 0;
       const aHi = a.kind === "int" || a.kind === "len" ? a.hi : WASM_U32_MAX;
       const hi = aHi >= bLo ? (aHi - bLo >= lo ? aHi - bLo : lo) : WASM_U32_MAX;
-      const maxMinusLen = a.kind === "len" ? -bLo : null;
+      let maxMinusLen: number | null = null;
+      if (a.kind === "len") {
+        maxMinusLen = -bLo;
+      } else if (a.kind === "int" && a.maxMinusLen !== null) {
+        const next = a.maxMinusLen - bLo;
+        if (Number.isSafeInteger(next)) maxMinusLen = next;
+      }
       const out = makeInt(lo, hi, maxMinusLen, -1, 0, -1, al, t);
       if (a.kind === "int" || a.kind === "len") {
         out.subFromMeta = { bound: a.hi, subLocal: b.localIdx, subVer: b.localVersion };
@@ -2067,8 +2074,9 @@ export function evalI64Sub(
       const lo = a.lo - b.hi;
       const hi = a.hi - b.lo;
       let maxMinusLen: number | null = null;
-      if (a.maxMinusLen !== null && b.lo === b.hi) {
-        maxMinusLen = a.maxMinusLen - b.lo;
+      if (a.maxMinusLen !== null) {
+        const next = a.maxMinusLen - b.lo;
+        if (Number.isSafeInteger(next)) maxMinusLen = next;
       } else if (a.kind === "len") {
         maxMinusLen = -b.lo;
       }
@@ -2079,7 +2087,7 @@ export function evalI64Sub(
       return out;
     }
     if (a.kind === "len" && b.maxMinusLen !== null && b.maxMinusLen <= 0) {
-      const lo = -b.maxMinusLen;
+      const lo = b.maxMinusLen === 0 ? 0 : -b.maxMinusLen;
       const rawHi = a.hi >= b.lo ? a.hi - b.lo : 0;
       const hi = rawHi >= lo ? rawHi : lo;
       const out = makeInt64(lo, hi, -b.lo, -1, 0, -1, al, t);

@@ -2656,6 +2656,13 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
 
   if (op === "pop") {
     const reg = insn.dstReg;
+    if (
+      reg !== null &&
+      (archNormalizeReg(arch, reg) === profile.stackReg ||
+        (insn.opWidth !== null && insn.opWidth !== 64))
+    ) {
+      return "untracked-rsp";
+    }
     const topPushed =
       state.frame.pushedDepths.length > 0
         ? (state.frame.pushedDepths[state.frame.pushedDepths.length - 1] as number)

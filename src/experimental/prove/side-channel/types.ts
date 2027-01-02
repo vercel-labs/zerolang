@@ -3,7 +3,10 @@
  */
 import type { CtModelId } from "../../../arch/targets.ts";
 import type { CallContext } from "../../../verify/calls.ts";
-import type { SpecByteSpanRef, SpecSecrets } from "../types.ts";
+import type { CertifiedJumpTable } from "../../../verify/jump-tables.ts";
+import type { ProofHints } from "../hints.ts";
+import type { RoutineSpec, SpecByteSpanRef, SpecSecrets } from "../types.ts";
+import type { WasmCtModelId } from "./tables-wasm32.ts";
 
 export type { CtModelId };
 
@@ -128,11 +131,46 @@ export type CalleeSideChannelSummary = {
   declassified: readonly DeclassifiedEntry[];
 };
 
-/** Optional interprocedural and jump-table context for `verifySideChannelX64`. */
+/** Optional interprocedural and jump-table context for `verifySideChannelX64` and `verifySideChannelArm64`. */
 export type SideChannelCallOptions = {
   callCtx?: CallContext | null;
   calleeSummaries?: readonly CalleeSideChannelSummary[];
   jumpTargets?: ReadonlyMap<number, readonly number[]> | null;
+  /**
+   * Post-flow certified jump tables (`CertifiedJumpTable` from `jump-tables.ts`).
+   * Required on AArch64 so `checkDecodedArm64DitPreserved` and `verifySideChannelArm64`
+   * agree on the exact closed-world target set of every `br xN` dispatch.
+   */
+  certifiedJumpTables?: readonly CertifiedJumpTable[] | null;
+};
+
+/**
+ * Content-addressed side-channel summary of a verified WebAssembly callee function,
+ * keyed by `funcIndex` and pinned by the callee body's SHA-256 and timing-model digests.
+ */
+export type WasmCalleeSideChannelSummary = {
+  funcIndex: number;
+  /** `"sha256:..."` of the callee's transitive direct-call closure (type signatures + code bodies). */
+  bodySha256: string;
+  /** Optional explicit transitive-closure digest alias (checked against the same closure hash when set). */
+  closureSha256?: string;
+  model: WasmCtModelId;
+  latencyTableSha256: string;
+  transferTablesSha256: string;
+  /** Verified callee specification carrying param/return/output/erase classifications. */
+  spec: RoutineSpec;
+  /** Optional proof hints used when verifying the callee (for reordered bindings). */
+  hints?: ProofHints | null;
+  constantTime: boolean;
+  secretErasure: SecretErasureStatus;
+  declassified: readonly DeclassifiedEntry[];
+  /** Optional transitive callee function indices used to enforce call-graph acyclicity. */
+  callees?: readonly number[];
+};
+
+/** Optional interprocedural callee summaries for `verifySideChannelWasm*`. */
+export type WasmSideChannelCallOptions = {
+  calleeSummaries?: readonly WasmCalleeSideChannelSummary[];
 };
 
 export type SecretErasureStatus = "proved" | "pending" | "failed";

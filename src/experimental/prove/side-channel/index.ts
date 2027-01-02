@@ -65,6 +65,8 @@ export {
   verifySideChannelWasm32Threads,
   verifySideChannelWasm64,
   verifySideChannelWasm64Threads,
+  wasmFuncBodySha256,
+  wasmFuncClosureSha256,
 } from "./taint-wasm32.ts";
 export { verifySideChannelX64 } from "./taint-x64.ts";
 export {
@@ -105,4 +107,6 @@ export {
   type SideChannelSuccess,
   type SideChannelViolation,
   type Tier2EraseObligation,
+  type WasmCalleeSideChannelSummary,
+  type WasmSideChannelCallOptions,
 } from "./types.ts";

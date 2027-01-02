@@ -29,6 +29,8 @@ import {
 } from "./align.ts";
 import {
   clobberAllSpillSlots,
+  clobberBelowRsp,
+  copyState,
   emptyFrame,
   evalWalkInterval,
   findOverlappingSavedRegSlot,
@@ -1675,6 +1677,7 @@ export function certifyJumpTablesSelfContained(
   profile: LeafProfile,
   jumpTableCtx: JumpTableContext | null,
   extraEntryOffsets: readonly number[] | null = null,
+  allowSyscalls: boolean = false,
 ): SelfContainedJumpTableCert {
   const indexOf = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
@@ -1801,6 +1804,7 @@ export function certifyJumpTablesSelfContained(
   // spill slots. Because ELF jump-table certification runs without `checkMemory` / region
   // disjointness proofs (and an unverified ELF caller can alias argument registers to `rsp`),
   // no spill value may survive a potentially aliasing store.
+  const stackRegIdxJt = archGprIndex(arch, profile.stackReg);
   const stepJumpTableInsn: StepInsnFn = (
     state,
     insn,
@@ -1810,6 +1814,28 @@ export function certifyJumpTablesSelfContained(
     walkHints,
     allowedSyscalls,
   ) => {
+    if (allowSyscalls && insn.opClass === "syscall") {
+      // When the ELF carries `allowed_syscalls`, `syscallPolicy` proves and enforces every
+      // syscall site right after jump-table certification. Conservatively havoc every non-stack
+      // GPR value, flags, relational facts, and all frame spill slots across `syscall`/`svc #0`
+      // so no stale index bound or spilled register can ever survive a syscall.
+      const next = copyState(state);
+      next.flags = null;
+      next.regLeq = undefined;
+      next.regDiffs = undefined;
+      next.regSumLen = undefined;
+      next.lenModMasks = undefined;
+      next.negLenGap = undefined;
+      for (let r = 0; r < next.regs.length; r++) {
+        if (r === stackRegIdxJt) continue;
+        const cur = next.regs[r] as RegVal;
+        if (cur.tag !== "saved") {
+          next.regs[r] = topVal();
+        }
+      }
+      clobberAllSpillSlots(next.frame.slots);
+      return { ok: true, state: next };
+    }
     const res = applyInsn(
       state,
       insn,
@@ -1913,6 +1939,556 @@ export function certifyJumpTablesSelfContained(
     jumpTableTargets: allTargets,
     certifiedJumps,
   };
+}
+
+export type ReturnSlotSafetyOptions = {
+  /** Certified jump-table targets keyed by span-relative indirect-jump instruction offset. */
+  readonly jumpTargetsByJmpOffset?: ReadonlyMap<number, readonly number[]> | null;
+  /** External interior entry offsets (`> 0`) if any. */
+  readonly extraEntryOffsets?: readonly number[] | null;
+  /** Callback proving a direct `call` / `bl` to span-relative byte offset `relTarget` targets a return-slot-safe callee. */
+  readonly isSafeDirectCall?: ((relTarget: number) => boolean) | null;
+  /** True when verifying as a callee (refuses all indirect branches, certified or not). */
+  readonly forbidIndirectBranch?: boolean;
+  /** True when uncertified indirect jumps must fail closed here instead of deferring to `verifyElf`'s jump-table pass. */
+  readonly forbidUncertifiedIndirect?: boolean;
+  /** True when cross-span non-call exits (`jmp`, `jcc`, fallthrough) must also leave stack & return slot balanced. */
+  readonly requireBalancedCrossSpanExits?: boolean;
+};
+
+export type ReturnSlotSafetyResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string; readonly offset: number };
+
+/**
+ * True only when a non-call/non-ret instruction that writes the architectural stack pointer
+ * (`rsp` on x86-64, `sp` on AArch64) is one of the exact bounded frame-stepping forms modeled by
+ * `solveFlow`. Rejects `pop rsp`, `push rsp`, 16-bit `push`/`pop`, `mov rsp, ...`, `lea rsp, ...`,
+ * `leave`/`enter`, `mov sp, xN`, and narrow `esp`/`wsp` arithmetic regardless of ISA profile.
+ */
+function isAllowedReturnSlotStackWrite(arch: ArchDescriptor, insn: DecodedInsn): boolean {
+  const stackReg = arch.stackReg;
+  let touchesStack = insn.stackDelta !== 0;
+  if (!touchesStack && insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === stackReg) {
+    touchesStack = true;
+  }
+  if (!touchesStack) {
+    for (let i = 0; i < insn.writesRegs.length; i++) {
+      if (archNormalizeReg(arch, insn.writesRegs[i] as string) === stackReg) {
+        touchesStack = true;
+        break;
+      }
+    }
+  }
+  if (!touchesStack) {
+    return true;
+  }
+  if (arch.id === "linux-x86_64") {
+    // 1. Plain 64-bit register/imm `push` (never `push rsp`, never 16-bit, never memory-source push).
+    if (
+      insn.opName === "push" &&
+      (insn.opWidth === null || insn.opWidth === 64) &&
+      insn.stackDelta === -8 &&
+      insn.dstReg === null &&
+      insn.memAccess.length === 1 &&
+      insn.memAccess[0]!.kind === "write" &&
+      insn.memAccess[0]!.base === "rsp" &&
+      insn.memAccess[0]!.width === 8 &&
+      (insn.readsRegs.length === 0 ||
+        (insn.readsRegs.length === 1 && archNormalizeReg(arch, insn.readsRegs[0] as string) !== "rsp"))
+    ) {
+      return true;
+    }
+    // 2. Plain 64-bit register `pop r64` (never `pop rsp`, never 16-bit, never memory-dest pop).
+    if (
+      insn.opName === "pop" &&
+      (insn.opWidth === null || insn.opWidth === 64) &&
+      insn.stackDelta === 8 &&
+      insn.dstReg !== null &&
+      archNormalizeReg(arch, insn.dstReg) !== "rsp" &&
+      insn.memAccess.length === 1 &&
+      insn.memAccess[0]!.kind === "read" &&
+      insn.memAccess[0]!.base === "rsp" &&
+      insn.memAccess[0]!.width === 8
+    ) {
+      return true;
+    }
+    // 3. 64-bit immediate `sub rsp, imm` / `add rsp, imm` with positive 8-byte-aligned immediate.
+    if (
+      insn.opClass === "alu" &&
+      (insn.opName === "sub" || insn.opName === "add") &&
+      insn.opWidth === 64 &&
+      insn.dstReg === "rsp" &&
+      insn.srcReg === null &&
+      insn.memAccess.length === 0 &&
+      insn.immediate !== null &&
+      insn.immediate > 0 &&
+      insn.immediate % 8 === 0
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (arch.id === "linux-aarch64") {
+    // 1. 64-bit immediate `sub sp, sp, #imm` / `add sp, sp, #imm` (16-byte aligned).
+    if (
+      (insn.opName === "sub" || insn.opName === "add") &&
+      insn.opWidth === 64 &&
+      !insn.operandModifier &&
+      insn.dstReg === "sp" &&
+      insn.srcReg === "sp" &&
+      insn.srcReg2 === null &&
+      insn.memAccess.length === 0 &&
+      insn.immediate !== null &&
+      insn.immediate > 0 &&
+      insn.immediate % 16 === 0
+    ) {
+      return true;
+    }
+    // 2. 64-bit 16-byte-aligned `sp` pre/post-index writeback load/store (never loading into `sp`).
+    if (
+      (insn.writeback === "pre" || insn.writeback === "post") &&
+      insn.memAccess.length > 0 &&
+      insn.memAccess[0]!.base === "sp" &&
+      insn.memAccess[0]!.index === null &&
+      insn.stackDelta !== 0 &&
+      insn.stackDelta % 16 === 0 &&
+      (insn.dstReg === null || archNormalizeReg(arch, insn.dstReg) !== "sp") &&
+      (insn.srcReg2 === null || archNormalizeReg(arch, insn.srcReg2) !== "sp")
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Abstract-interpretation return-slot safety proof for ELF executable spans.
+ *
+ * Precedent:
+ * - Stack-frame isolation and return-slot disjointness (`[entry_sp, entry_sp + 8)` on x86-64
+ *   and protected `savedReg(x30)` slot + ARMv8.3 PAC pairing on AArch64): Morrisett et al.
+ *   (1999) Typed Assembly Language stack-type discipline and Cousot & Cousot (1977) abstract
+ *   interpretation, matching `src/xplat/write-safety.ts` and `frameAccessProblem` above.
+ *
+ * Assumes completely unconstrained caller GPRs (`topVal()`) AND an arbitrary caller stack
+ * location at span entry (so even a caller that pivoted `rsp`/`sp` into `.data` or aliased an
+ * argument register to `rsp`/`sp` can never forge a return target):
+ * - Every stack-pointer write must be an exact bounded 64-bit `push`/`pop`/`add`/`sub` immediate
+ *   (or AArch64 16-byte-aligned `sp` writeback), rejecting `pop rsp` and stack pivots regardless
+ *   of ISA profile.
+ * - Every memory write must be a direct stack-pointer access strictly inside `[1, rspOffset]`
+ *   (never touching `[entry_sp, entry_sp + 8)` or any `savedReg` slot including saved `x30`).
+ *   All non-stack writes (including RIP-relative / writable `PT_LOAD` writes) fail closed here.
+ * - Every reachable `ret` / `retaa` / `retab` must satisfy `rspOffset === 0 && pushes === 0`,
+ *   plain return encoding (`0xc3` on x86-64; `ret x30` / `retaa` / `retab` on AArch64), and
+ *   on AArch64 `x30 === saved(x30)` with strict PAC sign/authenticate pairing at `rspOffset === 0`.
+ * - Direct `call` / `bl` targets must be proved return-slot safe by `isSafeDirectCall`, and
+ *   clobber all non-stack GPRs (including `x30` on AArch64) plus red-zone slots.
+ */
+export function verifyReturnSlotSafety(
+  insns: readonly DecodedInsn[],
+  byteLength: number,
+  profile: LeafProfile,
+  options: ReturnSlotSafetyOptions = {},
+): ReturnSlotSafetyResult {
+  if (insns.length === 0) {
+    return { ok: true };
+  }
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const isX64 = arch.id === "linux-x86_64";
+  const isArm64 = arch.id === "linux-aarch64";
+  if (!isX64 && !isArm64) {
+    return { ok: false, reason: "unsupported architecture for return-slot safety proof", offset: 0 };
+  }
+
+  const indexOf = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) {
+    indexOf.set((insns[i] as DecodedInsn).offset, i);
+  }
+
+  const jumpTargetsByJmpOffset = options.jumpTargetsByJmpOffset ?? null;
+  const isSafeDirectCall = options.isSafeDirectCall ?? null;
+  const forbidIndirectBranch = options.forbidIndirectBranch === true;
+  const forbidUncertifiedIndirect = options.forbidUncertifiedIndirect === true || forbidIndirectBranch;
+  const requireBalancedCrossSpanExits = options.requireBalancedCrossSpanExits === true;
+
+  const jtMapByIndex = new Map<number, number[]>();
+  const crossSpanJmpOffsets = new Set<number>();
+  const crossSpanJccIndices = new Set<number>();
+  let hasUncertifiedJmpIndirect = false;
+
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "syscall") {
+      return { ok: false, reason: "syscall in returning span", offset: insn.offset };
+    }
+    if (insn.opClass === "string") {
+      return { ok: false, reason: "string instruction in returning span", offset: insn.offset };
+    }
+    if (insn.opName === "xpaclri") {
+      return { ok: false, reason: "xpaclri strips PAC without authentication", offset: insn.offset };
+    }
+    if (isReturnInsn(insn)) {
+      if (isX64) {
+        if (insn.opName !== "ret" || insn.bytesHex !== "c3") {
+          return { ok: false, reason: "non-standard x86-64 ret encoding", offset: insn.offset };
+        }
+      } else {
+        const isPlainRet = insn.opName === "ret" && insn.srcReg === "x30";
+        const isPacRet = insn.opName === "retaa" || insn.opName === "retab";
+        if (!isPlainRet && !isPacRet) {
+          return { ok: false, reason: "non-x30 AArch64 return", offset: insn.offset };
+        }
+      }
+      continue;
+    }
+    if (insn.branchKind === "call") {
+      if (
+        insn.branchTarget === null ||
+        isSafeDirectCall === null ||
+        isSafeDirectCall(insn.branchTarget) === false
+      ) {
+        return { ok: false, reason: "call target is not proved return-slot safe", offset: insn.offset };
+      }
+      continue;
+    }
+    if (
+      insn.opClass === "jmp_indirect" ||
+      insn.opClass === "call_indirect" ||
+      (insn.opClass === "branch" && insn.branchTarget === null)
+    ) {
+      if (forbidIndirectBranch || insn.opClass !== "jmp_indirect") {
+        return { ok: false, reason: "uncertified indirect branch in returning span", offset: insn.offset };
+      }
+      const targetOffs = jumpTargetsByJmpOffset !== null ? jumpTargetsByJmpOffset.get(insn.offset) : undefined;
+      if (targetOffs === undefined || targetOffs.length === 0) {
+        if (forbidUncertifiedIndirect) {
+          return { ok: false, reason: "indirect jump lacks certified jump-table targets", offset: insn.offset };
+        }
+        hasUncertifiedJmpIndirect = true;
+        continue;
+      }
+      const targetIndices: number[] = [];
+      for (let t = 0; t < targetOffs.length; t++) {
+        const tIdx = indexOf.get(targetOffs[t] as number);
+        if (tIdx === undefined) {
+          return { ok: false, reason: "jump-table target is not a decoded instruction start", offset: insn.offset };
+        }
+        targetIndices.push(tIdx);
+      }
+      jtMapByIndex.set(i, targetIndices);
+      continue;
+    }
+    if (insn.branchTarget !== null) {
+      if (insn.branchTarget < 0 || insn.branchTarget >= byteLength) {
+        if (insn.opClass === "jmp") {
+          crossSpanJmpOffsets.add(insn.offset);
+        } else {
+          crossSpanJccIndices.add(i);
+        }
+      }
+    }
+    if (!isAllowedReturnSlotStackWrite(arch, insn)) {
+      return { ok: false, reason: "disallowed stack-pointer write in returning span", offset: insn.offset };
+    }
+  }
+
+  // When an image has neither trusted spans nor `allowed_syscalls` (`forbidIndirectBranch === false`),
+  // an uncertified `jmp_indirect` cannot build a closed CFG here; accept ONLY if the span performs
+  // zero stack/frame/memory writes and never modifies `rsp`/`x30`, letting `verifyElf`'s subsequent
+  // `certifyJumpTablesSelfContained` pass emit the exact `jump-table-*` refusal code.
+  if (hasUncertifiedJmpIndirect) {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (isX64) {
+        if (insn.stackDelta !== 0) {
+          return { ok: false, reason: "stack change alongside uncertified indirect jump", offset: insn.offset };
+        }
+        for (let m = 0; m < insn.memAccess.length; m++) {
+          if (insn.memAccess[m]!.kind !== "read") {
+            return { ok: false, reason: "memory write alongside uncertified indirect jump", offset: insn.offset };
+          }
+        }
+        if (
+          (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === "rsp") ||
+          insn.writesRegs.some((r) => archNormalizeReg(arch, r) === "rsp")
+        ) {
+          return { ok: false, reason: "rsp write alongside uncertified indirect jump", offset: insn.offset };
+        }
+      } else {
+        const isPacSignOrAuth =
+          insn.opName === "paciasp" ||
+          insn.opName === "pacibsp" ||
+          insn.opName === "autiasp" ||
+          insn.opName === "autibsp";
+        if (
+          !isPacSignOrAuth &&
+          ((insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === "x30") ||
+            insn.writesRegs.some((r) => archNormalizeReg(arch, r) === "x30"))
+        ) {
+          return { ok: false, reason: "x30 write alongside uncertified indirect jump", offset: insn.offset };
+        }
+        if (insn.stackDelta !== 0) {
+          return { ok: false, reason: "sp change alongside uncertified indirect jump", offset: insn.offset };
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  const built = buildCfg(
+    insns,
+    indexOf,
+    byteLength,
+    crossSpanJmpOffsets.size > 0 ? crossSpanJmpOffsets : null,
+    jtMapByIndex.size > 0 ? jtMapByIndex : null,
+    null,
+    false,
+    true,
+  );
+  if (built.ok === false) {
+    return { ok: false, reason: built.violation.message, offset: built.violation.offset };
+  }
+  const cfg = built.cfg;
+
+  const extraEntryIndices: number[] = [];
+  const extraEntryOffsets = options.extraEntryOffsets ?? null;
+  if (extraEntryOffsets !== null && extraEntryOffsets.length > 0) {
+    const inRpo = new Uint8Array(cfg.n);
+    for (let k = 0; k < cfg.rpo.length; k++) {
+      inRpo[cfg.rpo[k] as number] = 1;
+    }
+    for (let ei = 0; ei < extraEntryOffsets.length; ei++) {
+      const off = extraEntryOffsets[ei] as number;
+      if (off <= 0) continue;
+      const idx = indexOf.get(off);
+      if (idx === undefined || inRpo[idx] === 0) {
+        return { ok: false, reason: "external interior entry is invalid or unreachable", offset: off };
+      }
+      if (extraEntryIndices.indexOf(idx) < 0) {
+        extraEntryIndices.push(idx);
+      }
+    }
+  }
+
+  // Return-slot safety requires preserving only the hardware return slot: `[entry_sp, entry_sp + 8)`
+  // on x86-64 and `x30` (plus its protected `savedReg` frame slot) on AArch64. Non-return
+  // callee-saved GPRs and SIMD registers do not affect return-address integrity.
+  const returnSlotProfile: LeafProfile = {
+    ...profile,
+    maxFrameBytes: profile.maxFrameBytes > 4096 ? profile.maxFrameBytes : 4096,
+    maxLocalBytes: profile.maxLocalBytes > 4096 ? profile.maxLocalBytes : 4096,
+    calleeSaved: isArm64 ? ["x30"] : [],
+  };
+
+  const entryRegs: RegVal[] = new Array<RegVal>(arch.gprCount);
+  for (let r = 0; r < arch.gprCount; r++) {
+    entryRegs[r] = topVal();
+  }
+  const x30Idx = isArm64 ? archGprIndex(arch, "x30") : -1;
+  if (isArm64 && x30Idx >= 0) {
+    entryRegs[x30Idx] = { tag: "saved", origReg: x30Idx };
+  }
+
+  const unconstrainedEntry: FlowState = {
+    regs: entryRegs,
+    lenLo: 0,
+    lenHi: returnSlotProfile.maxInputBytes,
+    lengthRegion: "buf",
+    regions: [],
+    frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
+    flags: null,
+    written: noWritten(arch.gprCount),
+  };
+
+  const stackRegIdx = archGprIndex(arch, returnSlotProfile.stackReg);
+  const stepReturnSlotInsn: StepInsnFn = (
+    state,
+    insn,
+    prof,
+    _callTargets,
+    _callerContract,
+    _walkHints,
+    _allowedSyscalls,
+  ) => {
+    if (insn.branchKind === "call") {
+      // Every direct call target has already been proved return-slot safe and non-recursive,
+      // so the callee returns with `rspOffset` unchanged and never writes above its own entry_sp.
+      // Conservatively clobber every non-stack GPR (including `x30` on AArch64) and red-zone slots.
+      const next = copyState(state);
+      next.flags = null;
+      next.regLeq = undefined;
+      next.regDiffs = undefined;
+      next.regSumLen = undefined;
+      next.lenModMasks = undefined;
+      next.negLenGap = undefined;
+      for (let r = 0; r < next.regs.length; r++) {
+        if (r === stackRegIdx) continue;
+        next.regs[r] = topVal();
+      }
+      clobberBelowRsp(next.frame);
+      return { ok: true, state: next };
+    }
+    return applyInsn(state, insn, prof, null, null, null, null);
+  };
+
+  const extraEntriesArg = extraEntryIndices.length > 0 ? extraEntryIndices : null;
+  const flow = solveFlow(
+    insns,
+    cfg,
+    returnSlotProfile,
+    null,
+    unconstrainedEntry,
+    null,
+    crossSpanJmpOffsets.size > 0 ? crossSpanJmpOffsets : null,
+    null,
+    stepReturnSlotInsn,
+    null,
+    extraEntriesArg,
+  );
+  if (flow.ok === false) {
+    return { ok: false, reason: flow.violation.message, offset: flow.violation.offset };
+  }
+  const states = flow.states;
+  const reachable: boolean[] = new Array<boolean>(insns.length);
+  for (let i = 0; i < insns.length; i++) {
+    reachable[i] = states[i] !== null && states[i] !== undefined;
+  }
+
+  const checkBalancedState = (st: FlowState, offset: number): ReturnSlotSafetyResult | null => {
+    if (st.frame.rspOffset !== 0 || st.frame.pushes !== 0) {
+      return { ok: false, reason: "stack is not balanced at exit", offset };
+    }
+    if (isArm64 && x30Idx >= 0) {
+      const lrVal = st.regs[x30Idx] as RegVal;
+      if (lrVal.tag !== "saved" || lrVal.origReg !== x30Idx) {
+        return { ok: false, reason: "AArch64 link register x30 is not preserved at exit", offset };
+      }
+    }
+    return null;
+  };
+
+  for (let i = 0; i < insns.length; i++) {
+    if (!reachable[i]) continue;
+    const state = states[i] as FlowState;
+    const insn = insns[i] as DecodedInsn;
+
+    if (
+      isArm64 &&
+      (insn.opName === "paciasp" ||
+        insn.opName === "pacibsp" ||
+        insn.opName === "autiasp" ||
+        insn.opName === "autibsp" ||
+        insn.opName === "retaa" ||
+        insn.opName === "retab") &&
+      state.frame.rspOffset !== 0
+    ) {
+      return { ok: false, reason: "AArch64 PAC sign/auth executed with non-zero stack frame offset", offset: insn.offset };
+    }
+
+    if (isReturnInsn(insn)) {
+      const retErr = checkBalancedState(state, insn.offset);
+      if (retErr !== null) return retErr;
+      continue;
+    }
+
+    if (
+      requireBalancedCrossSpanExits &&
+      (crossSpanJmpOffsets.has(insn.offset) || crossSpanJccIndices.has(i))
+    ) {
+      const exitErr = checkBalancedState(state, insn.offset);
+      if (exitErr !== null) return exitErr;
+    }
+
+    if (insn.segPrefix !== undefined && insn.opName !== "lea") {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.kind !== "read") {
+          return {
+            ok: false,
+            reason: "segment-prefixed memory write cannot be proved disjoint from return slot",
+            offset: insn.offset,
+          };
+        }
+      }
+    }
+
+    if (
+      insn.memAccess.length > 0 &&
+      insn.opName !== "push" &&
+      insn.opName !== "pop" &&
+      insn.opName !== "lea"
+    ) {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.kind === "read") continue;
+        if (
+          insn.segPrefix === undefined &&
+          !access.ripRelative &&
+          access.base !== null &&
+          archNormalizeReg(arch, access.base) === returnSlotProfile.stackReg
+        ) {
+          if (access.index !== null) {
+            return { ok: false, reason: "indexed stack write cannot be proved disjoint from return slot", offset: insn.offset };
+          }
+          const frameProb = frameAccessProblem(
+            state.frame,
+            returnSlotProfile,
+            access.disp,
+            access.width,
+            access.kind,
+            insn,
+            arch,
+            null,
+          );
+          if (frameProb !== null) {
+            return { ok: false, reason: frameProb.message, offset: insn.offset };
+          }
+          continue;
+        }
+        // Any non-stack memory write (including RIP-relative / writable PT_LOAD `.data` stores)
+        // cannot be assumed disjoint from the hardware return slot without a whole-image proof
+        // that no caller pivoted SP into that segment, so fail closed here.
+        return {
+          ok: false,
+          reason: "non-stack memory write cannot be proved disjoint from return slot",
+          offset: insn.offset,
+        };
+      }
+    }
+  }
+
+  if (requireBalancedCrossSpanExits && insns.length > 0 && reachable[insns.length - 1]) {
+    const lastIdx = insns.length - 1;
+    const lastInsn = insns[lastIdx] as DecodedInsn;
+    if (!lastInsn.terminates) {
+      const post = stepReturnSlotInsn(
+        states[lastIdx] as FlowState,
+        lastInsn,
+        returnSlotProfile,
+        null,
+        null,
+        null,
+        null,
+      );
+      if (post.ok === false) {
+        return { ok: false, reason: post.violation.message, offset: post.violation.offset };
+      }
+      const fallErr = checkBalancedState(post.state, lastInsn.offset);
+      if (fallErr !== null) return fallErr;
+    }
+  }
+
+  if (isArm64) {
+    const pacErr = checkArm64PacPairing(insns, cfg, reachable);
+    if (pacErr !== null && pacErr.ok === false) {
+      return { ok: false, reason: pacErr.message, offset: pacErr.offset };
+    }
+  }
+
+  return { ok: true };
 }
 
 export function verifyStructure(

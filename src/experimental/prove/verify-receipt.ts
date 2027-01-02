@@ -24,11 +24,24 @@ import {
   type AssurancePolicyDecision,
   type DeployablePolicyId,
 } from "../../verify/assurance-policy.ts";
+import { parseHexSource } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import {
+  canonicalizeResolvedBindingsJson,
   verifyProofReceiptSeal,
+  type ProofAssumedCalleeSeal,
+  type ProofAssumptionEntry,
+  type ProofCallerStackWindowSeal,
+  extractElf64RoLayoutForSlice,
+  type ProofFpEnvSeal,
+  type ProofResolvedBindings,
   type ProofSealPayload,
+  type StandaloneRodataInput,
+  verifyReceiptRodataBinding,
 } from "./attestation.ts";
+import { profileById } from "../../verify/index.ts";
+import { arm64ProfileById } from "../../verify/isa-arm64.ts";
+import { refuseConditionalCalleeInUnconditionalCaller } from "./callee-common.ts";
 import {
   evaluateDeployedHwAttestation,
   SIGNED_HW_ATTESTATION_SCHEMA,
@@ -46,6 +59,8 @@ import {
   extractProofSubject,
   parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
+  parseCrosscheckFromReceipt,
+  parseNativeAbiAndBindingsFromReceipt,
   parseSideChannelFromReceipt,
   parseSolverProvenanceFromReceipt,
   parseThreadsSealFromReceipt,
@@ -130,6 +145,12 @@ export type VerifyReceiptOptions = {
   requireIbt?: boolean;
   requireBti?: boolean;
   requireDit?: boolean;
+  /** Standalone rodata hex bytes when verifying a receipt bound to `--rodata-hex` / `--rodata-va`. */
+  rodataHex?: string | null;
+  /** Virtual address of `--rodata-hex` when verifying standalone rodata receipts. */
+  rodataVa?: number | null;
+  /** Virtual address of routine byte 0 when verifying standalone rodata receipts (default 0). */
+  codeVa?: number | null;
 };
 
 export type VerifyReceiptResult =
@@ -462,7 +483,8 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const rawVerdict = asString(objGet(root, "verdict"));
   const isStaticTaintOnly =
     rawProofMode === "side-channel" &&
-    rawVerdict === "SIDE_CHANNEL_PROVED" &&
+    (rawVerdict === "SIDE_CHANNEL_PROVED" || rawVerdict === "CONDITIONAL_PROVED") &&
+    asString(objGet(root, "lowering")) === "static-taint-v1" &&
     solver === "not_applicable" &&
     solverMode === "not_applicable";
   if (
@@ -487,19 +509,38 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   }
   const assumedCallees = parsedAssumed.callees;
   const hasAssumedCallees = assumedCallees !== null && assumedCallees.length > 0;
+  let hasCallerDisjointnessAssumed = false;
+  const rawLedgerCond = asArr(objGet(root, "assumption_ledger"));
+  if (rawLedgerCond !== null) {
+    for (let i = 0; i < rawLedgerCond.length; i++) {
+      const le = asObj(rawLedgerCond[i] ?? null);
+      if (le !== null && asString(objGet(le, "id")) === "caller_disjointness_assumed" && asBool(objGet(le, "attested")) === false) {
+        hasCallerDisjointnessAssumed = true;
+        break;
+      }
+    }
+  }
   const isConcurrencyConditional = isConditionalConcurrencyModel(concurrencyModel);
-  const isConditional = verdict === "CONDITIONAL_PROVED" || isConcurrencyConditional || hasAssumedCallees;
+  const isConditional =
+    verdict === "CONDITIONAL_PROVED" ||
+    isConcurrencyConditional ||
+    hasAssumedCallees ||
+    hasCallerDisjointnessAssumed;
   if (isConditional) {
     if (opts.allowConditional !== true) {
       return fail(
         "verify-receipt-conditional-refused",
-        `receipt is conditional (${verdict ?? "(missing)"}, concurrency_model=${concurrencyModel ?? "(none)"}, assumed_callees=${String(assumedCallees !== null ? assumedCallees.length : 0)}); pass --allow-conditional to verify conditional proofs`,
+        `receipt is conditional (${verdict ?? "(missing)"}, concurrency_model=${concurrencyModel ?? "(none)"}, assumed_callees=${String(assumedCallees !== null ? assumedCallees.length : 0)}, caller_disjointness_assumed=${String(hasCallerDisjointnessAssumed)}); pass --allow-conditional to verify conditional proofs`,
       );
     }
-    if (okVal !== true || verdict !== "CONDITIONAL_PROVED" || (!isConcurrencyConditional && !hasAssumedCallees)) {
+    if (
+      okVal !== true ||
+      verdict !== "CONDITIONAL_PROVED" ||
+      (!isConcurrencyConditional && !hasAssumedCallees && !hasCallerDisjointnessAssumed)
+    ) {
       return fail(
         "verify-receipt-conditional-mismatch",
-        `conditional receipt must have ok=true, verdict=CONDITIONAL_PROVED, and either a conditional concurrency_model or non-empty assumed_callees`,
+        `conditional receipt must have ok=true, verdict=CONDITIONAL_PROVED, and a conditional concurrency_model, assumed_callees, or caller_disjointness_assumed`,
       );
     }
   } else if (okVal !== true || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED" && verdict !== "SIDE_CHANNEL_PROVED")) {
@@ -530,7 +571,9 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-missing-field", "receipt is missing required core attestation fields");
   }
 
-  const isSideChannelOnly = proofMode === "side-channel" && verdict === "SIDE_CHANNEL_PROVED";
+  const isSideChannelOnly =
+    proofMode === "side-channel" &&
+    (verdict === "SIDE_CHANNEL_PROVED" || (verdict === "CONDITIONAL_PROVED" && hasCallerDisjointnessAssumed));
   if (!isSideChannelOnly) {
     const vcCheck = checkCompleteVcs(root);
     if (!vcCheck.ok) {
@@ -627,6 +670,11 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const hintsSha = asString(objGet(root, "hints_sha256"));
   const solvedQuerySetSha = asString(objGet(root, "solved_query_set_sha256"));
   const solverVersion = asString(objGet(root, "solver_version"));
+  const receiptCodeVa = asNum(objGet(root, "code_va"));
+  const receiptRodataVa = asNum(objGet(root, "rodata_va"));
+  const receiptRodataBytes = asNum(objGet(root, "rodata_bytes"));
+  const receiptRodataPie = asBool(objGet(root, "rodata_pie"));
+  const receiptRodataSha = asString(objGet(root, "rodata_sha256"));
 
   const parsedLedger = parseAssumptionLedgerFromReceipt(root);
   if (!parsedLedger.ok) {
@@ -638,6 +686,14 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-invalid-provenance", parsedProv.message);
   }
   const solverProvenance = parsedProv.provenance;
+  const parsedCc = parseCrosscheckFromReceipt(root);
+  if (!parsedCc.ok) {
+    return fail("verify-receipt-invalid-crosscheck", parsedCc.message);
+  }
+  const parsedAbi = parseNativeAbiAndBindingsFromReceipt(root);
+  if (!parsedAbi.ok) {
+    return fail("verify-receipt-invalid-abi", parsedAbi.message);
+  }
 
   const sealPayload: ProofSealPayload = {
     schema,
@@ -648,8 +704,16 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     target,
     proof_mode: proofMode,
     profile,
+    abi: parsedAbi.abi,
+    resolved_bindings: parsedAbi.resolvedBindings,
+    fp_env: parsedAbi.fpEnv,
+    caller_stack_window: parsedAbi.callerStackWindow,
     code_sha256: codeSha,
-    rodata_sha256: asString(objGet(root, "rodata_sha256")),
+    code_va: receiptCodeVa,
+    rodata_va: receiptRodataVa,
+    rodata_bytes: receiptRodataBytes,
+    rodata_pie: receiptRodataPie,
+    rodata_sha256: receiptRodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,
     hints_sha256: hintsSha,
@@ -668,6 +732,9 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     assumed_callees: assumedCallees,
     assumption_ledger: assumptionLedger,
     solver_provenance: solverProvenance,
+    secondary_solver: parsedCc.secondarySolver,
+    secondary_solver_version: parsedCc.secondarySolverVersion,
+    crosscheck: parsedCc.crosscheck,
   };
 
   if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
@@ -678,12 +745,14 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   if (opts.hexPath !== null && opts.wasmPath !== null) {
     return fail("verify-receipt-usage", "pass either --hex or --wasm, not both");
   }
+  let hexImageBytes: readonly number[] | null = null;
   if (opts.hexPath !== null) {
     const hexRead = readBoundedRegularFile(opts.hexPath, "hex");
     if (!hexRead.ok) return fail(hexRead.code, hexRead.message);
     const parsedHex = parseHexWithGaps(hexRead.text, opts.hexPath, MAX_VERIFY_RECEIPT_HEX_EXPANDED_BYTES);
     if (!parsedHex.ok) return fail("verify-receipt-hex-invalid", parsedHex.error.message);
     const imageBytes = parsedHex.map.bytes;
+    hexImageBytes = imageBytes;
     const actualImageSha = sha256ByteArray(imageBytes);
     if (actualImageSha !== subject.image_sha256) {
       return fail(
@@ -729,6 +798,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-spec-mismatch", `spec digest mismatch: expected ${specSha}, got ${specRead.sha256}`);
   }
 
+  let verifiedContractObj: JsonObject | null = null;
   if (contractSha !== null) {
     if (opts.contractPath === null) {
       return fail("verify-receipt-missing-contract", "receipt binds contract_sha256; pass --contract <path> to verify it");
@@ -746,6 +816,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
       if (contractVal === null) {
         return fail("verify-receipt-io", `manifest '${v3Ctx.manifestPath}' missing arches.${v3Ctx.archKey}.contract`);
       }
+      verifiedContractObj = asObj(contractVal);
       actualContractSha = sha256Buf(Buffer.from(canonicalJsonValue(contractVal), "utf8"));
     } else {
       const cRead = readBoundedRegularFile(opts.contractPath, "contract");
@@ -753,6 +824,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
       actualContractSha = cRead.sha256;
       const cp = parseJson(cRead.text);
       const cObj = cp.ok ? asObj(cp.value) : null;
+      verifiedContractObj = cObj;
       if (cObj !== null && asString(objGet(cObj, "schema")) === "zerolang-manifest-v3") {
         const arches = asObj(objGet(cObj, "arches"));
         if (arches === null || arches.keys.length === 0) {
@@ -783,6 +855,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
         if (contractVal === null) {
           return fail("verify-receipt-io", `manifest '${opts.contractPath}' missing arches.${chosenKey}.contract`);
         }
+        verifiedContractObj = asObj(contractVal);
         actualContractSha = sha256Buf(Buffer.from(canonicalJsonValue(contractVal), "utf8"));
       }
     }
@@ -806,12 +879,63 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail("verify-receipt-hints-mismatch", "caller supplied --hints but receipt does not bind hints_sha256");
   }
 
+  // Rodata binding check via shared helper (fail closed — never exempt on contract_sha256 alone!).
+  let callerStandalone: StandaloneRodataInput | null = null;
+  if (
+    (opts.rodataHex !== undefined && opts.rodataHex !== null) ||
+    (opts.rodataVa !== undefined && opts.rodataVa !== null) ||
+    (opts.codeVa !== undefined && opts.codeVa !== null)
+  ) {
+    let parsedRoBytes: readonly number[] | null = null;
+    if (opts.rodataHex !== undefined && opts.rodataHex !== null) {
+      const roParsed = parseHexSource(opts.rodataHex);
+      if (!roParsed.ok) {
+        return fail("verify-receipt-rodata-invalid", `invalid --rodata-hex: ${roParsed.error.message}`);
+      }
+      parsedRoBytes = roParsed.source.bytes;
+    }
+    callerStandalone = {
+      bytes: parsedRoBytes,
+      rodataVa: opts.rodataVa ?? null,
+      codeVa: opts.codeVa ?? null,
+    };
+  }
+  const contractRodataObj = verifiedContractObj !== null ? asObj(objGet(verifiedContractObj, "rodata")) : null;
+  const contractRodata =
+    contractRodataObj !== null
+      ? {
+          sha256: asString(objGet(contractRodataObj, "sha256")),
+          bytes: asNum(objGet(contractRodataObj, "bytes")),
+        }
+      : null;
+  const hexElfLayout = extractElf64RoLayoutForSlice(hexImageBytes, subject.slice_offset, subject.slice_length);
+  const roCheck = verifyReceiptRodataBinding({
+    codeVa: receiptCodeVa,
+    rodataVa: receiptRodataVa,
+    rodataBytes: receiptRodataBytes,
+    rodataSha256: receiptRodataSha,
+    codeSliceLength: subject.slice_length,
+    receiptIsPie: receiptRodataPie,
+    callerStandalone,
+    imageRoRegions: hexElfLayout !== null ? hexElfLayout.roRegions : null,
+    imageCodeVa: hexElfLayout !== null ? hexElfLayout.codeVa : null,
+    imageIsPie: hexElfLayout !== null ? hexElfLayout.isPie : null,
+    contractRodata,
+  });
+  if (!roCheck.ok) {
+    return fail(roCheck.code, roCheck.message);
+  }
+
   const statementId = computeStatementId({
     target,
     profile,
     proof_mode: proofMode,
     code_sha256: codeSha,
-    rodata_sha256: asString(objGet(root, "rodata_sha256")),
+    code_va: receiptCodeVa,
+    rodata_va: receiptRodataVa,
+    rodata_bytes: receiptRodataBytes,
+    rodata_pie: receiptRodataPie,
+    rodata_sha256: receiptRodataSha,
     contract_sha256: contractSha,
     spec_sha256: specSha,
     hints_sha256: hintsSha,
@@ -991,6 +1115,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     const decision = evaluateProofReceiptPolicy(opts.policy, recRead.text, {
       evaluatorKey,
       compiledSolverPinVerified,
+      rodataVerified: true,
       requireFunctional: opts.requireFunctional === true,
       requireConstantTime: opts.requireConstantTime === true,
       requireSecretErasure: opts.requireSecretErasure === true,
@@ -1048,4 +1173,546 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     okResult.hw_attestation_authenticated = hwAttestationAuthenticated;
   }
   return okResult;
+}
+
+export type CalleeReceiptCompositionOptions = {
+  receiptPath: string;
+  keyPath: string | null;
+  expectedTarget: string;
+  expectedLowering: string;
+  expectedIrSchema: string | null;
+  expectedAbiId: string | null;
+  expectedResolvedBindings?: ProofResolvedBindings | null;
+  expectedSpecSha256: string;
+  expectedHintsSha256: string | null;
+  expectedContractSha256: string | null;
+  expectedRodataSha256: string | null;
+  expectedWasmFuncIndex: number | null;
+  /** For Wasm targets: exact expected module `code_sha256`. For native targets: pass `null` and supply `resolveNativeLiveBytes`. */
+  expectedCodeSha256: string | null;
+  resolveNativeLiveBytes?: (sliceLength: number) =>
+    | { ok: true; bytes: readonly number[] }
+    | { ok: false; code: string; message: string };
+  callerIsConditional: boolean;
+  requireTrustedSolver: boolean;
+  crosscheckSolver: boolean;
+  expectedFpModel: "refuse" | "opaque-bv" | "ieee";
+  calleeSpecUsesFp: boolean;
+};
+
+export type CalleeReceiptCompositionResult =
+  | {
+      ok: true;
+      verdict: string;
+      codeSha256: string;
+      imageSha256: string;
+      sliceOffset: number;
+      elfSymbolVaddr: number | null;
+      receiptSha256: string;
+      sliceLength: number;
+      liveBytes: readonly number[] | null;
+      assumptionLedger: ProofAssumptionEntry[];
+      assumedCallees: ProofAssumedCalleeSeal[];
+      fpEnv: ProofFpEnvSeal | null;
+      callerStackWindow: ProofCallerStackWindowSeal | null;
+    }
+  | { ok: false; code: string; message: string };
+
+function isCompatibleNativeAbi(receiptAbi: string, expectedAbi: string, target: string): boolean {
+  if (receiptAbi === expectedAbi) return true;
+  if (target === "linux-x86_64") {
+    const isSysvFamily = (a: string): boolean => a === "sysv" || profileById(a) !== null;
+    return isSysvFamily(receiptAbi) && isSysvFamily(expectedAbi);
+  }
+  if (target === "linux-aarch64") {
+    const isAapcsFamily = (a: string): boolean => a === "aapcs64" || arm64ProfileById(a) !== null;
+    return isAapcsFamily(receiptAbi) && isAapcsFamily(expectedAbi);
+  }
+  return false;
+}
+
+/**
+ * Strictly verifies a sealed `zerolang-proof-receipt-v2` file for modular callee composition
+ * (Hoare 1969 / Boogie). Fails closed unless the receipt's HMAC-SHA256 seal, exact live
+ * `code_sha256`, target/ABI/contract/spec/hints/rodata digests, verifier/semantics version
+ * fingerprint (`schema`, `lowering`, `ir_schema`), solver trust/crosscheck/FP policy, and
+ * conditional-proof isolation all match, and returns the callee's `assumption_ledger` for
+ * mandatory propagation into the caller's receipt.
+ */
+export function verifyCalleeReceiptForComposition(
+  opts: CalleeReceiptCompositionOptions,
+): CalleeReceiptCompositionResult {
+  const recRead = readBoundedRegularFile(opts.receiptPath, "callee receipt");
+  if (!recRead.ok) return { ok: false, code: "prove-callee-receipt-invalid", message: recRead.message };
+
+  const parsed = parseJson(recRead.text);
+  if (!parsed.ok) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: `callee receipt JSON invalid: ${parsed.message}` };
+  }
+  const root = asObj(parsed.value);
+  if (root === null) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: "callee receipt root must be a JSON object" };
+  }
+
+  const schema = asString(objGet(root, "schema"));
+  if (schema !== PROOF_RECEIPT_SCHEMA) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-invalid",
+      message: `callee receipt schema must be '${PROOF_RECEIPT_SCHEMA}', got '${schema ?? "(missing)"}'`,
+    };
+  }
+
+  const lowering = asString(objGet(root, "lowering"));
+  const rawIrSchema = objGet(root, "ir_schema");
+  const irSchema = rawIrSchema === null || rawIrSchema.kind === "null" ? null : asString(rawIrSchema);
+  if (lowering !== opts.expectedLowering || irSchema !== opts.expectedIrSchema) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-version-mismatch",
+      message: `callee receipt semantics fingerprint (${lowering ?? "(missing)"}/${irSchema ?? "null"}) does not match caller (${opts.expectedLowering}/${opts.expectedIrSchema ?? "null"})`,
+    };
+  }
+
+  const target = asString(objGet(root, "target"));
+  if (target !== opts.expectedTarget) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-mismatch",
+      message: `callee receipt target '${target ?? "(missing)"}' does not match caller target '${opts.expectedTarget}'`,
+    };
+  }
+
+  const proofMode = asString(objGet(root, "proof_mode"));
+  if (proofMode !== "full" && proofMode !== "functional" && proofMode !== "functional+side-channel") {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-invalid",
+      message: `callee receipt proof_mode '${proofMode ?? "(missing)"}' does not carry a functional correctness proof`,
+    };
+  }
+
+  const profile = asString(objGet(root, "profile"));
+  if (profile === null || profile.length === 0 || profile === "smt-only") {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-invalid",
+      message: `callee receipt profile '${profile ?? "(missing)"}' is refused (must not be smt-only)`,
+    };
+  }
+
+  // Verify native profile validity (sealed `abi` and `resolved_bindings` are enforced post-HMAC below).
+  if (opts.expectedTarget === "linux-x86_64" || opts.expectedTarget === "linux-aarch64") {
+    const profObj = opts.expectedTarget === "linux-aarch64" ? arm64ProfileById(profile) : profileById(profile);
+    if (profObj === null) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: `callee receipt profile '${profile}' is unknown for target '${opts.expectedTarget}'`,
+      };
+    }
+    if (opts.expectedAbiId !== null) {
+      const symKeys = ["elf_symbol", "pe_symbol", "macho_symbol"] as const;
+      for (let i = 0; i < symKeys.length; i++) {
+        const symObj = asObj(objGet(root, symKeys[i] as string));
+        if (symObj !== null) {
+          const symAbi = asString(objGet(symObj, "abi"));
+          if (symAbi !== null && symAbi.length > 0 && !isCompatibleNativeAbi(symAbi, opts.expectedAbiId, opts.expectedTarget)) {
+            return {
+              ok: false,
+              code: "prove-callee-receipt-mismatch",
+              message: `callee receipt container symbol ABI '${symAbi}' is incompatible with caller ABI '${opts.expectedAbiId}'`,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  const okVal = asBool(objGet(root, "ok"));
+  const verdict = asString(objGet(root, "verdict"));
+  const concurrencyModel = asString(objGet(root, "concurrency_model"));
+  const parsedAssumed = parseAssumedCalleesFromReceipt(root);
+  if (!parsedAssumed.ok) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: parsedAssumed.message };
+  }
+  const assumedCallees = parsedAssumed.callees ?? [];
+  const hasAssumed = assumedCallees.length > 0;
+  const isConcurrencyConditional = isConditionalConcurrencyModel(concurrencyModel);
+  const isConditional = verdict === "CONDITIONAL_PROVED" || isConcurrencyConditional || hasAssumed;
+
+  if (isConditional) {
+    if (okVal !== true || verdict !== "CONDITIONAL_PROVED") {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-invalid",
+        message: "conditional callee receipt must have ok=true and verdict=CONDITIONAL_PROVED",
+      };
+    }
+    const condCheck = refuseConditionalCalleeInUnconditionalCaller(verdict, opts.callerIsConditional);
+    if (!condCheck.ok) {
+      return { ok: false, code: condCheck.code, message: condCheck.message };
+    }
+  } else if (okVal !== true || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED")) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-invalid",
+      message: `callee receipt verdict is not PROVED (ok=${String(okVal)}, verdict=${verdict ?? "(missing)"})`,
+    };
+  }
+
+  const solver = asString(objGet(root, "solver"));
+  const solverMode = asString(objGet(root, "solver_mode"));
+  if (
+    solver === null ||
+    solverMode === null ||
+    solver === "none" ||
+    solverMode === "none" ||
+    (solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") ||
+    (solverMode !== "single" && solverMode !== "portfolio")
+  ) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-solver-policy",
+      message: `callee receipt has invalid solver '${solver ?? "(missing)"}' (mode '${solverMode ?? "(missing)"}')`,
+    };
+  }
+
+  const solverTrusted = asBool(objGet(root, "solver_trusted")) === true;
+  const solverBinSha = asString(objGet(root, "solver_binary_sha256"));
+  if (opts.requireTrustedSolver && (!solverTrusted || solverBinSha === null || !/^sha256:[0-9a-f]{64}$/.test(solverBinSha))) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-solver-policy",
+      message: "callee receipt does not satisfy caller's --require-trusted-solver policy",
+    };
+  }
+
+  const vcCheck = checkCompleteVcs(root);
+  if (!vcCheck.ok) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-invalid",
+      message: `callee receipt VCs failed completeness check: ${vcCheck.reason}`,
+    };
+  }
+  const redCheck = checkNoRejectedReductions(root);
+  if (!redCheck.ok) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: redCheck.message };
+  }
+
+  const codeSha = asString(objGet(root, "code_sha256"));
+  const specSha = asString(objGet(root, "spec_sha256"));
+  const vcSetSha = asString(objGet(root, "vc_set_sha256"));
+  const solvedQuerySetSha = asString(objGet(root, "solved_query_set_sha256"));
+  const contractSha = asString(objGet(root, "contract_sha256"));
+  const hintsSha = asString(objGet(root, "hints_sha256"));
+  const rodataSha = asString(objGet(root, "rodata_sha256"));
+  if (
+    codeSha === null ||
+    specSha === null ||
+    vcSetSha === null ||
+    solvedQuerySetSha === null ||
+    !/^sha256:[0-9a-f]{64}$/.test(codeSha) ||
+    !/^sha256:[0-9a-f]{64}$/.test(specSha) ||
+    !/^sha256:[0-9a-f]{64}$/.test(vcSetSha) ||
+    !/^sha256:[0-9a-f]{64}$/.test(solvedQuerySetSha)
+  ) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: "callee receipt is missing required SHA-256 digests" };
+  }
+
+  const subject = extractProofSubject(root);
+  if (subject === null) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: "callee receipt is missing valid subject attestation" };
+  }
+  if (subject.fragment_exits.length > 0) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-invalid",
+      message: "partial-fragment receipt (non-empty fragment_exits) cannot be composed as a returning callee",
+    };
+  }
+  const pathCoverage = extractPathCoverage(root);
+  if (pathCoverage === null) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: "callee receipt is missing valid path_coverage" };
+  }
+  const sideChannel = parseSideChannelFromReceipt(objGet(root, "side_channel"));
+  if (sideChannel === null) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: "callee receipt is missing valid side_channel block" };
+  }
+  const threadsSeal = parseThreadsSealFromReceipt(root);
+  const parsedLedger = parseAssumptionLedgerFromReceipt(root);
+  if (!parsedLedger.ok || parsedLedger.ledger === null || parsedLedger.ledger.length === 0) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-invalid",
+      message: parsedLedger.ok ? "callee receipt is missing sealed assumption_ledger" : parsedLedger.message,
+    };
+  }
+  const assumptionLedger = parsedLedger.ledger;
+  const parsedProv = parseSolverProvenanceFromReceipt(root);
+  if (!parsedProv.ok) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: parsedProv.message };
+  }
+  const parsedCc = parseCrosscheckFromReceipt(root);
+  if (!parsedCc.ok) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: parsedCc.message };
+  }
+  const parsedAbi = parseNativeAbiAndBindingsFromReceipt(root);
+  if (!parsedAbi.ok) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: parsedAbi.message };
+  }
+
+  // Verify HMAC-SHA256 evaluator seal BEFORE trusting any field (including crosscheck, abi, and resolved_bindings).
+  let evaluatorKey: string | null = null;
+  if (opts.keyPath !== null) {
+    const kRead = readBoundedRegularFile(opts.keyPath, "callee receipt key", 4096);
+    if (!kRead.ok) return { ok: false, code: "prove-callee-receipt-bad-seal", message: kRead.message };
+    const trimmed = kRead.text.trim();
+    if (trimmed.length === 0) {
+      return { ok: false, code: "prove-callee-receipt-bad-seal", message: "callee receipt evaluator key file is empty" };
+    }
+    evaluatorKey = trimmed;
+  } else {
+    evaluatorKey = readEvaluatorKey();
+  }
+  if (evaluatorKey === null) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-bad-seal",
+      message: "no evaluator key available to verify callee receipt HMAC-SHA256 seal",
+    };
+  }
+  const sealVal = asString(objGet(root, "seal"));
+  const sealPayload: ProofSealPayload = {
+    schema,
+    lowering,
+    ir_schema: irSchema,
+    ok: okVal,
+    verdict,
+    target,
+    proof_mode: proofMode,
+    profile,
+    abi: parsedAbi.abi,
+    resolved_bindings: parsedAbi.resolvedBindings,
+    fp_env: parsedAbi.fpEnv,
+    caller_stack_window: parsedAbi.callerStackWindow,
+    code_sha256: codeSha,
+    code_va: asNum(objGet(root, "code_va")),
+    rodata_va: asNum(objGet(root, "rodata_va")),
+    rodata_bytes: asNum(objGet(root, "rodata_bytes")),
+    rodata_pie: asBool(objGet(root, "rodata_pie")),
+    rodata_sha256: rodataSha,
+    contract_sha256: contractSha,
+    spec_sha256: specSha,
+    hints_sha256: hintsSha,
+    vc_set_sha256: vcSetSha,
+    solved_query_set_sha256: solvedQuerySetSha,
+    solver,
+    solver_version: asString(objGet(root, "solver_version")),
+    solver_mode: solverMode,
+    solver_binary_sha256: solverBinSha,
+    solver_trusted: solverTrusted,
+    rlimit: asNum(objGet(root, "rlimit")),
+    side_channel: sideChannel,
+    subject,
+    path_coverage: pathCoverage,
+    threads: threadsSeal,
+    assumed_callees: parsedAssumed.callees,
+    assumption_ledger: assumptionLedger,
+    solver_provenance: parsedProv.provenance,
+    secondary_solver: parsedCc.secondarySolver,
+    secondary_solver_version: parsedCc.secondarySolverVersion,
+    crosscheck: parsedCc.crosscheck,
+  };
+  if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-bad-seal",
+      message: "callee receipt HMAC-SHA256 seal verification failed (tampered receipt or wrong evaluator key)",
+    };
+  }
+
+  // Enforce sealed native ABI, resolved argument/return bindings, FP-environment dependence,
+  // and caller-stack window strictly after HMAC verification.
+  if (opts.expectedTarget === "linux-x86_64" || opts.expectedTarget === "linux-aarch64") {
+    if (parsedAbi.abi === null) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: "native callee receipt must bind an explicit sealed 'abi' field",
+      };
+    }
+    if (opts.expectedAbiId !== null && !isCompatibleNativeAbi(parsedAbi.abi, opts.expectedAbiId, opts.expectedTarget)) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: `callee receipt sealed ABI '${parsedAbi.abi}' is incompatible with caller ABI '${opts.expectedAbiId}'`,
+      };
+    }
+    if (parsedAbi.resolvedBindings === null) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: "native callee receipt must bind explicit sealed 'resolved_bindings'",
+      };
+    }
+    if (opts.expectedResolvedBindings !== undefined && opts.expectedResolvedBindings !== null) {
+      const actualCanon = canonicalizeResolvedBindingsJson(parsedAbi.resolvedBindings);
+      const expectedCanon = canonicalizeResolvedBindingsJson(opts.expectedResolvedBindings);
+      if (actualCanon !== expectedCanon) {
+        return {
+          ok: false,
+          code: "prove-callee-receipt-mismatch",
+          message: `callee receipt sealed resolved_bindings (${actualCanon}) do not match caller-expected bindings (${expectedCanon})`,
+        };
+      }
+    }
+    if (parsedAbi.fpEnv === null) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: "native callee receipt must bind an explicit sealed 'fp_env' field",
+      };
+    }
+    if (parsedAbi.callerStackWindow === null) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: "native callee receipt must bind an explicit sealed 'caller_stack_window' field",
+      };
+    }
+  }
+
+  // Enforce crosscheck policy strictly from seal-authenticated fields.
+  if (opts.crosscheckSolver) {
+    const cc = parsedCc.crosscheck;
+    const secSolver = parsedCc.secondarySolver;
+    if (
+      cc === null ||
+      cc.enabled !== true ||
+      cc.disagreed !== 0 ||
+      cc.agreed <= 0 ||
+      secSolver === null ||
+      secSolver === solver
+    ) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-solver-policy",
+        message: "callee receipt does not satisfy caller's --crosscheck-solver policy",
+      };
+    }
+  }
+
+  // Verify exact spec / hints / contract / rodata digests.
+  if (specSha !== opts.expectedSpecSha256) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-mismatch",
+      message: `callee receipt spec_sha256 (${specSha}) does not match live spec (${opts.expectedSpecSha256})`,
+    };
+  }
+  if (hintsSha !== opts.expectedHintsSha256) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-mismatch",
+      message: `callee receipt hints_sha256 (${hintsSha ?? "null"}) does not match live hints (${opts.expectedHintsSha256 ?? "null"})`,
+    };
+  }
+  if (contractSha !== opts.expectedContractSha256) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-mismatch",
+      message: `callee receipt contract_sha256 (${contractSha ?? "null"}) does not match live contract (${opts.expectedContractSha256 ?? "null"})`,
+    };
+  }
+  if (rodataSha !== null && rodataSha !== opts.expectedRodataSha256) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-mismatch",
+      message: `callee receipt rodata_sha256 (${rodataSha}) does not match caller rodata (${opts.expectedRodataSha256 ?? "null"})`,
+    };
+  }
+
+  // Enforce FP model compatibility (fail closed under default --fp-model refuse).
+  const hasFpEnvLedger = assumptionLedger.some((e) => e.category === "fp_env");
+  const hasOpaqueFpLedger = assumptionLedger.some((e) => e.id.indexOf("opaque") >= 0 && e.category === "fp_env");
+  if (opts.expectedFpModel === "refuse" && (opts.calleeSpecUsesFp || hasFpEnvLedger)) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-solver-policy",
+      message: "callee receipt relies on floating-point semantics, which is refused under caller --fp-model refuse",
+    };
+  }
+  if (opts.expectedFpModel === "ieee" && hasOpaqueFpLedger) {
+    return {
+      ok: false,
+      code: "prove-callee-receipt-solver-policy",
+      message: "callee receipt used opaque-bv FP model and cannot be composed under caller --fp-model ieee",
+    };
+  }
+
+  // Verify live callee code bytes / wasm function index.
+  let liveBytes: readonly number[] | null = null;
+  if (opts.expectedWasmFuncIndex !== null) {
+    if (subject.wasm_func_index !== opts.expectedWasmFuncIndex) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: `callee receipt wasm_func_index (${String(subject.wasm_func_index)}) does not match target function ${String(opts.expectedWasmFuncIndex)}`,
+      };
+    }
+    if (opts.expectedCodeSha256 === null || codeSha !== opts.expectedCodeSha256) {
+      return {
+        ok: false,
+        code: "prove-callee-bytes-mismatch",
+        message: `callee receipt code_sha256 (${codeSha}) does not match live Wasm module (${opts.expectedCodeSha256 ?? "null"})`,
+      };
+    }
+  } else {
+    if (subject.slice_length <= 0) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-invalid",
+        message: "native callee receipt must have positive subject.slice_length",
+      };
+    }
+    if (opts.resolveNativeLiveBytes === undefined) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-invalid",
+        message: "internal error: native callee receipt verification missing live-byte resolver",
+      };
+    }
+    const resolved = opts.resolveNativeLiveBytes(subject.slice_length);
+    if (!resolved.ok) return resolved;
+    const liveSha = sha256ByteArray(resolved.bytes);
+    if (liveSha !== codeSha) {
+      return {
+        ok: false,
+        code: "prove-callee-bytes-mismatch",
+        message: `callee receipt code_sha256 (${codeSha}) does not match live callee bytes (${liveSha})`,
+      };
+    }
+    liveBytes = resolved.bytes;
+  }
+
+  const elfSymObj = asObj(objGet(root, "elf_symbol"));
+  const elfSymbolVaddr = elfSymObj !== null ? asNum(objGet(elfSymObj, "vaddr")) : null;
+
+  return {
+    ok: true,
+    verdict,
+    codeSha256: codeSha,
+    imageSha256: subject.image_sha256,
+    sliceOffset: subject.slice_offset,
+    elfSymbolVaddr,
+    receiptSha256: recRead.sha256,
+    sliceLength: subject.slice_length,
+    liveBytes,
+    assumptionLedger,
+    assumedCallees,
+    fpEnv: parsedAbi.fpEnv,
+    callerStackWindow: parsedAbi.callerStackWindow,
+  };
 }

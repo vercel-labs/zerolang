@@ -138,6 +138,7 @@ export type ProjectVerifyOptions = {
   verifierVersion: string;
   layout?: ElfLayout;
   maxBssBytes?: number;
+  maxImageBytes?: number;
   requireGuardGaps?: boolean;
   cet?: ElfCetPolicy;
   btiPac?: ElfCetPolicy;
@@ -240,6 +241,7 @@ function authenticatedRangeRecords(
   full: boolean,
   trustLocalReceipt: boolean,
   buildFingerprint: string | null,
+  maxImageBytes?: number,
 ): Map<string, RangeRecord> {
   const cached = new Map<string, RangeRecord>();
   if (full || trustLocalReceipt !== true) return cached;
@@ -265,7 +267,15 @@ function authenticatedRangeRecords(
   }
   const checked = checkReceipt(
     rev.sealed,
-    { app: rev.app, intent: project.intent, tests: project.tests, exceptions: exceptionsText },
+    {
+      app: rev.app,
+      intent: project.intent,
+      tests: project.tests,
+      intentPresent: project.intentPresent,
+      testsPresent: project.testsPresent,
+      exceptions: exceptionsText,
+      maxImageBytes,
+    },
     key,
   );
   if (checked.ok === false) return cached;
@@ -716,7 +726,10 @@ function verifyWasmDataRange(
 }
 
 export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyReport {
-  const loaded = loadProject(options.projectDir);
+  const loaded = loadProject(options.projectDir, {
+    maxImageBytes: options.maxImageBytes,
+    allowMissingSpecFiles: true,
+  });
   if (loaded.ok === false) {
     return {
       ok: false,
@@ -840,6 +853,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     options.full === true,
     options.trustLocalReceipt === true,
     options.buildFingerprint !== undefined ? options.buildFingerprint : null,
+    options.maxImageBytes,
   );
 
   // Resolve and statically verify every placed catalog bundle once up front, checking its
@@ -859,7 +873,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     const layout = options.layout ?? "envelope";
     const arch = archById(project.file.target) ?? DEFAULT_ARCH;
     const projectProf = profileForAbi(project.file.abi, arch);
-    const inspectedEnv = layout === "envelope" ? inspectImageEnvelope(project.app) : null;
+    const inspectedEnv = layout === "envelope" ? inspectImageEnvelope(project.app, options.maxImageBytes) : null;
     const envelopeFileOffset =
       inspectedEnv !== null && inspectedEnv.kind === "pinned" && inspectedEnv.ok ? inspectedEnv.fileOffset : null;
     let catalogCount = 0;
@@ -1076,6 +1090,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       arch,
       profile: elfProfile ?? undefined,
       maxBssBytes: options.maxBssBytes,
+      maxImageBytes: options.maxImageBytes,
       requireGuardGaps: options.requireGuardGaps,
       cet: options.cet ?? "optional",
       btiPac: options.btiPac ?? "optional",

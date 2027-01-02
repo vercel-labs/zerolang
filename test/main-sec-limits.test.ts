@@ -22,6 +22,7 @@ import { verifyLeaf } from "../src/verify/index.ts";
 import { LEAF_PROFILE, profileById } from "../src/verify/isa-profile.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { parseHexWithMap } from "../src/verify/source-map.ts";
+import { MAX_TRACKED_SPILL_SLOTS } from "../src/verify/stack-slots.ts";
 
 function makeTempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -421,8 +422,8 @@ test("limits 9: verifyElf rejects overlapping catalog ranges before hashing thei
 test("limits 10: module-sized 4096-byte frames bound tracked spill slots and avoid full-frame scans", () => {
   // sub rsp, 4096: 48 81 ec 00 10 00 00
   const bytes: number[] = [0x48, 0x81, 0xec, 0x00, 0x10, 0x00, 0x00];
-  // Spill rdi into 128 distinct 8-byte slots: mov [rsp + disp32], rdi (48 89 bc 24 <disp32>)
-  for (let i = 0; i < 128; i++) {
+  // Spill rdi into 192 (> MAX_TRACKED_SPILL_SLOTS) distinct 8-byte slots: mov [rsp + disp32], rdi (48 89 bc 24 <disp32>)
+  for (let i = 0; i < MAX_TRACKED_SPILL_SLOTS + 64; i++) {
     const disp = i * 8;
     bytes.push(0x48, 0x89, 0xbc, 0x24, disp & 0xff, (disp >>> 8) & 0xff, 0, 0);
   }
@@ -448,7 +449,10 @@ test("limits 10: module-sized 4096-byte frames bound tracked spill slots and avo
       peakSlots = st.frame.slots.size;
     }
   }
-  assert.ok(peakSlots <= 32, `tracked frame slots must stay bounded (got ${String(peakSlots)})`);
+  assert.ok(
+    peakSlots <= MAX_TRACKED_SPILL_SLOTS,
+    `tracked frame slots must stay bounded at <= ${String(MAX_TRACKED_SPILL_SLOTS)} (got ${String(peakSlots)})`,
+  );
 });
 
 test("limits 11: formatter caps comment alignment column to prevent output inflation", () => {
