@@ -28,6 +28,7 @@ import type { ProofHints } from "./hints.ts";
 import {
   resolveSolver,
   runSmt2,
+  runSmt2Trusted,
   type ActiveSolver,
   type SmtCheckStatus,
   type SolverChoice,
@@ -1586,6 +1587,7 @@ export type EvaluateSpecStrengthOptions = {
   readonly spec: RoutineSpec;
   readonly hints?: ProofHints | null;
   readonly solver?: SolverChoice;
+  readonly requireTrustedSolver?: boolean;
   readonly timeoutMs?: number;
   readonly rlimit?: number | null;
   readonly allowRelational?: boolean;
@@ -1745,7 +1747,8 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
     };
   }
 
-  const resolved = resolveSolver(solverChoice);
+  const requireTrusted = opts.requireTrustedSolver === true;
+  const resolved = resolveSolver(solverChoice, requireTrusted);
   if (!resolved.ok) {
     return {
       schema: SPEC_STRENGTH_SCHEMA,
@@ -1769,9 +1772,10 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
   let nondeterministicDetected = false;
   let inconclusiveDetected = false;
 
+  const runStrengthSmt2 = requireTrusted ? runSmt2Trusted : runSmt2;
   for (let i = 0; i < built.queries.length; i++) {
     const q = built.queries[i]!;
-    const res = runSmt2(activeSolver, q.smt2, timeoutMs, rlimit);
+    const res = runStrengthSmt2(activeSolver, q.smt2, timeoutMs, rlimit);
     const matched = res.status === q.expected;
     const detail: string | null = res.detail.length > 0 ? res.detail : null;
     outcomes.push({

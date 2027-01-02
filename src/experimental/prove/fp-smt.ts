@@ -159,6 +159,8 @@ export function fpSharedNanWitnessConstraint(sort: FpSort, symA: string, symB: s
 export type FpWitnessBoundVar = {
   readonly smtVar: string;
   readonly smtSort: string;
+  /** Optional domain guard (e.g. `(bvult fn_0 cnt)` for a fold step) restricting the Skolem forall. */
+  readonly guard?: string;
 };
 
 export type EmittedFpBvWitness = {
@@ -215,16 +217,27 @@ export function buildFpToBvWitness(
   const argSorts: string[] = [];
   const argNames: string[] = [];
   const binders: string[] = [];
+  const guards: string[] = [];
   for (let i = 0; i < used.length; i++) {
     const bv = used[i] as FpWitnessBoundVar;
     argSorts.push(bv.smtSort);
     argNames.push(bv.smtVar);
     binders.push(`(${bv.smtVar} ${bv.smtSort})`);
+    if (bv.guard !== undefined && bv.guard.length > 0 && bv.guard !== "true") {
+      guards.push(bv.guard);
+    }
   }
   const app = `(${sym} ${argNames.join(" ")})`;
+  const body = fpToBvWitnessConstraint(sort, app, fpTerm);
+  const guardedBody =
+    guards.length === 0
+      ? body
+      : guards.length === 1
+        ? `(=> ${guards[0] as string} ${body})`
+        : `(=> (and ${guards.join(" ")}) ${body})`;
   return {
     decl: `(declare-fun ${sym} (${argSorts.join(" ")}) ${bvSort})`,
-    constraint: `(forall (${binders.join(" ")}) ${fpToBvWitnessConstraint(sort, app, fpTerm)})`,
+    constraint: `(forall (${binders.join(" ")}) ${guardedBody})`,
     term: app,
   };
 }

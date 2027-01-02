@@ -4775,7 +4775,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
           const boundVars: FpWitnessBoundVar[] = [];
           for (let qi = 0; qi < ctx.activeQuants.length; qi++) {
             const q = ctx.activeQuants[qi]!;
-            boundVars.push({ smtVar: q.smtVar, smtSort: q.smtSort });
+            boundVars.push({ smtVar: q.smtVar, smtSort: q.smtSort, guard: q.inRange });
           }
           const w = buildFpToBvWitness(fpSort, sym, fpTerm, boundVars);
           if (!chargeWasmChars(ctx.termBudget, w.decl.length + w.constraint.length)) return null;

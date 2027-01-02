@@ -8,9 +8,9 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 
 import {
@@ -18,6 +18,7 @@ import {
   attestSolverBinary,
   hashBinaryFileSha256,
 } from "../../src/experimental/prove/attestation.ts";
+import { proveEquivOrig } from "../../src/experimental/prove/equiv-orig.ts";
 import {
   buildFpToBvWitness,
   fpBitsToSmtLit,
@@ -682,5 +683,223 @@ test("live CLI attestation: cvc5 pinning with --require-trusted-solver fails clo
     if (prevCfg === undefined) delete process.env[SOLVER_CONFIG_ENV];
     else process.env[SOLVER_CONFIG_ENV] = prevCfg;
     rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Security Review regression: with z3+cvc5 pinned and fake bitwuzla on PATH, --require-trusted-solver NEVER executes fake bitwuzla", { skip: !(HAS_Z3 && HAS_CVC5) }, () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-trusted-no-probe-"));
+  const prevCfg = process.env[SOLVER_CONFIG_ENV];
+  const prevPath = process.env["PATH"];
+  try {
+    const whichZ3 = spawnSync("which", ["z3"], { encoding: "utf8" });
+    const whichCvc5 = spawnSync("which", ["cvc5"], { encoding: "utf8" });
+    assert.equal(whichZ3.status, 0);
+    assert.equal(whichCvc5.status, 0);
+    const z3Path = whichZ3.stdout.trim();
+    const cvc5Path = whichCvc5.stdout.trim();
+    const hz = hashBinaryFileSha256(z3Path);
+    const hc = hashBinaryFileSha256(cvc5Path);
+    assert.equal(hz.ok, true);
+    assert.equal(hc.ok, true);
+    if (!hz.ok || !hc.ok) return;
+
+    // Pin ONLY z3 and cvc5 (NOT bitwuzla)
+    const cfgPath = join(tmpDir, "solvers.json");
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        z3: { path: z3Path, sha256: hz.sha256 },
+        cvc5: { path: cvc5Path, sha256: hc.sha256 },
+      }),
+      "utf8",
+    );
+    chmodSync(cfgPath, 0o600);
+
+    // Place a fake `bitwuzla` executable FIRST on PATH that creates a sentinel file if ever executed!
+    const fakeBinDir = join(tmpDir, "fake-bin");
+    const sentinelPath = join(tmpDir, "fake-bitwuzla-ran.txt");
+    spawnSync("mkdir", ["-p", fakeBinDir]);
+    const fakeBwPath = join(fakeBinDir, "bitwuzla");
+    writeFileSync(fakeBwPath, `#!/bin/sh\necho RAN > "${sentinelPath}"\necho "0.99.9-fake"\nexit 0\n`, "utf8");
+    chmodSync(fakeBwPath, 0o755);
+
+    process.env[SOLVER_CONFIG_ENV] = cfgPath;
+    process.env["PATH"] = fakeBinDir + delimiter + (prevPath ?? "");
+
+    // 1. Direct planner with requireTrusted = true must skip unpinned bitwuzla without spawning it!
+    const planAuto = resolveSolverPlan("auto", true, undefined, 4, true);
+    assert.equal(planAuto.ok, true, planAuto.ok ? "" : planAuto.message);
+    if (planAuto.ok) {
+      assert.equal(planAuto.primary, "z3");
+      assert.equal(planAuto.secondary, "cvc5");
+    }
+    const planZ3 = resolveSolverPlan("z3", true, undefined, 4, true);
+    assert.equal(planZ3.ok, true, planZ3.ok ? "" : planZ3.message);
+    if (planZ3.ok) {
+      assert.equal(planZ3.primary, "z3");
+      assert.equal(planZ3.secondary, "cvc5");
+    }
+    assert.equal(existsSync(sentinelPath), false, "fake bitwuzla on PATH must NEVER be executed during solver planning");
+
+    // 2. Equivalence crosscheck (`proveEquivOrig`) with requireTrustedSolver = true must use z3+cvc5 and NEVER spawn fake bitwuzla!
+    const eqRes = proveEquivOrig({
+      target: "linux-x86_64",
+      abi: "zerolang-leaf-v1",
+      targetSymbol: "zero_fn",
+      targetVaddr: "0x1000",
+      inputBinarySha256: "sha256:" + "a".repeat(64),
+      expectedOutputSha256: "sha256:" + "b".repeat(64),
+      codeSpliceSha256: "sha256:" + "c".repeat(64),
+      verificationSubjectDigest: "sha256:" + "d".repeat(64),
+      origBytes: [0x31, 0xc0, 0xc3], // xor eax, eax; ret
+      newBytes: [0xb8, 0x00, 0x00, 0x00, 0x00, 0xc3], // mov eax, 0; ret
+      argContractKind: "opaque-ints",
+      solverChoice: "auto",
+      crosscheckSolver: true,
+      requireTrustedSolver: true,
+      timeoutMs: 10_000,
+    });
+    assert.equal(eqRes.ok, true, eqRes.ok ? "" : eqRes.message);
+    assert.equal(eqRes.verdict, "proved");
+    assert.ok(eqRes.solver.includes("z3") && eqRes.solver.includes("cvc5"), `expected z3+cvc5, got ${eqRes.solver}`);
+    assert.equal(existsSync(sentinelPath), false, "fake bitwuzla on PATH must NEVER be executed during proveEquivOrig crosscheck");
+
+    // 3. CLI `zero prove --solver auto --crosscheck-solver --require-trusted-solver` must use z3+cvc5 and NEVER spawn fake bitwuzla!
+    const cliRes = runCli([
+      "prove", "--dir", "catalog/crypto/ct_is_zero@0.0.0/x86_64",
+      "--solver", "auto", "--crosscheck-solver", "--require-trusted-solver", "--no-cache",
+    ]);
+    assert.equal(cliRes.status, 0, cliRes.stdout + cliRes.stderr);
+    const j = JSON.parse(cliRes.stdout) as { ok: boolean; verdict: string; secondary_solver: string | null; solver_trusted: boolean };
+    assert.equal(j.ok, true);
+    assert.equal(j.verdict, "PROVED");
+    assert.equal(j.secondary_solver, "cvc5");
+    assert.equal(j.solver_trusted, true);
+    assert.equal(existsSync(sentinelPath), false, "fake bitwuzla on PATH must NEVER be executed during CLI prove");
+  } finally {
+    if (prevCfg === undefined) delete process.env[SOLVER_CONFIG_ENV];
+    else process.env[SOLVER_CONFIG_ENV] = prevCfg;
+    if (prevPath === undefined) delete process.env["PATH"];
+    else process.env["PATH"] = prevPath;
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Review regressions: native FP fold steps Skolemize fold index (x64 & arm64) and --callee receipt: accepts cvc5 receipts", { skip: !(HAS_Z3 && HAS_CVC5) }, () => {
+  // 1. Native x86-64 and AArch64 fold step containing FP arithmetic (`fp_add`) must Skolemize `fn_0`
+  //    (zero unbound fold index!) and discharge cleanly on both z3 and cvc5.
+  const fpFoldSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", sort: "u64", span_param: "n" },
+        { name: "n", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      folds: [
+        {
+          name: "fsum",
+          ptr: "p",
+          count: "n",
+          elem: "u64le",
+          init: { op: "lit", sort: "u64", v: 0 },
+          step: {
+            op: "fp_to_bv",
+            x: {
+              op: "fp_add",
+              a: { op: "fp_from_bv", x: { op: "acc" } },
+              b: { op: "fp_from_bv", x: { op: "elem" } },
+            },
+          },
+        },
+      ],
+      requires: [{ op: "eq", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      ensures: [
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "fsum", index: { op: "param", name: "n" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fpFoldSpec.ok, true, fpFoldSpec.ok ? "" : fpFoldSpec.message);
+  if (fpFoldSpec.ok) {
+    // x64: xor eax, eax; ret (31 c0 c3); arm64: mov x0, #0; ret (00 00 80 d2 c0 03 5f d6)
+    const x64Fold = emitX64ProofVcs([0x31, 0xc0, 0xc3], fpFoldSpec.spec, null, false);
+    const arm64Fold = emitArm64ProofVcs([0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6], fpFoldSpec.spec, null, false);
+    assert.equal(x64Fold.ok, true, x64Fold.ok ? "" : x64Fold.message);
+    assert.equal(arm64Fold.ok, true, arm64Fold.ok ? "" : arm64Fold.message);
+    for (const [label, emitted] of [["x64", x64Fold], ["arm64", arm64Fold]] as const) {
+      if (!emitted.ok) continue;
+      const proofVc = emitted.vcs.find((v) => v.kind === "proof")!;
+      assert.ok(proofVc.smt2.includes("((_ BitVec 64)) (_ BitVec 64))"), `${label}: FP fold witness must be Skolemized over fn_0`);
+      assert.ok(proofVc.smt2.includes("(forall ((fn_0 (_ BitVec 64)))"), `${label}: FP fold witness constraint must bind fn_0`);
+      for (const s of ["z3", "cvc5"] as const) {
+        for (const vc of emitted.vcs) {
+          const expected = vc.kind === "non_vacuity" ? "sat" : "unsat";
+          const res = runSmt2(s, vc.smt2, 10_000);
+          assert.equal(res.status, expected, `${label} ${vc.name} on ${s}: ${res.detail}`);
+        }
+      }
+    }
+  }
+
+  // 2. Sealed receipt produced with `--solver cvc5` must be accepted by `--callee receipt:` composition!
+  const dir = mkdtempSync(join(tmpdir(), "zl-cvc5-callee-rcpt-"));
+  try {
+    const calleeHex = join(dir, "inc1.hex");
+    const callerHex = join(dir, "inc2.hex");
+    const calleeSpec = join(dir, "inc1.spec.json");
+    const callerSpec = join(dir, "inc2.spec.json");
+    const rcptPath = join(dir, "inc1.cvc5.receipt.json");
+    writeFileSync(calleeHex, "48 8d 47 01 c3\n", "utf8"); // lea rax, [rdi+1]; ret
+    writeFileSync(callerHex, "e8 05 00 00 00 48 8d 40 01 c3 48 8d 47 01 c3\n", "utf8");
+    writeFileSync(
+      calleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } },
+        ],
+      }),
+      "utf8",
+    );
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 2 } } },
+        ],
+      }),
+      "utf8",
+    );
+    const calleeRun = runCli([
+      "prove", "--hex", calleeHex, "--spec", calleeSpec, "--solver", "cvc5", "--no-cache",
+    ]);
+    assert.equal(calleeRun.status, 0, calleeRun.stdout + calleeRun.stderr);
+    const calleeJson = JSON.parse(calleeRun.stdout) as { ok: boolean; solver: string };
+    assert.equal(calleeJson.ok, true);
+    assert.equal(calleeJson.solver, "cvc5");
+    writeFileSync(rcptPath, calleeRun.stdout, "utf8");
+
+    const composeRun = runCli([
+      "prove", "--hex", callerHex, "--offset", "0", "--length", "10",
+      "--spec", callerSpec, "--callee", `receipt:10:${rcptPath}:${calleeSpec}`,
+      "--smt-only", "--solver", "cvc5", "--no-cache",
+    ]);
+    assert.equal(composeRun.status, 0, composeRun.stdout + composeRun.stderr);
+    const composeJson = JSON.parse(composeRun.stdout) as { ok: boolean; verdict: string; solver: string };
+    assert.equal(composeJson.ok, true);
+    assert.equal(composeJson.verdict, "PROVED");
+    assert.equal(composeJson.solver, "cvc5");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

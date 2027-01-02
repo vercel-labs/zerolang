@@ -897,18 +897,21 @@ export type ResolveSolverExecOptions = {
   readonly cwd?: string;
   readonly excludeDir?: string | null;
   readonly platform?: string;
+  /** When true, return only evaluator-pinned, SHA-256-verified solver paths; never fall back to PATH. */
+  readonly requireTrusted?: boolean;
 };
 
 /**
- * Resolves `z3` or `bitwuzla` to an absolute executable path from validated absolute `PATH`
- * entries strictly outside `cwd` and `ZERO_MCP_WORKSPACE_DIR`. Never returns a bare command
- * name and refuses executables (or symlink targets) residing inside the working directory.
+ * Resolves `z3`, `bitwuzla`, or `cvc5` to an absolute executable path from validated absolute
+ * `PATH` entries strictly outside `cwd` and `ZERO_MCP_WORKSPACE_DIR` (or an evaluator-pinned
+ * binary when configured). When `opts.requireTrusted === true`, returns ONLY a pinned and
+ * SHA-256-verified executable path and never falls back to `PATH`.
  */
 export function resolveSolverExecutable(
   bin: ActiveSolver,
   opts?: ResolveSolverExecOptions,
 ): string | null {
-  if (opts === undefined) {
+  if (opts === undefined || opts.pathEnv === undefined) {
     const attested = resolveAttestedSolverExecutable(bin);
     if (attested.error !== null) {
       return null;
@@ -916,6 +919,12 @@ export function resolveSolverExecutable(
     if (attested.trusted && attested.path !== null) {
       return attested.path;
     }
+    if (opts?.requireTrusted === true) {
+      return null;
+    }
+  }
+  if (opts?.requireTrusted === true) {
+    return null;
   }
   const platform = opts?.platform ?? process.platform;
   const isWin = platform === "win32";
@@ -988,8 +997,8 @@ export function resolveSolverExecutable(
   return null;
 }
 
-export function probeSolverBinary(bin: ActiveSolver): string | null {
-  const exe = resolveSolverExecutable(bin);
+export function probeSolverBinary(bin: ActiveSolver, requireTrusted: boolean = false): string | null {
+  const exe = resolveSolverExecutable(bin, requireTrusted ? { requireTrusted: true } : undefined);
   if (exe === null) {
     return null;
   }
@@ -1009,40 +1018,40 @@ export function probeSolverBinary(bin: ActiveSolver): string | null {
   return trimmed.length > 0 ? trimmed : bin;
 }
 
-function probeBinary(bin: ActiveSolver): string | null {
-  return probeSolverBinary(bin);
+function probeBinary(bin: ActiveSolver, requireTrusted: boolean = false): string | null {
+  return probeSolverBinary(bin, requireTrusted);
 }
 
 export const SOLVER_INSTALL_HINT =
   "Install z3 (e.g. `apt install z3`, `brew install z3`, or `pip install z3-solver`), bitwuzla, or cvc5 and ensure it is on PATH, or pass `--solver z3|bitwuzla|cvc5`.";
 
-export function resolveSolver(choice: SolverChoice): SolverInfo {
+export function resolveSolver(choice: SolverChoice, requireTrusted: boolean = false): SolverInfo {
   if (choice === "z3") {
-    const v = probeBinary("z3");
+    const v = probeBinary("z3", requireTrusted);
     if (v === null) {
       return { ok: false, code: "solver-not-found", message: `z3 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
     }
     return { ok: true, solver: "z3", version: v };
   }
   if (choice === "bitwuzla") {
-    const v = probeBinary("bitwuzla");
+    const v = probeBinary("bitwuzla", requireTrusted);
     if (v === null) {
       return { ok: false, code: "solver-not-found", message: `bitwuzla executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
     }
     return { ok: true, solver: "bitwuzla", version: v };
   }
   if (choice === "cvc5") {
-    const v = probeBinary("cvc5");
+    const v = probeBinary("cvc5", requireTrusted);
     if (v === null) {
       return { ok: false, code: "solver-not-found", message: `cvc5 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
     }
     return { ok: true, solver: "cvc5", version: v };
   }
-  const zv = probeBinary("z3");
+  const zv = probeBinary("z3", requireTrusted);
   if (zv !== null) return { ok: true, solver: "z3", version: zv };
-  const bv = probeBinary("bitwuzla");
+  const bv = probeBinary("bitwuzla", requireTrusted);
   if (bv !== null) return { ok: true, solver: "bitwuzla", version: bv };
-  const cv = probeBinary("cvc5");
+  const cv = probeBinary("cvc5", requireTrusted);
   if (cv !== null) return { ok: true, solver: "cvc5", version: cv };
   return {
     ok: false,
@@ -1054,16 +1063,18 @@ export function resolveSolver(choice: SolverChoice): SolverInfo {
 /**
  * Resolves single or side-by-side two-solver portfolio plans across `z3`, `bitwuzla`, and `cvc5`.
  * Only probes solvers the chosen plan can actually execute (never probing an unused PATH binary
- * when an explicit single solver is requested). Fails closed if `--solver portfolio` or
- * `--crosscheck-solver` is requested and fewer than two solvers are available.
+ * when an explicit single solver is requested). When `requireTrusted === true`, only pinned and
+ * SHA-256-verified solver binaries are ever probed or executed. Fails closed if `--solver portfolio`
+ * or `--crosscheck-solver` is requested and fewer than two solvers are available.
  */
 export function resolveSolverPlan(
   choice: Exclude<SolverChoice, "none">,
   crosscheck: boolean,
   probeFn?: (bin: ActiveSolver) => string | null,
   parallelism?: number,
+  requireTrusted: boolean = false,
 ): ResolvedSolverPlan {
-  const probe = probeFn ?? probeBinary;
+  const probe = probeFn ?? ((bin: ActiveSolver) => probeBinary(bin, requireTrusted));
   const cores = parallelism !== undefined ? parallelism : availableParallelism();
   const canRace = cores >= 2;
 
@@ -1239,6 +1250,7 @@ function runSmt2ExactBudget(
   rawBudgetMs: number,
   rawRlimit?: number | null,
   rawSeed?: number,
+  requireTrusted: boolean = false,
 ): SmtCheckResult {
   const rlimit = normalizeRlimit(rawRlimit);
   const seed = normalizeSolverSeed(rawSeed);
@@ -1247,9 +1259,15 @@ function runSmt2ExactBudget(
     return { status: "timeout", ms: 0, detail: `${solver} cumulative VC time limit exhausted` };
   }
   const effectiveMs = budgetMs > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : budgetMs;
-  const exe = resolveSolverExecutable(solver);
+  const exe = resolveSolverExecutable(solver, requireTrusted ? { requireTrusted: true } : undefined);
   if (exe === null) {
-    return { status: "error", ms: 0, detail: `${solver} executable not found on PATH outside working directory` };
+    return {
+      status: "error",
+      ms: 0,
+      detail: requireTrusted
+        ? `${solver} is not pinned in evaluator solver config under --require-trusted-solver`
+        : `${solver} executable not found on PATH outside working directory`,
+    };
   }
   const effectiveSmt2 = prepareSmt2ForSolver(solver, smt2);
   const hasQuant = effectiveSmt2.indexOf("(forall ") >= 0 || effectiveSmt2.indexOf("(exists ") >= 0;
@@ -1293,7 +1311,17 @@ export function runSmt2(
   timeoutMs: number,
   rlimit?: number | null,
 ): SmtCheckResult {
-  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs), rlimit, DEFAULT_SOLVER_SEED);
+  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs), rlimit, DEFAULT_SOLVER_SEED, false);
+}
+
+/** Runs `runSmt2` strictly against evaluator-pinned, SHA-256-verified solver paths (never PATH). */
+export function runSmt2Trusted(
+  solver: ActiveSolver,
+  smt2: string,
+  timeoutMs: number,
+  rlimit?: number | null,
+): SmtCheckResult {
+  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs), rlimit, DEFAULT_SOLVER_SEED, true);
 }
 
 /**

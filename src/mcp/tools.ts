@@ -66,7 +66,7 @@ const PROVE_TARGET_VALUES: readonly string[] = PROOF_TARGETS;
 const PROVE_ARCH_VALUES: readonly string[] = ANATOMY_ARCHS;
 const PROVE_MODE_VALUES: readonly string[] = ["full", "functional", "side-channel"];
 const PROVE_CT_MODEL_VALUES: readonly string[] = CT_MODEL_IDS;
-const PROVE_SOLVER_VALUES: readonly string[] = ["auto", "none", "z3", "bitwuzla", "cvc5", "portfolio"];
+const PROVE_SOLVER_VALUES: readonly string[] = ["auto", "none", "z3", "bitwuzla", "portfolio"];
 const FULL_TARGET_VALUES: readonly string[] = CLI_TARGET_VALUES;
 const HEX_INDEX_TARGET_VALUES: readonly string[] = CLI_TARGET_VALUES;
 

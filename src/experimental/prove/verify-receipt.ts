@@ -1405,7 +1405,7 @@ export function verifyCalleeReceiptForComposition(
     solverMode === null ||
     solver === "none" ||
     solverMode === "none" ||
-    (solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") ||
+    (solver !== "z3" && solver !== "bitwuzla" && solver !== "cvc5" && solver !== "portfolio") ||
     (solverMode !== "single" && solverMode !== "portfolio")
   ) {
     return {

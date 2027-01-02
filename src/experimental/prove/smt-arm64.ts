@@ -1429,12 +1429,14 @@ function applyArm64HoareCalleeSummary(
     calleePreCtx.elem2Term = ptr2Term !== null ? loadMem(calleePreState.mem, "(bvadd " + ptr2Term + " " + stepOff + ")", elemWidth) : null;
     calleePreCtx.accSort = f.sort;
     calleePreCtx.elemSort = f.elem === "u8" ? "u8" : "u64";
+    calleePreCtx.foldStepIdx = { smtVar: stepIdx, smtSort: "(_ BitVec 64)", guard: "(bvult " + stepIdx + " " + cntTerm + ")" };
     const stepLow = lowerExprChecked(f.step, calleePreCtx);
     calleePreCtx.accTerm = null;
     calleePreCtx.elemTerm = null;
     calleePreCtx.elem2Term = null;
     calleePreCtx.accSort = null;
     calleePreCtx.elemSort = null;
+    calleePreCtx.foldStepIdx = null;
     if (stepLow === null) return { ok: false, code: "prove-lower-error", message: `cannot lower callee fold '${f.name}' step` };
     if (stepLow.safe !== "true") {
       preGoals.push("(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") " + stepLow.safe + "))");
@@ -3923,6 +3925,7 @@ type LowerCtx = {
   elem2Term: string | null;
   accSort: SpecSort | null;
   elemSort: SpecSort | null;
+  foldStepIdx?: FpWitnessBoundVar | null;
   foldFnNames: Map<string, string>;
   nextQuantId: { n: number };
   termBudget: { remaining: number };
@@ -4700,6 +4703,9 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
           const sym = "arm64_spec_fpbv_" + String(ctx.curState.nextSym.n);
           ctx.curState.nextSym.n += 1;
           const boundVars: FpWitnessBoundVar[] = [];
+          if (ctx.foldStepIdx !== undefined && ctx.foldStepIdx !== null) {
+            boundVars.push(ctx.foldStepIdx);
+          }
           for (const v of ctx.vars.values()) {
             if (v.startsWith("qv_")) {
               boundVars.push({ smtVar: v, smtSort: "(_ BitVec 64)" });
@@ -6399,12 +6405,14 @@ export function emitArm64ProofVcs(
     ctxBase.elem2Term = ptr2Term !== null ? loadMem(entry.st.mem, "(bvadd " + ptr2Term + " " + stepOff + ")", elemWidth) : null;
     ctxBase.accSort = f.sort;
     ctxBase.elemSort = f.elem === "u8" ? "u8" : "u64";
+    ctxBase.foldStepIdx = { smtVar: stepIdx, smtSort: "(_ BitVec 64)", guard: "(bvult " + stepIdx + " " + cntTerm + ")" };
     const stepLowered = lowerExprChecked(f.step, ctxBase);
     ctxBase.accTerm = null;
     ctxBase.elemTerm = null;
     ctxBase.elem2Term = null;
     ctxBase.accSort = null;
     ctxBase.elemSort = null;
+    ctxBase.foldStepIdx = null;
     if (stepLowered === null) {
       return termBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering fold '${f.name}' step` }

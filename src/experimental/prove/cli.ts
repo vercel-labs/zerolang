@@ -1107,7 +1107,13 @@ function proveOrAssumeWasmCallee(
       };
     }
     if (solverChoice !== "none") {
-      const plan = resolveSolverPlan(solverChoice, false);
+      const plan = resolveSolverPlan(
+        solverChoice,
+        false,
+        undefined,
+        undefined,
+        receiptPolicy?.requireTrustedSolver === true,
+      );
       if (!plan.ok) {
         return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
       }
@@ -1609,7 +1615,13 @@ function proveVerifiedCallee(
     }
 
     if (solverChoice !== "none") {
-      const plan = resolveSolverPlan(solverChoice, false);
+      const plan = resolveSolverPlan(
+        solverChoice,
+        false,
+        undefined,
+        undefined,
+        receiptPolicy?.requireTrustedSolver === true,
+      );
       if (!plan.ok) {
         return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
       }
@@ -1934,7 +1946,13 @@ function proveVerifiedCallee(
       return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: entailScalar.code, message: entailScalar.message })) };
     }
     if (solverChoice !== "none") {
-      const plan = resolveSolverPlan(solverChoice, false);
+      const plan = resolveSolverPlan(
+        solverChoice,
+        false,
+        undefined,
+        undefined,
+        receiptPolicy?.requireTrustedSolver === true,
+      );
       if (!plan.ok) {
         return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
       }
@@ -2157,7 +2175,13 @@ function proveVerifiedCallee(
     return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: entail.code, message: entail.message })) };
   }
   if (solverChoice !== "none") {
-    const plan = resolveSolverPlan(solverChoice, false);
+    const plan = resolveSolverPlan(
+      solverChoice,
+      false,
+      undefined,
+      undefined,
+      receiptPolicy?.requireTrustedSolver === true,
+    );
     if (!plan.ok) {
       return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
     }
@@ -5529,10 +5553,7 @@ function prepareProve(
     );
   }
 
-  const trustedProbe = requireTrustedSolver
-    ? (bin: ActiveSolver): string | null => (attestSolverBinary(bin, null, null).trusted ? probeSolverBinary(bin) : null)
-    : undefined;
-  const plan = resolveSolverPlan(solverChoice, crosscheckSolver, trustedProbe);
+  const plan = resolveSolverPlan(solverChoice, crosscheckSolver, undefined, undefined, requireTrustedSolver);
   if (!plan.ok) {
     return donePrep(
       jsonOut(
@@ -6540,6 +6561,7 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     requireXmm15Zero: abiSpec.requireXmm15ZeroAtRet,
     solverChoice,
     crosscheckSolver,
+    requireTrustedSolver,
     timeoutMs,
     rlimit,
   });
@@ -7290,6 +7312,7 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
     spec: loaded.spec.spec,
     hints,
     solver: effectiveSolver,
+    requireTrustedSolver,
     timeoutMs,
     rlimit,
     allowRelational,
