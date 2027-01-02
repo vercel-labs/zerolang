@@ -83,7 +83,11 @@ function buildNativeStressC(arch: "x86_64" | "arm64"): string {
     `static const unsigned char ${name}[] = { ${bytes.join(", ")} };`;
   const defs = ROUTINES.map((r) => arrDef(`code_${r}`, loadBytes(r, arch))).join("\n");
   const oldBytes = arch === "x86_64" ? OLD_NONATOMIC_X64_MUTEX_TRY_LOCK : OLD_NONATOMIC_ARM64_MUTEX_TRY_LOCK;
-  return `#include <stdint.h>
+  return `#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -305,7 +309,37 @@ static void run_group(void *(*fn)(void *), int pass_idx) {
   for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);
 }
 
-int main(void) {
+static long available_cpus(void) {
+#if defined(__linux__)
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  if (sched_getaffinity(0, sizeof(set), &set) == 0) {
+    int count = CPU_COUNT(&set);
+    if (count > 0) return (long)count;
+  } else if (errno == EINVAL) {
+    for (int n = 2048; n <= 65536; n *= 2) {
+      cpu_set_t *dyn = CPU_ALLOC((size_t)n);
+      if (dyn == NULL) break;
+      size_t sz = CPU_ALLOC_SIZE((size_t)n);
+      CPU_ZERO_S(sz, dyn);
+      int rc = sched_getaffinity(0, sz, dyn);
+      if (rc == 0) {
+        int count = CPU_COUNT_S(sz, dyn);
+        CPU_FREE(dyn);
+        if (count > 0) return (long)count;
+        break;
+      }
+      int err = errno;
+      CPU_FREE(dyn);
+      if (err != EINVAL) break;
+    }
+  }
+#endif
+  long n = sysconf(_SC_NPROCESSORS_ONLN);
+  return n > 0 ? n : 1;
+}
+
+int main(int argc, char **argv) {
   f_mutex_try_lock = (fn1_t)map_code(code_mutex_try_lock, sizeof(code_mutex_try_lock));
   f_mutex_unlock = (fn1_t)map_code(code_mutex_unlock, sizeof(code_mutex_unlock));
   f_rw_try_rdlock = (fn2_t)map_code(code_rwlock_try_rdlock, sizeof(code_rwlock_try_rdlock));
@@ -320,10 +354,17 @@ int main(void) {
   f_seqlock_step = (fn2_t)map_code(code_seqlock_step, sizeof(code_seqlock_step));
   f_old_mutex_try_lock = (fn1_t)map_code(code_old_nonatomic_mutex_try_lock, sizeof(code_old_nonatomic_mutex_try_lock));
 
-  // Negative control: on multi-CPU runners (>= 2 online CPUs), old non-atomic code MUST race.
-  // On single-CPU runners, OS threads cannot execute concurrently so skip the negative-control assertion
-  // instead of flaking when every atomic routine is correct.
-  long ncpus = sysconf(_SC_NPROCESSORS_ONLN);
+  // Negative control: on multi-CPU runners (>= 2 CPUs available to this process), old non-atomic code MUST race.
+  // On single-CPU runners (including CPU affinity or cgroup quota restrictions), OS threads cannot execute
+  // concurrently so skip the negative-control assertion instead of flaking when every atomic routine is correct.
+  long ncpus = available_cpus();
+  if (argc > 1) {
+    char *end = NULL;
+    long hint = strtol(argv[1], &end, 10);
+    if (end != argv[1] && *end == '\\0' && hint > 0 && hint < ncpus) {
+      ncpus = hint;
+    }
+  }
   if (ncpus >= 2) {
     int old_raced = 0;
     for (int attempt = 0; attempt < 3 && !old_raced; attempt++) {
@@ -536,9 +577,10 @@ describe("catalog/sync stdlib area (Area 24: atomic native mutex, rwlock, once, 
       writeFileSync(cPath, buildNativeStressC(hostArch));
       const build = spawnSync("clang", ["-O2", "-pthread", cPath, "-o", binPath], { encoding: "utf8" });
       assert.equal(build.status, 0, `clang failed: ${build.stderr}`);
-      const run = spawnSync(binPath, [], { encoding: "utf8", timeout: 60000 });
+      const availCpus = availableParallelism();
+      const run = spawnSync(binPath, [String(availCpus)], { encoding: "utf8", timeout: 60000 });
       assert.equal(run.status, 0, `native ${hostArch} multithreaded stress failed:\n${run.stdout}\n${run.stderr}`);
-      if (availableParallelism() >= 2) {
+      if (availCpus >= 2) {
         assert.ok(run.stdout.includes("raced=1"), `expected old non-atomic mutex to fail under contention:\n${run.stdout}`);
       } else {
         assert.ok(
