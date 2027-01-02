@@ -5,9 +5,9 @@
   "version": "0.0.0",
   "files": {
     "intent.md": "sha256:21db80ff33eb8a877f5946a9470fb61decad7d3b760bc5d9be8eb46f435c74ce",
-    "src/x86_64/echo.hex": "sha256:41208fb5f5f0659dc9045f8025d8f1d734e42a505738b0bd8c2b36a77befb952",
+    "src/x86_64/echo.hex": "sha256:fea06c7cb03339b3178b6eebda7c22ef01d9ac7ae8a43b40fe3d953e541930b1",
     "tests/echo.test.ts": "sha256:636a61bbc97c156ca434ce520a1622591134c749a6e66a1054b4a6e93f49d8bd"
   },
-  "bundle_digest": "sha256:49dce8aad571e57985fc530d5543a6d3ea5ccb67934f9edaa501f063564d2f5f",
+  "bundle_digest": "sha256:0890e08a54fde896490b56d26e067846728ac77d74c0bd801c445ff590ecb9a4",
   "tests_digest": "sha256:b170f52af5284c1e112b2e73d8438f1b181bb8b6d946f7346ede220b9c4a113e"
 }

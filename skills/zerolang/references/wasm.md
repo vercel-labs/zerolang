@@ -28,12 +28,14 @@
 001d: 01 03 61 64 64 00 00  ; export "add" -> func 0
 0024: 0a 09                 ; code section
 0026: 01 07                 ; 1 body, 7 bytes
-0028: 00 20 00 20 01 6a 0b  ; 0 locals, local.get 0, local.get 1, i32.add, end
+; === add(a, b) -> a + b ===
+0028: 00 20 00 20 01 6a 0b
 ```
 
 ```sh
 zero fmt --target wasm32-core --file add.hex --check
 zero lint --target wasm32-core --file add.hex
+zero disassemble --target wasm32-core --file add.hex --raw
 zero pack --file add.hex --out add.wasm
 zero validate-wasm --wasm add.wasm --target wasm32-core
 zero verify-wasm-leaf --wasm add.wasm --target wasm32-core
@@ -55,11 +57,13 @@ zero trace --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 001d: 01 03 61 64 64 00 00  ; export "add" -> func 0
 0024: 0a 09                 ; code section
 0026: 01 07                 ; 1 body, 7 bytes
-0028: 00 20 00 20 01 7c 0b  ; 0 locals, local.get 0, local.get 1, i64.add, end
+; === add(a, b) -> a + b ===
+0028: 00 20 00 20 01 7c 0b
 ```
 
 ```sh
 zero fmt --target wasm64-core --file add64.hex --check
+zero disassemble --target wasm64-core --file add64.hex --raw
 zero pack --file add64.hex --out add64.wasm
 zero validate-wasm --wasm add64.wasm --target wasm64-core
 zero verify-wasm-leaf --wasm add64.wasm --target wasm64-core
