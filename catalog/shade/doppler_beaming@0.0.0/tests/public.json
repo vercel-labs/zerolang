@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "approaching",
+      "buffers": {},
+      "params": {
+        "cos_angle": {
+          "bytes": "0000803f"
+        },
+        "strength": {
+          "bytes": "3d0a573f"
+        }
+      },
+      "returns": {
+        "beaming": {
+          "bytes": "1f85eb3facad58400000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "receding",
+      "buffers": {},
+      "params": {
+        "cos_angle": {
+          "bytes": "000080bf"
+        },
+        "strength": {
+          "bytes": "3d0a573f"
+        }
+      },
+      "returns": {
+        "beaming": {
+          "bytes": "0ad7233e17b7d13c0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "transverse",
+      "buffers": {},
+      "params": {
+        "cos_angle": {
+          "bytes": "00000000"
+        },
+        "strength": {
+          "bytes": "3d0a573f"
+        }
+      },
+      "returns": {
+        "beaming": {
+          "bytes": "0000803f0000803f0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    },
+    {
+      "name": "strength_clamped",
+      "buffers": {},
+      "params": {
+        "cos_angle": {
+          "bytes": "000080bf"
+        },
+        "strength": {
+          "bytes": "00000040"
+        }
+      },
+      "returns": {
+        "beaming": {
+          "bytes": "9a99193eec51b83c0000000000000000",
+          "tolerance": 0.00001
+        }
+      }
+    }
+  ]
+}

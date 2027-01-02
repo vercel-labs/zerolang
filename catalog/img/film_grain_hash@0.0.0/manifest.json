@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "img/film_grain_hash",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:6b46700db9375f75f78d9942c943834a3b0aea701d7426130714f730a6f8843f",
+    "intent.md": "sha256:00c865857ca961b2a3cfb39d19817e8f68b5dd66849c85a9a7916043b43e7f11",
+    "tests/public.json": "sha256:3246029aff6a57fd44919acf586344c53fd5ddcb2b1047230658c8a4bbefad74",
+    "x86_64/code.hex": "sha256:cc991b5f176d81699fc5b55051247d9bcf54e52a2d8751d8f58cd1ab18a3cc15",
+    "x86_64/convention.md": "sha256:07a6ade2c5ff9915461bfb45859b7fd6dfb7577e09445977ee7bc8198079171a",
+    "x86_64/proof-card.md": "sha256:4fff2753fbb5213868aec96f82d797444ca90ced7e313c7eb79e8f6ac591d442"
+  },
+  "bundle_digest": "sha256:ab537815904bceb097712d1e34db62e8324352c16b5ec2310817af692ab78aac",
+  "tests_digest": "sha256:fb7a06bcd7c0141c49f86d39965597cc7cf053b479ce1d9b1f909f08a84f0006"
+}

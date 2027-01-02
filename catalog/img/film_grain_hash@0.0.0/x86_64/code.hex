@@ -1,0 +1,15 @@
+0000: 69 c7 b1 67 56 16    ; imul eax,edi,374761393
+0006: 69 ce 2f eb d4 27    ; imul ecx,esi,668265263
+000c: 01 c8                ; add eax,ecx
+000e: 89 c1                ; mov ecx,eax
+0010: c1 e9 0d             ; shr ecx,13
+0013: 31 c8                ; xor eax,ecx
+0015: 69 c0 61 9f f1 4b    ; imul eax,eax,1274126177
+001b: 89 c1                ; mov ecx,eax
+001d: c1 e9 10             ; shr ecx,16
+0020: 31 c8                ; xor eax,ecx
+0022: f3 0f 2a c0          ; cvtsi2ss xmm0,eax
+0026: b8 00 00 00 30       ; mov eax,0x30000000 (4.656612873077393e-10)
+002b: 66 0f 6e c8          ; 1/2^31
+002f: f3 0f 59 c1          ; delta in [-1, 1)
+0033: c3                   ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/beer_lambert",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:65d623ff143e58dbff89d1eb14fca7ed6bcedd7e53f1ba27e1ac3064cb0bbfb6",
+    "intent.md": "sha256:0fbca4ba17f6e1419fe00b09532c075c050d4cbd29b1a419ca9b0d0850f13465",
+    "tests/public.json": "sha256:114cc0b41d7c491002b82621c2aa13b078df54d1ad4a8a3431ea5e198117fb87",
+    "x86_64/code.hex": "sha256:73095b36e8bf4032ed5a3fe69a3264b30289e819c86f34d4a7c25606f2ac4822",
+    "x86_64/convention.md": "sha256:613f07715999c27ea9e7740e5c14ee743de6a3a00f32175d390b4678aaaef940",
+    "x86_64/proof-card.md": "sha256:8d2172cfee057518bf99fa4fba168478e9259c83c34855b5d0dc9cec81dd276b"
+  },
+  "bundle_digest": "sha256:297e60215f21d04205729dcb67d7a4f3f52d57e7b668fa3be6d46a031d946f31",
+  "tests_digest": "sha256:44af7a7dad16e13ed7563e5d2579a242c6a8de562af7bd1cc2700bddd99d161d"
+}

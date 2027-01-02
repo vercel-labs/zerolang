@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "origin",
+      "buffers": {},
+      "params": {
+        "px": 0,
+        "py": 0
+      },
+      "returns": {
+        "delta": {
+          "bytes": "00000000",
+          "tolerance": 0.000001
+        }
+      }
+    },
+    {
+      "name": "pixel_42_17",
+      "buffers": {},
+      "params": {
+        "px": 42,
+        "py": 17
+      },
+      "returns": {
+        "delta": {
+          "bytes": "b47c14bf",
+          "tolerance": 0.000001
+        }
+      }
+    },
+    {
+      "name": "hd_corner",
+      "buffers": {},
+      "params": {
+        "px": 1919,
+        "py": 1079
+      },
+      "returns": {
+        "delta": {
+          "bytes": "b7bdd43e",
+          "tolerance": 0.000001
+        }
+      }
+    }
+  ]
+}

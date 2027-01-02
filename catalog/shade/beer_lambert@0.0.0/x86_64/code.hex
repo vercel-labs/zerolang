@@ -1,0 +1,29 @@
+0000: 0f 57 d2             ; 0.0
+0003: f3 0f 5f ca          ; dist = max(dist, 0)
+0007: 0f c6 c9 00          ; splat dist
+000b: 0f 59 c1             ; x = sigma * dist
+000e: 0f 5f c2             ; x = max(x, 0)
+0011: 0f 28 d8             ; movaps xmm3,xmm0
+0014: 0f 59 d8             ; x^2
+0017: 0f 28 e3             ; movaps xmm4,xmm3
+001a: 0f 59 e0             ; x^3
+001d: b8 8f c2 f5 3e       ; mov eax,0x3ef5c28f (0.48)
+0022: 66 0f 6e e8          ; 0.48
+0026: 0f c6 ed 00          ; shufps xmm5,xmm5,0x0
+002a: 0f 59 dd             ; 0.48 * x^2
+002d: b8 d7 a3 70 3e       ; mov eax,0x3e70a3d7 (0.235)
+0032: 66 0f 6e e8          ; 0.235
+0036: 0f c6 ed 00          ; shufps xmm5,xmm5,0x0
+003a: 0f 59 e5             ; 0.235 * x^3
+003d: b8 00 00 80 3f       ; mov eax,0x3f800000 (1)
+0042: 66 0f 6e e8          ; 1.0
+0046: 0f c6 ed 00          ; shufps xmm5,xmm5,0x0
+004a: 0f 58 c5             ; 1 + x
+004d: 0f 58 c3             ; + 0.48*x^2
+0050: 0f 58 c4             ; + 0.235*x^3
+0053: 0f 5e e8             ; trans = 1 / denom
+0056: 0f 28 c5             ; movaps xmm0,xmm5
+0059: 0f c6 ed aa          ; lane0 = tb
+005d: 0f 14 ea             ; (tb, 0)
+0060: 0f c6 c5 44          ; (tr, tg, tb, 0)
+0064: c3                   ; ret
