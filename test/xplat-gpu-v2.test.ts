@@ -30,6 +30,7 @@ import {
   runHeadlessAppV2,
   slotOffset,
   validateGpuCommandStream,
+  type GpuShadowResource,
 } from "../src/xplat/index.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -902,4 +903,88 @@ test("ZLGPU2 Headless Replay v2 + Linux native ELF64 + C11 zl-gpu-v1.h achieve b
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("validateGpuCommandStream fails closed when an existing index buffer omits or truncates backing data", () => {
+  const existingNoData = new Map<number, GpuShadowResource>([
+    [1, { kind: "buffer", byteSize: 64, usage: GPU_BUF_USAGE.VERTEX, width: 0, height: 0, fmt: 0 }], // 4 vertices at stride 16
+    [2, { kind: "buffer", byteSize: 16, usage: GPU_BUF_USAGE.INDEX, width: 0, height: 0, fmt: 0 }], // data omitted!
+  ]);
+
+  // 1. Negative: drawing from data-less existing index buffer without upload MUST fail closed!
+  const noUpload = GpuCommandStreamBuilder.v2()
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(3, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  const rNoUpload = validateGpuCommandStream(noUpload, existingNoData, 80, { swapchainWidth: 16, swapchainHeight: 16 });
+  assert.equal(rNoUpload.ok, false);
+  if (!rNoUpload.ok) assert.equal(rNoUpload.code, "gpu-index-data-unavailable");
+
+  // 2. Negative: uploading an out-of-bounds index into data-less existing index buffer MUST fail closed with gpu-vertex-oob!
+  const oobUpload = GpuCommandStreamBuilder.v2()
+    .uploadBuffer(2, 0, u16Bytes([0, 1, 9])) // index 9 >= 4 vertices
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(3, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  const rOobUpload = validateGpuCommandStream(oobUpload, existingNoData, 80, { swapchainWidth: 16, swapchainHeight: 16 });
+  assert.equal(rOobUpload.ok, false);
+  if (!rOobUpload.ok) assert.equal(rOobUpload.code, "gpu-vertex-oob");
+
+  // 3. Negative: partial upload with an OOB index in covered prefix MUST fail closed with gpu-vertex-oob!
+  const partialOob = GpuCommandStreamBuilder.v2()
+    .uploadBuffer(2, 0, u16Bytes([7])) // byte [0..2) covered & OOB; [2..6) unknown
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(3, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  const rPartialOob = validateGpuCommandStream(partialOob, existingNoData, 80, { swapchainWidth: 16, swapchainHeight: 16 });
+  assert.equal(rPartialOob.ok, false);
+  if (!rPartialOob.ok) assert.equal(rPartialOob.code, "gpu-vertex-oob");
+
+  // 4. Negative: partial valid upload leaving uncovered bytes in drawn slice MUST fail closed!
+  const partialValid = GpuCommandStreamBuilder.v2()
+    .uploadBuffer(2, 0, u16Bytes([0, 1])) // only covers [0..4), leaves [4..6) unknown
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(3, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  const rPartialValid = validateGpuCommandStream(partialValid, existingNoData, 80, { swapchainWidth: 16, swapchainHeight: 16 });
+  assert.equal(rPartialValid.ok, false);
+  if (!rPartialValid.ok) assert.equal(rPartialValid.code, "gpu-index-data-unavailable");
+
+  // 5. Negative: truncated backing data (< drawn slice end) without upload MUST fail closed!
+  const existingTruncated = new Map<number, GpuShadowResource>([
+    [1, { kind: "buffer", byteSize: 64, usage: GPU_BUF_USAGE.VERTEX, width: 0, height: 0, fmt: 0 }],
+    [2, { kind: "buffer", byteSize: 16, usage: GPU_BUF_USAGE.INDEX, width: 0, height: 0, fmt: 0, data: u16Bytes([0, 1]) }],
+  ]);
+  const rTrunc = validateGpuCommandStream(noUpload, existingTruncated, 80, { swapchainWidth: 16, swapchainHeight: 16 });
+  assert.equal(rTrunc.ok, false);
+  if (!rTrunc.ok) assert.equal(rTrunc.code, "gpu-index-data-unavailable");
+
+  // 6. Positive: full in-stream upload covering the entire drawn slice with in-bounds indices succeeds!
+  const fullValid = GpuCommandStreamBuilder.v2()
+    .uploadBuffer(2, 0, u16Bytes([0, 1, 3]))
+    .beginPass(0, 0)
+    .bindPipeline(GPU_PIPE_KIND.BUILTIN, GPU_BUILTIN_PIPE.MESH_LIT_3D)
+    .bindVertexBuffer(0, 1, 0, 16)
+    .bindIndexBuffer(2, 0, GPU_INDEX_FMT.U16)
+    .drawIndexed(3, 1, 0, 0, 0)
+    .endPass()
+    .build();
+  const rFullValid = validateGpuCommandStream(fullValid, existingNoData, 80, { swapchainWidth: 16, swapchainHeight: 16 });
+  assert.equal(rFullValid.ok, true, rFullValid.ok ? "" : rFullValid.message);
 });

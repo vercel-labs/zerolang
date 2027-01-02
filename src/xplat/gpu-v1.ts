@@ -585,25 +585,38 @@ function matchesMagic(stream: Uint8Array, magic: string): boolean {
   return true;
 }
 
+type IndexedVertexCheckResult = "ok" | "oob" | "unknown";
+
 function validateIndexedVerticesInChunkedOverlays(
   stream: Uint8Array,
   backingData: Uint8Array | undefined,
+  createdZeroed: boolean,
   overlays: readonly GpuUploadOverlay[] | undefined,
   byteStart: number,
   byteEnd: number,
   elemSize: number,
   baseVertex: number,
   minVbVerts: number,
-): boolean {
+): IndexedVertexCheckResult {
   const chunk = new Uint8Array(4096);
+  const known = new Uint8Array(4096);
   const chunkDv = new DataView(chunk.buffer);
+  let hasUnknown = false;
   let cur = byteStart;
   while (cur < byteEnd) {
     const chunkBytes = Math.min(4096, byteEnd - cur);
-    if (backingData !== undefined) {
-      chunk.set(backingData.subarray(cur, cur + chunkBytes), 0);
-    } else {
+    if (createdZeroed) {
       chunk.fill(0, 0, chunkBytes);
+      known.fill(1, 0, chunkBytes);
+    } else if (backingData !== undefined) {
+      known.fill(0, 0, chunkBytes);
+      if (cur < backingData.length) {
+        const avail = Math.min(chunkBytes, backingData.length - cur);
+        chunk.set(backingData.subarray(cur, cur + avail), 0);
+        known.fill(1, 0, avail);
+      }
+    } else {
+      known.fill(0, 0, chunkBytes);
     }
     if (overlays !== undefined) {
       for (let oi = 0; oi < overlays.length; oi++) {
@@ -612,24 +625,35 @@ function validateIndexedVerticesInChunkedOverlays(
         const ovEnd = Math.min(cur + chunkBytes, ov.dstOff + ov.byteLen);
         if (ovStart < ovEnd) {
           const srcOff = ov.streamOff + (ovStart - ov.dstOff);
-          chunk.set(stream.subarray(srcOff, srcOff + (ovEnd - ovStart)), ovStart - cur);
+          const dstStart = ovStart - cur;
+          const span = ovEnd - ovStart;
+          chunk.set(stream.subarray(srcOff, srcOff + span), dstStart);
+          known.fill(1, dstStart, dstStart + span);
         }
       }
     }
     if (elemSize === 2) {
       for (let o = 0; o < chunkBytes; o += 2) {
-        const idx = chunkDv.getUint16(o, true);
-        if (baseVertex + idx >= minVbVerts) return false;
+        if (known[o] === 1 && known[o + 1] === 1) {
+          const idx = chunkDv.getUint16(o, true);
+          if (baseVertex + idx >= minVbVerts) return "oob";
+        } else {
+          hasUnknown = true;
+        }
       }
     } else {
       for (let o = 0; o < chunkBytes; o += 4) {
-        const idx = chunkDv.getUint32(o, true);
-        if (baseVertex + idx >= minVbVerts) return false;
+        if (known[o] === 1 && known[o + 1] === 1 && known[o + 2] === 1 && known[o + 3] === 1) {
+          const idx = chunkDv.getUint32(o, true);
+          if (baseVertex + idx >= minVbVerts) return "oob";
+        } else {
+          hasUnknown = true;
+        }
       }
     }
     cur += chunkBytes;
   }
-  return true;
+  return hasUnknown ? "unknown" : "ok";
 }
 
 /**
@@ -1032,25 +1056,32 @@ export function validateGpuCommandStream(
           }
           if (vertsCap < minVbVerts) minVbVerts = vertsCap;
         }
-        if (ibBuf.data !== undefined || createdInStream.has(boundIb.resId)) {
-          const okVerts = validateIndexedVerticesInChunkedOverlays(
-            stream,
-            ibBuf.data,
-            bufferOverlays.get(boundIb.resId),
-            indexByteStart,
-            indexByteEnd,
-            boundIb.elemSize,
-            baseVertex,
-            minVbVerts,
-          );
-          if (!okVerts) {
-            return {
-              ok: false,
-              code: "gpu-vertex-oob",
-              offset: pos,
-              message: `DRAW_INDEXED references a vertex index exceeding bound vertex buffer capacity (${String(minVbVerts)} vertices)`,
-            };
-          }
+        const vertCheck = validateIndexedVerticesInChunkedOverlays(
+          stream,
+          ibBuf.data,
+          createdInStream.has(boundIb.resId),
+          bufferOverlays.get(boundIb.resId),
+          indexByteStart,
+          indexByteEnd,
+          boundIb.elemSize,
+          baseVertex,
+          minVbVerts,
+        );
+        if (vertCheck === "oob") {
+          return {
+            ok: false,
+            code: "gpu-vertex-oob",
+            offset: pos,
+            message: `DRAW_INDEXED references a vertex index exceeding bound vertex buffer capacity (${String(minVbVerts)} vertices)`,
+          };
+        }
+        if (vertCheck === "unknown") {
+          return {
+            ok: false,
+            code: "gpu-index-data-unavailable",
+            offset: pos,
+            message: `DRAW_INDEXED cannot verify index buffer ${String(boundIb.resId)} without backing data or full stream upload coverage`,
+          };
         }
       }
       drawCount += 1;
