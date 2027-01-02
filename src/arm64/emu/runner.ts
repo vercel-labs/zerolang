@@ -888,6 +888,11 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     trace,
     wallUs: Math.max(0, nowUs() - startUs),
   };
+  if (outcome === "returned") {
+    const finalRegs = cpu.snapshotRegisters();
+    finalRegs["x0"] = formatHex64(x0Lo, x0Hi);
+    run.registers = finalRegs;
+  }
   if (opts.readVecs === true && outcome === "returned") {
     const vectors: string[] = [];
     for (let vi = 0; vi < 32; vi++) {
