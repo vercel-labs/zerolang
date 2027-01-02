@@ -534,6 +534,25 @@
   color: var(--ds-background-100);
 }
 
+.catalog {
+  align-items: start;
+  scroll-margin-top: 72px;
+}
+.catalogCopy {
+  grid-column: 1/6;
+  margin-right: 24px;
+}
+.catalogCopy p {
+  margin-top: 24px;
+  max-width: 50ch;
+}
+.catalogPanel {
+  grid-column: 7/-1;
+  border: var(--rule);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--ds-background-100);
+}
 .start {
   row-gap: 48px;
 }
@@ -606,9 +625,11 @@
     display: none;
   }
   .reviewHead,
-  .behavior {
+  .behavior,
+  .catalogCopy {
     margin-right: 0;
   }
+  .catalogPanel,
   .sample {
     grid-column: 7/-1;
   }
@@ -725,8 +746,12 @@
   .patchBody {
     padding-block: 8px;
   }
-  .proofs {
+  .proofs,
+  .catalog {
     gap: 40px;
+  }
+  .catalogCopy p {
+    margin-top: 16px;
   }
   .chart {
     margin-inline: auto;

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { getCatalogStats } from "@/lib/catalog";
+import { CatalogSample } from "./catalog/preview";
 import { config } from "@/lib/geistdocs/config";
 import { getLocalizedPath } from "@/lib/geistdocs/public-path";
 import { versionedOgImage } from "@/lib/og-version";
@@ -43,7 +45,7 @@ export const generateMetadata = async ({
 export default async function HomePage({ params }: PageProps<"/[lang]">) {
   const { lang } = await params;
   const path = (href: string) => getLocalizedPath(lang, href);
-
+  const catalog = getCatalogStats();
   return (
     <>
       <Hero />
@@ -124,6 +126,7 @@ export default async function HomePage({ params }: PageProps<"/[lang]">) {
           </div>
         </figure>
       </section>
+      <CatalogSample routines={catalog.featured} href={path("/catalog")} count={catalog.totalRoutines} />
       <section className={`${s.wrap} ${s.grid} ${s.start}`}>
         <h2>Get started with zerolang.</h2>
         <ol className={s.steps}>

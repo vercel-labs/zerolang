@@ -885,6 +885,42 @@ $ echo $?
 stops, the check exits 1 with the decoder's code. It cannot report on lines it never reached. A missing `--file`,
 an unreadable path, or a `--base` that is not a number is a usage error at exit 2.
 
+## `zero disassemble`
+
+Read-only disassembly for raw hex bytes, a framed `.hex` source file, a function symbol inside an
+ELF64, PE/COFF, or Mach-O binary, or a WebAssembly module. Every native decode runs through the
+primary decoder and the cross-check decoder and fails closed on any disagreement. It writes no
+bytes.
+
+### `disassemble` flags
+
+Pass exactly one input selector (`--hex`, `--file`, `--elf`, `--pe`, `--macho`, or `--wasm`).
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--hex "<hex>"` | one input selector | Raw machine-code bytes as hex pairs |
+| `--file <path>` | one input selector | Framed `.hex` source file |
+| `--elf <path>` | one input selector | ELF64 binary (requires `--symbol`) |
+| `--pe <path>` | one input selector | PE/COFF binary (requires `--symbol`) |
+| `--macho <path>` | one input selector | Mach-O binary (requires `--symbol`, optional `--arch` for universal binaries) |
+| `--wasm <path>` | one input selector | Binary `.wasm` module (optional `--func <name\|index>` to select one function) |
+| `--symbol <name>` | with `--elf`, `--pe`, or `--macho` | Function symbol name to extract and disassemble |
+| `--symbol-va <int\|0xhex>` | no | Disambiguate a duplicate symbol name inside `--elf`, `--pe`, or `--macho` |
+| `--target <id>` | no | Target architecture (`linux-x86_64`, `linux-aarch64`, or WebAssembly targets). Auto-detected from binary headers when omitted |
+| `--base <n>` | no | Starting address in decimal or `0x` hex, used to rebase instruction addresses and branch targets |
+| `--wasm-features <list>` | no | Comma-separated WebAssembly feature flags when decoding `--wasm` or WebAssembly `.hex` files |
+| `--raw` | no | Print plain-text disassembly (`0x<addr>: <bytes> <instruction>`) instead of JSON |
+| `--compact`, `--no-compact` | no | Emit single-line or pretty-printed JSON |
+| `--json` | no | Accepted. JSON is the default when `--raw` is omitted |
+
+### `disassemble` output
+
+On success, the command exits 0 with `ok: true`, `code: "disassembled"`, `target`, `base`,
+`bytes`, `sha256`, `count`, and an `instructions` array where each entry holds `offset`, `address`,
+`length`, `bytesHex`, `mnemonic`, `operands`, and `text`. Binary symbol disassemblies also attach
+`elf_symbol`, `pe_symbol`, or `macho_symbol`. A decode failure, cross-check disagreement, or
+missing symbol exits 1, and missing or conflicting flags exit 2.
+
 ## `zero offset propose`
 
 Reports the bytes a length-changing replacement breaks. `zero edit` replaces bytes with the same
