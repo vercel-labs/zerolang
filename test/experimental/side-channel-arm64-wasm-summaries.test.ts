@@ -2287,3 +2287,183 @@ test("Wasm interprocedural CT summary pins transitive callee closure, not only i
   assert.equal(rBad.ok, false, "mutating transitive callee leaf must invalidate mid's summary");
   if (!rBad.ok) assert.equal(rBad.code, "ct-callee-unverified");
 });
+
+test("Wasm callee precondition let-DAG keeps sharing and fails closed within bounded work budget", () => {
+  const mod = buildMultiFuncWasm({
+    types: [
+      { params: [0x7f, 0x7f], results: [0x7f] }, // (buf, flag) -> i32
+      { params: [0x7f], results: [0x7f] },       // (buf) -> i32
+    ],
+    funcTypes: [0, 0, 1],
+    exports: [
+      { name: "wipe_fn", funcIdx: 0 },
+      { name: "call_param", funcIdx: 1 },
+      { name: "call_const_zero", funcIdx: 2 },
+    ],
+    bodies: [
+      // func 0: wipe_fn(buf, flag)
+      { insns: [0x20, 0x00, 0x41, 0x00, 0x41, 0x10, 0xfc, 0x0b, 0x00, 0x41, 0x00] },
+      // func 1: call_param(buf, mode): call wipe_fn(buf, mode)
+      { insns: [0x20, 0x00, 0x20, 0x01, 0x10, 0x00] },
+      // func 2: call_const_zero(buf): call wipe_fn(buf, 0)
+      { insns: [0x20, 0x00, 0x41, 0x00, 0x10, 0x00] },
+    ],
+  });
+
+  const buildDagLets = (paramName: string, levels: number) => {
+    const lets: Record<string, unknown> = { l0: { op: "param", name: paramName } };
+    for (let k = 1; k < levels; k++) {
+      const prev = "l" + String(k - 1);
+      lets["l" + String(k)] = { op: "add", a: { op: "let", name: prev }, b: { op: "let", name: prev } };
+    }
+    return lets;
+  };
+
+  // Bad case: 15-level symbolic let-DAG (depth 30 <= 32, 2^14 = 16,384 unshared tree nodes > work budget)
+  // must fail closed promptly (preserving taint) instead of expanding exponentially.
+  const dagLevels = 15;
+  const lastLet = "l" + String(dagLevels - 1);
+  const calleeDagSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "flag", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "ok", sort: "u32" }],
+      lets: buildDagLets("flag", dagLevels),
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [{ ptr: "buf", off_bytes: 0, len_bytes: 16 }] },
+      },
+      requires: [{ op: "eq", a: { op: "let", name: lastLet }, b: { op: "lit", sort: "u32", v: 0 } }],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  const callerDagSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "mode", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "ok", sort: "u32" }],
+      lets: buildDagLets("mode", dagLevels),
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [{ op: "eq", a: { op: "let", name: lastLet }, b: { op: "lit", sort: "u32", v: 0 } }],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(calleeDagSpecRes.ok && callerDagSpecRes.ok, true);
+  if (!calleeDagSpecRes.ok || !callerDagSpecRes.ok) return;
+
+  const wipeDagSummary: WasmCalleeSideChannelSummary = {
+    funcIndex: 0,
+    bodySha256: wasmFuncBodySha256(mod, "wipe_fn")!,
+    model: "wasm32-ct-v1",
+    latencyTableSha256: latencyTableWasm32Sha256("wasm32-ct-v1"),
+    transferTablesSha256: transferTablesWasm32Sha256("wasm32-ct-v1"),
+    spec: calleeDagSpecRes.spec,
+    constantTime: true,
+    secretErasure: "proved",
+    declassified: [],
+  };
+
+  const t0 = Date.now();
+  const rDagSym = verifySideChannelWasm32(
+    mod, "call_param", callerDagSpecRes.spec, null, "wasm32-ct-v1", undefined, { calleeSummaries: [wipeDagSummary] },
+  );
+  const elapsedMs = Date.now() - t0;
+  assert.equal(rDagSym.ok, false, "symbolic let-DAG exceeding work budget must fail closed and keep taint");
+  if (!rDagSym.ok) assert.equal(rDagSym.code, "ct-secret-mem-not-erased");
+  assert.ok(elapsedMs < 2000, `let-DAG check must stay bounded, took ${String(elapsedMs)} ms`);
+
+  // Good case 1: constant argument `flag = 0` folds through memoized 19-level let-DAG in O(N) steps -> PASSES!
+  const singleBufSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 }],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(singleBufSpec.ok, true);
+  if (!singleBufSpec.ok) return;
+  const rConstFold = verifySideChannelWasm32(
+    mod, "call_const_zero", singleBufSpec.spec, null, "wasm32-ct-v1", undefined, { calleeSummaries: [wipeDagSummary] },
+  );
+  assert.equal(rConstFold.ok, true, rConstFold.ok ? "" : `${rConstFold.code}: ${rConstFold.message}`);
+
+  // Good case 2: small shared let precondition within budget still proves and erases taint -> PASSES!
+  const smallCalleeSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "flag", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "ok", sort: "u32" }],
+      lets: { f: { op: "param", name: "flag" } },
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [{ ptr: "buf", off_bytes: 0, len_bytes: 16 }] },
+      },
+      requires: [
+        {
+          op: "and",
+          args: [
+            { op: "eq", a: { op: "let", name: "f" }, b: { op: "lit", sort: "u32", v: 1 } },
+            { op: "uge", a: { op: "let", name: "f" }, b: { op: "lit", sort: "u32", v: 1 } },
+          ],
+        },
+      ],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  const smallCallerSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "mode", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "ok", sort: "u32" }],
+      secrets: {
+        params: [{ name: "buf", scope: "pointee" }],
+        returns: [{ name: "ok", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [{ op: "eq", a: { op: "param", name: "mode" }, b: { op: "lit", sort: "u32", v: 1 } }],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(smallCalleeSpec.ok && smallCallerSpec.ok, true);
+  if (!smallCalleeSpec.ok || !smallCallerSpec.ok) return;
+  const rSmallOk = verifySideChannelWasm32(
+    mod,
+    "call_param",
+    smallCallerSpec.spec,
+    null,
+    "wasm32-ct-v1",
+    undefined,
+    { calleeSummaries: [{ ...wipeDagSummary, spec: smallCalleeSpec.spec }] },
+  );
+  assert.equal(rSmallOk.ok, true, rSmallOk.ok ? "" : `${rSmallOk.code}: ${rSmallOk.message}`);
+});

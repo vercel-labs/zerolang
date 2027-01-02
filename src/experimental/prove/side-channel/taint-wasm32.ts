@@ -1702,6 +1702,15 @@ function proveWasmCalleePairDisjoint(
 }
 
 const MAX_REQUIRES_EXPR_DEPTH = 32;
+const MAX_REQUIRES_WORK_NODES = 4_096;
+
+type RequiresWorkBudget = { remaining: number };
+
+function consumeRequiresWork(budget: RequiresWorkBudget): boolean {
+  if (budget.remaining <= 0) return false;
+  budget.remaining -= 1;
+  return true;
+}
 
 function u65Cmp(a: U65, b: U65): number {
   const ab = a.bit64 & 1;
@@ -1768,68 +1777,88 @@ function flipCmpOp(op: SpecCmpOp): SpecCmpOp {
   return "ule";
 }
 
+function foldIfConstExpr(expr: SpecExpr, budget: RequiresWorkBudget): SpecExpr {
+  if (expr.op === "lit") return expr;
+  const u = evalConstU65(expr, budget);
+  if (u !== null) {
+    return { op: "lit", sort: u.sort, raw: "", value: u.value, boolValue: false };
+  }
+  const b = evalConstBool(expr, budget);
+  if (b !== null) {
+    return { op: "lit", sort: "bool", raw: "", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: b };
+  }
+  return expr;
+}
+
 function inlinePureCallerExpr(
   expr: SpecExpr,
   callerSpec: RoutineSpec,
   depth: number,
   seenLets: ReadonlySet<string>,
+  letCache: Map<string, SpecExpr | null>,
+  budget: RequiresWorkBudget,
 ): SpecExpr | null {
-  if (depth > MAX_REQUIRES_EXPR_DEPTH) return null;
+  if (depth > MAX_REQUIRES_EXPR_DEPTH || !consumeRequiresWork(budget)) return null;
   if (expr.op === "lit" || expr.op === "param") return expr;
   if (expr.op === "let") {
+    if (letCache.has(expr.name)) return letCache.get(expr.name) ?? null;
     if (seenLets.has(expr.name)) return null;
     for (let i = 0; i < callerSpec.lets.length; i++) {
       const l = callerSpec.lets[i] as (typeof callerSpec.lets)[number];
       if (l.name === expr.name) {
         const nextSeen = new Set<string>(seenLets);
         nextSeen.add(expr.name);
-        return inlinePureCallerExpr(l.expr, callerSpec, depth + 1, nextSeen);
+        const resolved = inlinePureCallerExpr(l.expr, callerSpec, depth + 1, nextSeen, letCache, budget);
+        const cached = resolved === null ? null : foldIfConstExpr(resolved, budget);
+        letCache.set(expr.name, cached);
+        return cached;
       }
     }
+    letCache.set(expr.name, null);
     return null;
   }
   if (expr.op === "not") {
-    const x = inlinePureCallerExpr(expr.x, callerSpec, depth + 1, seenLets);
+    const x = inlinePureCallerExpr(expr.x, callerSpec, depth + 1, seenLets, letCache, budget);
     return x === null ? null : { op: "not", x };
   }
   if (expr.op === "and" || expr.op === "or") {
     const args: SpecExpr[] = [];
     for (let i = 0; i < expr.args.length; i++) {
-      const a = inlinePureCallerExpr(expr.args[i] as SpecExpr, callerSpec, depth + 1, seenLets);
+      const a = inlinePureCallerExpr(expr.args[i] as SpecExpr, callerSpec, depth + 1, seenLets, letCache, budget);
       if (a === null) return null;
       args.push(a);
     }
     return expr.op === "and" ? { op: "and", args } : { op: "or", args };
   }
   if (expr.op === "ite") {
-    const c = inlinePureCallerExpr(expr.cond, callerSpec, depth + 1, seenLets);
-    const t = inlinePureCallerExpr(expr.thenExpr, callerSpec, depth + 1, seenLets);
-    const e = inlinePureCallerExpr(expr.elseExpr, callerSpec, depth + 1, seenLets);
+    const c = inlinePureCallerExpr(expr.cond, callerSpec, depth + 1, seenLets, letCache, budget);
+    const t = inlinePureCallerExpr(expr.thenExpr, callerSpec, depth + 1, seenLets, letCache, budget);
+    const e = inlinePureCallerExpr(expr.elseExpr, callerSpec, depth + 1, seenLets, letCache, budget);
     if (c === null || t === null || e === null) return null;
     return { op: "ite", cond: c, thenExpr: t, elseExpr: e };
   }
   if (expr.op === "cmp") {
-    const a = inlinePureCallerExpr(expr.a, callerSpec, depth + 1, seenLets);
-    const b = inlinePureCallerExpr(expr.b, callerSpec, depth + 1, seenLets);
+    const a = inlinePureCallerExpr(expr.a, callerSpec, depth + 1, seenLets, letCache, budget);
+    const b = inlinePureCallerExpr(expr.b, callerSpec, depth + 1, seenLets, letCache, budget);
     if (a === null || b === null) return null;
     return { op: "cmp", cmpOp: expr.cmpOp, a, b };
   }
   if (expr.op === "bin") {
-    const a = inlinePureCallerExpr(expr.a, callerSpec, depth + 1, seenLets);
-    const b = inlinePureCallerExpr(expr.b, callerSpec, depth + 1, seenLets);
+    const a = inlinePureCallerExpr(expr.a, callerSpec, depth + 1, seenLets, letCache, budget);
+    const b = inlinePureCallerExpr(expr.b, callerSpec, depth + 1, seenLets, letCache, budget);
     if (a === null || b === null) return null;
     return { op: "bin", binOp: expr.binOp, a, b };
   }
   if (expr.op === "bitnot") {
-    const x = inlinePureCallerExpr(expr.x, callerSpec, depth + 1, seenLets);
+    const x = inlinePureCallerExpr(expr.x, callerSpec, depth + 1, seenLets, letCache, budget);
     return x === null ? null : { op: "bitnot", x };
   }
   if (expr.op === "zext" || expr.op === "sext") {
-    const x = inlinePureCallerExpr(expr.x, callerSpec, depth + 1, seenLets);
+    const x = inlinePureCallerExpr(expr.x, callerSpec, depth + 1, seenLets, letCache, budget);
     return x === null ? null : { op: expr.op, target: expr.target, x };
   }
   if (expr.op === "trunc") {
-    const x = inlinePureCallerExpr(expr.x, callerSpec, depth + 1, seenLets);
+    const x = inlinePureCallerExpr(expr.x, callerSpec, depth + 1, seenLets, letCache, budget);
     return x === null ? null : { op: "trunc", target: expr.target, x };
   }
   return null;
@@ -1843,8 +1872,10 @@ function substituteCalleeRequiresExpr(
   isMemory64: boolean,
   depth: number,
   seenLets: ReadonlySet<string>,
+  letCache: Map<string, SpecExpr | null>,
+  budget: RequiresWorkBudget,
 ): SpecExpr | null {
-  if (depth > MAX_REQUIRES_EXPR_DEPTH) return null;
+  if (depth > MAX_REQUIRES_EXPR_DEPTH || !consumeRequiresWork(budget)) return null;
   if (expr.op === "lit") return expr;
   if (expr.op === "param") {
     let cp: SpecParam | null = null;
@@ -1884,84 +1915,100 @@ function substituteCalleeRequiresExpr(
     return null;
   }
   if (expr.op === "let") {
+    if (letCache.has(expr.name)) return letCache.get(expr.name) ?? null;
     if (seenLets.has(expr.name)) return null;
     for (let i = 0; i < calleeSpec.lets.length; i++) {
       const l = calleeSpec.lets[i] as (typeof calleeSpec.lets)[number];
       if (l.name === expr.name) {
         const nextSeen = new Set<string>(seenLets);
         nextSeen.add(expr.name);
-        return substituteCalleeRequiresExpr(l.expr, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, nextSeen);
+        const resolved = substituteCalleeRequiresExpr(
+          l.expr,
+          calleeSpec,
+          callerSpec,
+          resolveArgProv,
+          isMemory64,
+          depth + 1,
+          nextSeen,
+          letCache,
+          budget,
+        );
+        const cached = resolved === null ? null : foldIfConstExpr(resolved, budget);
+        letCache.set(expr.name, cached);
+        return cached;
       }
     }
+    letCache.set(expr.name, null);
     return null;
   }
   if (expr.op === "not") {
-    const x = substituteCalleeRequiresExpr(expr.x, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
+    const x = substituteCalleeRequiresExpr(expr.x, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
     return x === null ? null : { op: "not", x };
   }
   if (expr.op === "and" || expr.op === "or") {
     const args: SpecExpr[] = [];
     for (let i = 0; i < expr.args.length; i++) {
-      const a = substituteCalleeRequiresExpr(expr.args[i] as SpecExpr, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
+      const a = substituteCalleeRequiresExpr(expr.args[i] as SpecExpr, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
       if (a === null) return null;
       args.push(a);
     }
     return expr.op === "and" ? { op: "and", args } : { op: "or", args };
   }
   if (expr.op === "ite") {
-    const c = substituteCalleeRequiresExpr(expr.cond, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
-    const t = substituteCalleeRequiresExpr(expr.thenExpr, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
-    const e = substituteCalleeRequiresExpr(expr.elseExpr, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
+    const c = substituteCalleeRequiresExpr(expr.cond, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
+    const t = substituteCalleeRequiresExpr(expr.thenExpr, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
+    const e = substituteCalleeRequiresExpr(expr.elseExpr, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
     if (c === null || t === null || e === null) return null;
     return { op: "ite", cond: c, thenExpr: t, elseExpr: e };
   }
   if (expr.op === "cmp") {
-    const a = substituteCalleeRequiresExpr(expr.a, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
-    const b = substituteCalleeRequiresExpr(expr.b, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
+    const a = substituteCalleeRequiresExpr(expr.a, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
+    const b = substituteCalleeRequiresExpr(expr.b, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
     if (a === null || b === null) return null;
     return { op: "cmp", cmpOp: expr.cmpOp, a, b };
   }
   if (expr.op === "bin") {
-    const a = substituteCalleeRequiresExpr(expr.a, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
-    const b = substituteCalleeRequiresExpr(expr.b, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
+    const a = substituteCalleeRequiresExpr(expr.a, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
+    const b = substituteCalleeRequiresExpr(expr.b, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
     if (a === null || b === null) return null;
     return { op: "bin", binOp: expr.binOp, a, b };
   }
   if (expr.op === "bitnot") {
-    const x = substituteCalleeRequiresExpr(expr.x, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
+    const x = substituteCalleeRequiresExpr(expr.x, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
     return x === null ? null : { op: "bitnot", x };
   }
   if (expr.op === "zext" || expr.op === "sext") {
-    const x = substituteCalleeRequiresExpr(expr.x, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
+    const x = substituteCalleeRequiresExpr(expr.x, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
     return x === null ? null : { op: expr.op, target: expr.target, x };
   }
   if (expr.op === "trunc") {
-    const x = substituteCalleeRequiresExpr(expr.x, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets);
+    const x = substituteCalleeRequiresExpr(expr.x, calleeSpec, callerSpec, resolveArgProv, isMemory64, depth + 1, seenLets, letCache, budget);
     return x === null ? null : { op: "trunc", target: expr.target, x };
   }
   return null;
 }
 
-function evalConstU65(expr: SpecExpr): { value: U65; sort: SpecSort } | null {
+function evalConstU65(expr: SpecExpr, budget: RequiresWorkBudget): { value: U65; sort: SpecSort } | null {
+  if (!consumeRequiresWork(budget)) return null;
   if (expr.op === "lit") {
     const v = maskU65ForSort(expr.value.lo, expr.value.hi, expr.value.bit64, expr.sort);
     return v === null ? null : { value: v, sort: expr.sort };
   }
   if (expr.op === "zext") {
-    const inner = evalConstU65(expr.x);
+    const inner = evalConstU65(expr.x, budget);
     if (inner === null) return null;
     const v = maskU65ForSort(inner.value.lo, inner.value.hi, inner.value.bit64, expr.target);
     return v === null ? null : { value: v, sort: expr.target };
   }
   if (expr.op === "trunc") {
-    const inner = evalConstU65(expr.x);
+    const inner = evalConstU65(expr.x, budget);
     if (inner === null) return null;
     const v = maskU65ForSort(inner.value.lo, inner.value.hi, inner.value.bit64, expr.target);
     return v === null ? null : { value: v, sort: expr.target };
   }
   if (expr.op === "bin") {
-    const a = evalConstU65(expr.a);
-    const b = evalConstU65(expr.b);
+    const a = evalConstU65(expr.a, budget);
+    const b = evalConstU65(expr.b, budget);
     if (a === null || b === null || a.sort !== b.sort) return null;
     const sort = a.sort;
     if (expr.binOp === "bitand") {
@@ -2003,16 +2050,17 @@ function evalConstU65(expr: SpecExpr): { value: U65; sort: SpecSort } | null {
   return null;
 }
 
-function evalConstBool(expr: SpecExpr): boolean | null {
+function evalConstBool(expr: SpecExpr, budget: RequiresWorkBudget): boolean | null {
+  if (!consumeRequiresWork(budget)) return null;
   if (expr.op === "lit") return expr.sort === "bool" ? expr.boolValue : null;
   if (expr.op === "not") {
-    const x = evalConstBool(expr.x);
+    const x = evalConstBool(expr.x, budget);
     return x === null ? null : !x;
   }
   if (expr.op === "and") {
     let allTrue = true;
     for (let i = 0; i < expr.args.length; i++) {
-      const v = evalConstBool(expr.args[i] as SpecExpr);
+      const v = evalConstBool(expr.args[i] as SpecExpr, budget);
       if (v === false) return false;
       if (v === null) allTrue = false;
     }
@@ -2021,20 +2069,20 @@ function evalConstBool(expr: SpecExpr): boolean | null {
   if (expr.op === "or") {
     let allFalse = true;
     for (let i = 0; i < expr.args.length; i++) {
-      const v = evalConstBool(expr.args[i] as SpecExpr);
+      const v = evalConstBool(expr.args[i] as SpecExpr, budget);
       if (v === true) return true;
       if (v === null) allFalse = false;
     }
     return allFalse ? false : null;
   }
   if (expr.op === "ite") {
-    const c = evalConstBool(expr.cond);
+    const c = evalConstBool(expr.cond, budget);
     if (c === null) return null;
-    return evalConstBool(c ? expr.thenExpr : expr.elseExpr);
+    return evalConstBool(c ? expr.thenExpr : expr.elseExpr, budget);
   }
   if (expr.op === "cmp") {
-    const a = evalConstU65(expr.a);
-    const b = evalConstU65(expr.b);
+    const a = evalConstU65(expr.a, budget);
+    const b = evalConstU65(expr.b, budget);
     if (a === null || b === null) return null;
     const c = u65Cmp(a.value, b.value);
     if (expr.cmpOp === "eq") return c === 0;
@@ -2047,7 +2095,9 @@ function evalConstBool(expr: SpecExpr): boolean | null {
   return null;
 }
 
-function specExprEquals(a: SpecExpr, b: SpecExpr): boolean {
+function specExprEquals(a: SpecExpr, b: SpecExpr, budget: RequiresWorkBudget): boolean {
+  if (!consumeRequiresWork(budget)) return false;
+  if (a === b) return true;
   if (a.op !== b.op) return false;
   if (a.op === "param" && b.op === "param") return a.name === b.name;
   if (a.op === "lit" && b.op === "lit") {
@@ -2055,34 +2105,34 @@ function specExprEquals(a: SpecExpr, b: SpecExpr): boolean {
     if (a.sort === "bool") return a.boolValue === b.boolValue;
     return u65Cmp(a.value, b.value) === 0;
   }
-  if (a.op === "not" && b.op === "not") return specExprEquals(a.x, b.x);
-  if (a.op === "bitnot" && b.op === "bitnot") return specExprEquals(a.x, b.x);
+  if (a.op === "not" && b.op === "not") return specExprEquals(a.x, b.x, budget);
+  if (a.op === "bitnot" && b.op === "bitnot") return specExprEquals(a.x, b.x, budget);
   if ((a.op === "zext" && b.op === "zext") || (a.op === "sext" && b.op === "sext") || (a.op === "trunc" && b.op === "trunc")) {
-    return a.target === b.target && specExprEquals(a.x, b.x);
+    return a.target === b.target && specExprEquals(a.x, b.x, budget);
   }
   if (a.op === "cmp" && b.op === "cmp") {
-    return a.cmpOp === b.cmpOp && specExprEquals(a.a, b.a) && specExprEquals(a.b, b.b);
+    return a.cmpOp === b.cmpOp && specExprEquals(a.a, b.a, budget) && specExprEquals(a.b, b.b, budget);
   }
   if (a.op === "bin" && b.op === "bin") {
-    return a.binOp === b.binOp && specExprEquals(a.a, b.a) && specExprEquals(a.b, b.b);
+    return a.binOp === b.binOp && specExprEquals(a.a, b.a, budget) && specExprEquals(a.b, b.b, budget);
   }
   if ((a.op === "and" && b.op === "and") || (a.op === "or" && b.op === "or")) {
     if (a.args.length !== b.args.length) return false;
     for (let i = 0; i < a.args.length; i++) {
-      if (!specExprEquals(a.args[i] as SpecExpr, b.args[i] as SpecExpr)) return false;
+      if (!specExprEquals(a.args[i] as SpecExpr, b.args[i] as SpecExpr, budget)) return false;
     }
     return true;
   }
   if (a.op === "ite" && b.op === "ite") {
-    return specExprEquals(a.cond, b.cond) && specExprEquals(a.thenExpr, b.thenExpr) && specExprEquals(a.elseExpr, b.elseExpr);
+    return specExprEquals(a.cond, b.cond, budget) && specExprEquals(a.thenExpr, b.thenExpr, budget) && specExprEquals(a.elseExpr, b.elseExpr, budget);
   }
   return false;
 }
 
-function specExprEntailsAtomic(premise: SpecExpr, goal: SpecExpr): boolean {
-  if (specExprEquals(premise, goal)) return true;
+function specExprEntailsAtomic(premise: SpecExpr, goal: SpecExpr, budget: RequiresWorkBudget): boolean {
+  if (specExprEquals(premise, goal, budget)) return true;
   if (premise.op === "cmp" && goal.op === "cmp") {
-    if (flipCmpOp(premise.cmpOp) === goal.cmpOp && specExprEquals(premise.a, goal.b) && specExprEquals(premise.b, goal.a)) {
+    if (flipCmpOp(premise.cmpOp) === goal.cmpOp && specExprEquals(premise.a, goal.b, budget) && specExprEquals(premise.b, goal.a, budget)) {
       return true;
     }
   }
@@ -2091,14 +2141,16 @@ function specExprEntailsAtomic(premise: SpecExpr, goal: SpecExpr): boolean {
 
 type CallerParamInterval = { lo: U65; hi: U65; max: U65 };
 
-function flattenAndConjuncts(expr: SpecExpr, out: SpecExpr[]): void {
+function flattenAndConjuncts(expr: SpecExpr, out: SpecExpr[], budget: RequiresWorkBudget): boolean {
+  if (!consumeRequiresWork(budget)) return false;
   if (expr.op === "and") {
     for (let i = 0; i < expr.args.length; i++) {
-      flattenAndConjuncts(expr.args[i] as SpecExpr, out);
+      if (!flattenAndConjuncts(expr.args[i] as SpecExpr, out, budget)) return false;
     }
-    return;
+    return true;
   }
   out.push(expr);
+  return true;
 }
 
 function narrowIntervalFromCmp(
@@ -2138,8 +2190,9 @@ function narrowIntervalFromCmp(
 function exprInterval(
   expr: SpecExpr,
   callerBounds: ReadonlyMap<string, CallerParamInterval>,
+  budget: RequiresWorkBudget,
 ): { lo: U65; hi: U65 } | null {
-  const c = evalConstU65(expr);
+  const c = evalConstU65(expr, budget);
   if (c !== null) return { lo: c.value, hi: c.value };
   if (expr.op === "param") {
     const b = callerBounds.get(expr.name);
@@ -2153,30 +2206,35 @@ function proveCallerExpr(
   goal: SpecExpr,
   callerConjuncts: readonly SpecExpr[],
   callerBounds: ReadonlyMap<string, CallerParamInterval>,
+  budget: RequiresWorkBudget,
 ): boolean {
+  if (!consumeRequiresWork(budget)) return false;
   if (goal.op === "and") {
     for (let i = 0; i < goal.args.length; i++) {
-      if (!proveCallerExpr(goal.args[i] as SpecExpr, callerConjuncts, callerBounds)) return false;
+      if (!proveCallerExpr(goal.args[i] as SpecExpr, callerConjuncts, callerBounds, budget)) return false;
     }
     return true;
   }
   if (goal.op === "or") {
     for (let i = 0; i < goal.args.length; i++) {
-      if (proveCallerExpr(goal.args[i] as SpecExpr, callerConjuncts, callerBounds)) return true;
+      if (proveCallerExpr(goal.args[i] as SpecExpr, callerConjuncts, callerBounds, budget)) return true;
     }
     return false;
   }
-  const constVal = evalConstBool(goal);
+  const constVal = evalConstBool(goal, budget);
   if (constVal !== null) return constVal;
+  if (budget.remaining <= 0) return false;
   for (let i = 0; i < callerConjuncts.length; i++) {
-    if (specExprEntailsAtomic(callerConjuncts[i] as SpecExpr, goal)) return true;
+    if (specExprEntailsAtomic(callerConjuncts[i] as SpecExpr, goal, budget)) return true;
+    if (budget.remaining <= 0) return false;
   }
   if (goal.op === "cmp") {
     if (goal.cmpOp === "eq" || goal.cmpOp === "ule" || goal.cmpOp === "uge") {
-      if (specExprEquals(goal.a, goal.b)) return true;
+      if (specExprEquals(goal.a, goal.b, budget)) return true;
+      if (budget.remaining <= 0) return false;
     }
-    const ia = exprInterval(goal.a, callerBounds);
-    const ib = exprInterval(goal.b, callerBounds);
+    const ia = exprInterval(goal.a, callerBounds, budget);
+    const ib = exprInterval(goal.b, callerBounds, budget);
     if (ia !== null && ib !== null) {
       if (goal.cmpOp === "eq") {
         return u65Cmp(ia.lo, ia.hi) === 0 && u65Cmp(ib.lo, ib.hi) === 0 && u65Cmp(ia.lo, ib.lo) === 0;
@@ -2194,7 +2252,8 @@ function proveCallerExpr(
 /**
  * Proves that a callee specification's `requires` clauses and scalar parameter bounds hold at the
  * current call site given argument provenance and the caller's pure `requires` / parameter bounds.
- * Fails closed (`false`) whenever any precondition cannot be statically discharged.
+ * Memoizes `let` resolution to preserve DAG sharing and enforces a strict aggregate work budget,
+ * failing closed (`false`) whenever any precondition cannot be statically discharged within budget.
  */
 function proveWasmCalleeRequires(
   calleeSpec: RoutineSpec,
@@ -2212,6 +2271,10 @@ function proveWasmCalleeRequires(
   }
   if (calleeSpec.requires.length === 0 && !hasParamBounds) return true;
 
+  const budget: RequiresWorkBudget = { remaining: MAX_REQUIRES_WORK_NODES };
+  const callerLetCache = new Map<string, SpecExpr | null>();
+  const calleeLetCache = new Map<string, SpecExpr | null>();
+
   const callerBounds = new Map<string, CallerParamInterval>();
   for (let i = 0; i < callerSpec.params.length; i++) {
     const p = callerSpec.params[i] as SpecParam;
@@ -2228,17 +2291,20 @@ function proveWasmCalleeRequires(
   const callerConjuncts: SpecExpr[] = [];
   const emptySet = new Set<string>();
   for (let i = 0; i < callerSpec.requires.length; i++) {
-    const pure = inlinePureCallerExpr(callerSpec.requires[i] as SpecExpr, callerSpec, 0, emptySet);
-    if (pure !== null) flattenAndConjuncts(pure, callerConjuncts);
+    const pure = inlinePureCallerExpr(callerSpec.requires[i] as SpecExpr, callerSpec, 0, emptySet, callerLetCache, budget);
+    if (budget.remaining <= 0) return false;
+    if (pure !== null && !flattenAndConjuncts(pure, callerConjuncts, budget)) return false;
   }
   for (let i = 0; i < callerConjuncts.length; i++) {
     const c = callerConjuncts[i] as SpecExpr;
     if (c.op !== "cmp") continue;
     if (c.a.op === "param") {
-      const lit = evalConstU65(c.b);
+      const lit = evalConstU65(c.b, budget);
+      if (budget.remaining <= 0) return false;
       if (lit !== null) narrowIntervalFromCmp(callerBounds, c.a.name, c.cmpOp, lit.value);
     } else if (c.b.op === "param") {
-      const lit = evalConstU65(c.a);
+      const lit = evalConstU65(c.a, budget);
+      if (budget.remaining <= 0) return false;
       if (lit !== null) narrowIntervalFromCmp(callerBounds, c.b.name, flipCmpOp(c.cmpOp), lit.value);
     }
   }
@@ -2252,8 +2318,10 @@ function proveWasmCalleeRequires(
       isMemory64,
       0,
       emptySet,
+      calleeLetCache,
+      budget,
     );
-    if (sub === null || !proveCallerExpr(sub, callerConjuncts, callerBounds)) return false;
+    if (sub === null || !proveCallerExpr(sub, callerConjuncts, callerBounds, budget)) return false;
   }
 
   for (let i = 0; i < calleeSpec.params.length; i++) {
@@ -2266,8 +2334,8 @@ function proveWasmCalleeRequires(
         a: { op: "param", name: cp.name },
         b: { op: "lit", sort: cp.sort, raw: "", value: cp.min, boolValue: false },
       };
-      const sub = substituteCalleeRequiresExpr(minGoal, calleeSpec, callerSpec, resolveArgProv, isMemory64, 0, emptySet);
-      if (sub === null || !proveCallerExpr(sub, callerConjuncts, callerBounds)) return false;
+      const sub = substituteCalleeRequiresExpr(minGoal, calleeSpec, callerSpec, resolveArgProv, isMemory64, 0, emptySet, calleeLetCache, budget);
+      if (sub === null || !proveCallerExpr(sub, callerConjuncts, callerBounds, budget)) return false;
     }
     if (cp.max !== null) {
       const maxGoal: SpecExpr = {
@@ -2276,8 +2344,8 @@ function proveWasmCalleeRequires(
         a: { op: "param", name: cp.name },
         b: { op: "lit", sort: cp.sort, raw: "", value: cp.max, boolValue: false },
       };
-      const sub = substituteCalleeRequiresExpr(maxGoal, calleeSpec, callerSpec, resolveArgProv, isMemory64, 0, emptySet);
-      if (sub === null || !proveCallerExpr(sub, callerConjuncts, callerBounds)) return false;
+      const sub = substituteCalleeRequiresExpr(maxGoal, calleeSpec, callerSpec, resolveArgProv, isMemory64, 0, emptySet, calleeLetCache, budget);
+      if (sub === null || !proveCallerExpr(sub, callerConjuncts, callerBounds, budget)) return false;
     }
   }
 
