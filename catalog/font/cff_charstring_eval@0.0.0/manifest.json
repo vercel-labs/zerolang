@@ -456,10 +456,10 @@
         "intent.md": "sha256:7d7a945f5b8e34a792b2cd1c8594492d50cc8afc26623a43ed0064eba9a15228",
         "wasm32/code.hex": "sha256:798dd8cecfd8e9fbd71cefe9530dbe60e5d82d6ef91e57d7d8cfd3bf80f8c5c7",
         "wasm32/proof.json": "sha256:62e8561603afc05cd71beba182a4dedd6324de0fbee47af70db41be6445ca699",
-        "wasm32/spec.json": "sha256:3b74f6ca7bdc022285e51d11d33f51fa7fae70863c5f0f2802975a0a5a2e956c",
+        "wasm32/spec.json": "sha256:9dc5badedd48f2489461cabf5e99e519687fec97aa6cfa767a73ffad7ebae1ad",
         "wasm32/tests/public.json": "sha256:cbd0dd859c7d00591c17c0f1584f3040b9f89ab2ee82410c527e9eba873d0514"
       },
-      "bundle_digest": "sha256:52595bf7dd0d30b57c4c94912b2d8e69d3966095a27f0a23ca1a016c7aada5f5",
+      "bundle_digest": "sha256:036ebb07e9725b6dbcec59b4e14cf8f1c419f7b46c449f34c3352cd09d27a837",
       "tests_digest": "sha256:3bc3e9639753439f1775913059c4ca3e56543f8fa07d463e3be6d421ff82f7d4"
     }
   }
