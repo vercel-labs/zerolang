@@ -64,6 +64,7 @@ const MAX_ADDRESS_TAKEN_REFS = 32;
 const MAX_RELOC_ENTRIES = 262_144;
 const MAX_ARM64_MAPPING_SYMS_SCAN = 262_144;
 const MAX_ARM64_MAPPING_SYMS_TOTAL = 65_536;
+const MAX_ARM64_LITERAL_AUDIT_WORK = 2_000_000;
 
 export type Elf64NewSegmentLayout = {
   pageSize: number;
@@ -791,12 +792,17 @@ export function auditTargetAddressTaken(
     }
   }
 
-  // 5. In ET_EXEC fixed-address binaries, static function-pointer tables in non-executable
-  //    PT_LOAD segments (.rodata/.data) hold raw 64-bit VAs with no dynamic relocations.
+  // 5. In ET_EXEC fixed-address binaries, static function-pointer tables (including unaligned
+  //    packed struct fields) in non-executable PT_LOAD segments (.rodata/.data) hold raw 64-bit
+  //    VAs with no dynamic relocations. Scan every byte offset bounded by MAX_SIBLING_SCAN_BYTES.
   if (parsed.elfType === "ET_EXEC") {
     const ePhoffHdr = readU64SafeLE(elfBytes, 32) ?? 0;
     const ePhnumHdr = readU16LE(elfBytes, 56);
     const phtEnd = ePhoffHdr + ePhnumHdr * 56;
+    const targetLo = targetVa >>> 0;
+    const targetHi = Math.floor(targetVa / 4294967296) >>> 0;
+    const tb0 = targetLo & 0xff;
+    const tb1 = (targetLo >>> 8) & 0xff;
     let dataScanned = 0;
     for (let si = 0; si < parsed.loadSegments.length; si++) {
       const seg = parsed.loadSegments[si] as LoadSegment;
@@ -810,19 +816,24 @@ export function auditTargetAddressTaken(
           message: `ET_EXEC data-pointer audit exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes`,
         };
       }
-      for (let off = 0; off + 8 <= seg.fileSize; off += 8) {
+      for (let off = 0; off + 8 <= seg.fileSize; off++) {
         const foff = seg.fileOffset + off;
         // Skip ELF header and program header table bytes when mapped by a PF_R segment at offset 0.
         if (foff < 64 || (foff >= ePhoffHdr && foff < phtEnd)) continue;
-        const val = readU64SafeLE(elfBytes, foff);
-        if (val === targetVa) {
+        if (elfBytes[foff] !== tb0 || elfBytes[foff + 1] !== tb1) continue;
+        if (readU32LE(elfBytes, foff) === targetLo && readU32LE(elfBytes, foff + 4) === targetHi) {
+          const aligned = ((seg.vaddr + off) & 7) === 0;
           pushRef({
             kind: "abs-data-ptr",
             vaddr: formatHexVa(seg.vaddr + off),
-            detail: `ET_EXEC static 64-bit data slot holds target address ${formatHexVa(targetVa)}`,
+            detail: aligned
+              ? `ET_EXEC static 64-bit data slot holds target address ${formatHexVa(targetVa)}`
+              : `ET_EXEC unaligned static 64-bit data slot holds target address ${formatHexVa(targetVa)}`,
           });
+          if (refs.length >= MAX_ADDRESS_TAKEN_REFS) break;
         }
       }
+      if (refs.length >= MAX_ADDRESS_TAKEN_REFS) break;
     }
   }
 
@@ -1512,12 +1523,23 @@ export function enumerateDirectCallSites(
     const symEnteredLiteralData = new Uint8Array(armExecSyms.length);
     const literalDataVas = new Set<number>();
     const literalDataReaders = new Map<number, Set<number>>();
+    let literalAuditWork = 0;
+    const chargeLiteralAuditWork = (steps: number = 1): boolean => {
+      literalAuditWork += steps;
+      return literalAuditWork <= MAX_ARM64_LITERAL_AUDIT_WORK;
+    };
+    const literalAuditBudgetErr = (): { ok: false; code: string; message: string } => ({
+      ok: false,
+      code: "call-site-scan-limit",
+      message: `AArch64 literal-alias audit exceeded ${String(MAX_ARM64_LITERAL_AUDIT_WORK)} work steps`,
+    });
 
     const markDataRange = (addr: number, byteLen: number, readerPc: number): void => {
       if (byteLen <= 0 || !Number.isSafeInteger(addr) || addr < 0) return;
       const startWord = Math.floor(addr / 4) * 4;
       const endWord = Math.floor((addr + byteLen - 1) / 4) * 4;
       for (let wVa = startWord; wVa <= endWord; wVa += 4) {
+        if (!chargeLiteralAuditWork(1)) return;
         literalDataVas.add(wVa);
         let readers = literalDataReaders.get(wVa);
         if (readers === undefined) {
@@ -1528,17 +1550,52 @@ export function enumerateDirectCallSites(
       }
     };
 
+    const symPrefixMaxEnd = new Array<number>(armExecSyms.length);
+    let runningMaxEnd = 0;
     for (let i = 0; i < armExecSyms.length; i++) {
-      const nWords = Math.floor(armExecSyms[i]!.sym.size / 4);
+      const s = armExecSyms[i]!.sym;
+      const nWords = Math.floor(s.size / 4);
       visitedPerSym.push(new Uint8Array(nWords));
       ptrVisitCountPerSym.push(new Uint8Array(nWords));
+      const end = s.vaddr + s.size;
+      if (end > runningMaxEnd) runningMaxEnd = end;
+      symPrefixMaxEnd[i] = runningMaxEnd;
     }
 
+    const firstSymEndingAfter = (va: number): number => {
+      let lo = 0;
+      let hi = symPrefixMaxEnd.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if ((symPrefixMaxEnd[mid] as number) <= va) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      return lo;
+    };
+
+    const lowerBoundNum = (arr: readonly number[], target: number): number => {
+      let lo = 0;
+      let hi = arr.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if ((arr[mid] as number) < target) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      return lo;
+    };
+
     const findSymContaining = (va: number, excluded: ReadonlySet<number>): number => {
-      for (let i = 0; i < armExecSyms.length; i++) {
-        if (excluded.has(i)) continue;
+      for (let i = firstSymEndingAfter(va); i < armExecSyms.length; i++) {
+        if (!chargeLiteralAuditWork(1)) return -2;
         const s = armExecSyms[i]!.sym;
         if (va < s.vaddr) break; // armExecSyms is sorted ascending by vaddr
+        if (excluded.has(i)) continue;
         if (va < s.vaddr + s.size) return i;
       }
       return -1;
@@ -1636,6 +1693,7 @@ export function enumerateDirectCallSites(
         const foff = e.fileOffset + off;
         const w = readU32LE(elfBytes, foff);
         const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
+        if (literalAuditWork > MAX_ARM64_LITERAL_AUDIT_WORK) return literalAuditBudgetErr();
         const cls = classifyArm64Word(w, pc);
         if (cls.kind === "b" || cls.kind === "bl") {
           if (cls.target === targetVa) {
@@ -1655,6 +1713,7 @@ export function enumerateDirectCallSites(
               if (enq.ok === false) return enq;
             } else {
               const dstIdx = findSymContaining(cls.target, excludedSeedSyms);
+              if (dstIdx === -2) return literalAuditBudgetErr();
               if (dstIdx >= 0) {
                 const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false, ptrs);
                 if (enq.ok === false) return enq;
@@ -1673,6 +1732,7 @@ export function enumerateDirectCallSites(
               if (enq.ok === false) return enq;
             } else {
               const dstIdx = findSymContaining(cls.target, excludedSeedSyms);
+              if (dstIdx === -2) return literalAuditBudgetErr();
               if (dstIdx >= 0) {
                 const enq = enqueueWord(dstIdx, cls.target - armExecSyms[dstIdx]!.sym.vaddr, false, emptyPtrs);
                 if (enq.ok === false) return enq;
@@ -1710,17 +1770,24 @@ export function enumerateDirectCallSites(
       literalDataReaders.clear();
       const discBfs = runArmBfs(excludedSeedSyms, false);
       if (discBfs.ok === false) return discBfs;
+      const sortedLiteralVas = Array.from(literalDataReaders.keys()).sort((a, b) => a - b);
       let addedExcluded = false;
       for (let i = 0; i < armExecSyms.length; i++) {
+        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
         if (excludedSeedSyms.has(i)) continue;
         const s = armExecSyms[i]!.sym;
         const symLo = s.vaddr;
         const symHi = s.vaddr + s.size;
         const vis = visitedPerSym[i]!;
         let isDataAlias = literalDataVas.has(symLo) || symEnteredLiteralData[i] !== 0;
-        if (!isDataAlias) {
-          for (const [dataVa, readers] of literalDataReaders) {
-            if (dataVa < symLo || dataVa >= symHi) continue;
+        if (!isDataAlias && sortedLiteralVas.length > 0) {
+          const overlapStart = firstSymEndingAfter(symLo);
+          let litIdx = lowerBoundNum(sortedLiteralVas, symLo);
+          while (litIdx < sortedLiteralVas.length) {
+            const dataVa = sortedLiteralVas[litIdx] as number;
+            if (dataVa >= symHi) break;
+            litIdx++;
+            if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
             // If reachable control flow from this symbol's entry actually visited a discovered
             // literal-pool word, this symbol is bogus code executing into data — exclude it.
             const dataWordIdx = (dataVa - symLo) >>> 2;
@@ -1728,19 +1795,22 @@ export function enumerateDirectCallSites(
               isDataAlias = true;
               break;
             }
+            const readers = literalDataReaders.get(dataVa)!;
             let hasExternalReader = false;
             let overlapsReaderOrEnclosingSym = false;
             for (const rPc of readers) {
+              if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
               if (literalDataVas.has(rPc)) continue;
               if (rPc < symLo || rPc >= symHi) {
                 hasExternalReader = true;
-                for (let j = 0; j < armExecSyms.length; j++) {
-                  if (j === i || excludedSeedSyms.has(j)) continue;
+                for (let j = overlapStart; j < armExecSyms.length; j++) {
                   const os = armExecSyms[j]!.sym;
+                  if (os.vaddr >= symHi) break;
+                  if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+                  if (j === i || excludedSeedSyms.has(j)) continue;
                   if (
                     rPc >= os.vaddr &&
                     rPc < os.vaddr + os.size &&
-                    os.vaddr < symHi &&
                     symLo < os.vaddr + os.size
                   ) {
                     overlapsReaderOrEnclosingSym = true;
@@ -1753,10 +1823,12 @@ export function enumerateDirectCallSites(
             if (hasExternalReader && !overlapsReaderOrEnclosingSym) {
               // Also exclude an overlapping sub-symbol placed on another symbol's unvisited
               // trailing literal pool, even when the reader is in a third function.
-              for (let j = 0; j < armExecSyms.length; j++) {
-                if (j === i || excludedSeedSyms.has(j)) continue;
+              for (let j = overlapStart; j < armExecSyms.length; j++) {
                 const os = armExecSyms[j]!.sym;
-                if (os.vaddr < symLo && symLo < os.vaddr + os.size) {
+                if (os.vaddr >= symLo) break;
+                if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+                if (j === i || excludedSeedSyms.has(j)) continue;
+                if (symLo < os.vaddr + os.size) {
                   const oVis = visitedPerSym[j]!;
                   const relWordIdx = (symLo - os.vaddr) >>> 2;
                   if (relWordIdx < oVis.length && oVis[relWordIdx] === 0) {

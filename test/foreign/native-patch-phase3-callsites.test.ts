@@ -14,6 +14,7 @@ import { test } from "node:test";
 
 import { applyNativePatch, revertNativePatch } from "../../src/foreign/native-patch-apply.ts";
 import { readElf64LayoutForNewSegment } from "../../src/foreign/native-patch-callsites.ts";
+import { checkNativePatch } from "../../src/foreign/native-patch-check.ts";
 import {
   bytesToHexLower,
   computeExpectedOutputDigest,
@@ -93,7 +94,7 @@ function buildPhase3SyntheticPie(opts: {
   const codeOff = 0x1000;
   const codeLen = opts.codeBytes.length;
   const rwVa = isArm ? 0x20000 : 0x2000;
-  const rwOff = 0x2000;
+  const rwOff = codeLen <= 0x1000 ? 0x2000 : Math.ceil((codeOff + codeLen) / 0x1000) * 0x1000;
   const rwFilesz = 0x100;
   const rwMemsz = opts.bssMemsz ?? 0x4500; // `.bss` extends past rwVa + rwFilesz!
 
@@ -2000,5 +2001,102 @@ test("AArch64 call-site discovery preserves real calls in a function whose trail
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AArch64 literal-alias exclusion indexes literals in O((N+L) log L) and fails closed on work-budget overflow", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encLdrWtLit = (rt: number, deltaBytes: number): number[] =>
+    encodeArmWord((0x18000000 | ((((deltaBytes / 4) | 0) & 0x7ffff) << 5) | (rt & 31)) >>> 0);
+
+  // 1. Positive scalability: 2,000 non-overlapping functions each with its own literal pool
+  //    (4,000,000 (func, literal) pairs if unindexed) must resolve rapidly via binary search.
+  const manyCode: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: caller
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+  ];
+  const manySyms: { name: string; off: number; size: number; binding: "local" | "global" }[] = [
+    { name: "fn_target", off: 0, size: 8, binding: "local" },
+    { name: "caller", off: 8, size: 8, binding: "global" },
+  ];
+  const numLitFuncs = 2000;
+  for (let k = 0; k < numLitFuncs; k++) {
+    const off = manyCode.length;
+    manyCode.push(
+      ...encLdrWtLit(0, 8),           // ldr w0, [pc, #8] -> off + 8
+      0xc0, 0x03, 0x5f, 0xd6,         // ret
+      ...encodeArmWord(0x11223344),   // literal word
+    );
+    manySyms.push({ name: `f_${String(k)}`, off, size: 12, binding: "local" });
+  }
+  const manyElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: manyCode,
+    symbols: manySyms,
+    bssMemsz: 0x12000,
+  });
+  const rMany = checkNativePatch(manyElf, {
+    symbol: "fn_target",
+    replacementBytes: [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6],
+    placement: "new-segment",
+  });
+  assert.equal(rMany.ok, true, rMany.ok ? "" : `${rMany.code}: ${rMany.message}`);
+  if (rMany.ok) {
+    assert.equal(rMany.direct_call_sites, 1, "only caller's bl must be retargeted across 2,000 literal-pool functions");
+  }
+
+  // 2. Negative fail-closed work budget: compact ELF within MAX_SIBLING_SCAN_BYTES whose overlapping
+  //    symbols and repeated external literal readers exceed MAX_ARM64_LITERAL_AUDIT_WORK must fail
+  //    closed with `call-site-scan-limit` instead of hanging.
+  const numOverlapSyms = 1100;
+  const overlapCode: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+  ];
+  const overlapSyms: { name: string; off: number; size: number; binding: "local" | "global" }[] = [
+    { name: "fn_target", off: 0, size: 8, binding: "local" },
+  ];
+  const entriesBase = overlapCode.length; // 0x08
+  for (let k = 0; k < numOverlapSyms; k++) {
+    overlapCode.push(0xc0, 0x03, 0x5f, 0xd6); // ret at each overlapping symbol entry
+  }
+  const litOff = overlapCode.length; // shared literal word inside ALL 1,100 overlapping spans
+  overlapCode.push(...encodeArmWord(0xdeadbeef));
+  const spanEnd = overlapCode.length;
+  for (let k = 0; k < numOverlapSyms; k++) {
+    const off = entriesBase + k * 4;
+    overlapSyms.push({ name: `ov_${String(k)}`, off, size: spanEnd - off, binding: "local" });
+  }
+  // External reader function (disjoint from all ov_* spans) reading `litOff` from 6 distinct PCs
+  // so 1,100 overlapping symbols * 6 readers * ~1,100 overlap checks > MAX_ARM64_LITERAL_AUDIT_WORK.
+  const readerOff = overlapCode.length;
+  for (let r = 0; r < 6; r++) {
+    const curOff = overlapCode.length;
+    overlapCode.push(...encLdrWtLit(0, litOff - curOff));
+  }
+  overlapCode.push(...encBl(0x10000 + overlapCode.length, 0x10000), 0xc0, 0x03, 0x5f, 0xd6);
+  overlapSyms.push({ name: "ext_reader", off: readerOff, size: overlapCode.length - readerOff, binding: "global" });
+
+  const overlapElf = buildPhase3SyntheticPie({
+    machine: 183,
+    codeBytes: overlapCode,
+    symbols: overlapSyms,
+    bssMemsz: 0x12000,
+  });
+  const rBudget = checkNativePatch(overlapElf, {
+    symbol: "fn_target",
+    replacementBytes: [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6],
+    placement: "new-segment",
+  });
+  assert.equal(rBudget.ok, false, "adversarial overlapping symbol/literal fanout must fail closed on work budget");
+  if (!rBudget.ok) {
+    assert.equal(rBudget.code, "call-site-scan-limit", rBudget.message);
   }
 });
