@@ -425,7 +425,7 @@ test("zero catalog verify fails closed on every negative violation", () => {
     },
     {
       name: "external call in bundle",
-      hex: "e8 00 00 00 00 c3",
+      hex: "e8 10 00 00 00 c3",
       opts: { params: [], returns: [], clobbers: ["rax", "flags"] },
       expectedCode: "external-call-not-allowed",
     },

@@ -1,7 +1,10 @@
 /**
  * Step 10 independent proof-check helpers for `--experimental=prove`:
  *   1. `cvc5` Alethe proof generation + `carcara` independent checking (`runCvc5CarcaraCheck`,
- *      `inspectAletheProof`), failing closed on any `hole`, `trust`, `holey`, or `invalid` verdict.
+ *      `inspectAletheProof`, `verifyAletheProofBinding`, `classifyIndependentCheckVc`,
+ *      `parseCvc5ModelOutput`), supporting non-FP quantifier-free and quantified BV/AUF/AUFLIA VCs
+ *      bound to the exact original VC and failing closed on FloatingPoint, any `hole`, `trust`,
+ *      unsupported rule, `holey`, `invalid`, timeout, binding mismatch, or missing model.
  *   2. Deterministic SMT-LIB2 -> Lean 4 `Std.Tactic.BVDecide` translation and checking
  *      (`emitLeanBvDecideModule`, `runLeanBvDecideCheck`), supporting pure `QF_BV` VCs directly
  *      and `checkVcReduction`-verified quantifier-free UF/Array reductions via Lean-kernel-proved
@@ -11,12 +14,20 @@
  * `scriptc --strict` share identical behavior.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 import { removeDirRecursiveWithRetry } from "../../fs-cleanup.ts";
+import { hashBinaryFileSha256 } from "./attestation.ts";
 import { parseSmtScript, type SExpr } from "./reduction-check.ts";
+import {
+  DEFAULT_SOLVER_SEED,
+  normalizeSolverSeed,
+  resolveSolverExecutable,
+  solverSpawnEnv,
+} from "./solver.ts";
 
 export type VcFragmentKind = "pure-qfbv" | "qf-uf-array" | "quantified";
 
@@ -30,24 +41,100 @@ export type AletheProofAudit = {
   rareRewriteCount: number;
   citedRareRules: string[];
   uniqueRules: string[];
+  topLevelAssumeCount: number;
+  derivesEmptyClause: boolean;
+  unsupportedRules: string[];
+  parseOk: boolean;
 };
+
+export type IndependentVcClassification =
+  | {
+      ok: true;
+      fragment: VcFragmentKind;
+      declaredLogic: string | null;
+      assertionCount: number;
+      declaredConstCount: number;
+      hasQuantifiers: boolean;
+      hasArrays: boolean;
+      hasUninterpretedFuns: boolean;
+      hasBitVectors: boolean;
+      hasArithmetic: boolean;
+      usesFloatingPoint: boolean;
+      hasNonStandardExtensions: boolean;
+      cvc5CarcaraEligible: boolean;
+      ineligibleReason: string | null;
+      vcSha256: string;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      vcSha256: string;
+    };
+
+export type AletheProofBindingResult =
+  | {
+      ok: true;
+      topLevelAssumes: number;
+      matchedAssumes: number;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+    };
+
+export type ParsedCvc5ModelResult =
+  | {
+      ok: true;
+      modelSmt2: string;
+      definitionCount: number;
+    }
+  | {
+      ok: false;
+      code: "missing-model" | "invalid-model";
+      message: string;
+    };
 
 export type Cvc5CarcaraOptions = {
   granularity?: AletheGranularity;
   rareFile?: string | null;
   timeoutMs?: number;
+  rlimit?: number | null;
+  seed?: number;
+  /** When true (`deployed-execution`), require attested/pinned binaries and refuse workspace or unpinned PATH executables. */
+  requireTrusted?: boolean;
+  /** Optional explicit executable path for `cvc5`. */
+  cvc5Path?: string | null;
+  /** Optional explicit executable path for `carcara`. */
+  carcaraPath?: string | null;
+  /** Optional expected SHA-256 (`sha256:...` or 64-hex) for `carcara` attestation (required under `requireTrusted`). */
+  carcaraSha256?: string | null;
+  /** Expected verdict (`"unsat"` for proof replay, `"sat"` for model-checked non-vacuity/refutation). Default `"unsat"`. */
+  expectedStatus?: "unsat" | "sat";
+  /** When true and an `"unsat"` query returns `"sat"`, verify that cvc5 produces a valid counterexample model. */
+  requireModelOnSat?: boolean;
 };
 
 export type Cvc5CarcaraResult = {
   ok: boolean;
   holeFree: boolean;
-  cvc5Status: "unsat" | "sat" | "unknown" | "timeout" | "unavailable" | "error";
-  carcaraVerdict: "valid" | "holey" | "invalid" | "unavailable" | "not_run" | "error";
+  cvc5Status: "unsat" | "sat" | "unknown" | "timeout" | "unavailable" | "unsupported" | "error";
+  carcaraVerdict: "valid" | "holey" | "invalid" | "timeout" | "unavailable" | "not_run" | "error";
   solveMs: number;
   checkMs: number;
   proofBytes: number;
   audit: AletheProofAudit | null;
   detail: string;
+  fragment: VcFragmentKind | null;
+  vcSha256: string;
+  problemSha256: string;
+  proofSha256: string | null;
+  bindingVerified: boolean;
+  modelVerified?: boolean;
+  modelSmt2?: string | null;
+  cvc5BinaryPath?: string | null;
+  carcaraBinaryPath?: string | null;
 };
 
 export type LeanEmitMode = "bare" | "ackermann";
@@ -163,9 +250,382 @@ function sanitizeSmtHint(raw: string): string {
   return out.length > 0 ? out : "sym";
 }
 
+function sha256Prefixed(text: string): string {
+  return "sha256:" + createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function normalizeSha256Expectation(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase();
+  const hex = trimmed.startsWith("sha256:") ? trimmed.slice(7) : trimmed;
+  if (!/^[0-9a-f]{64}$/.test(hex)) return null;
+  return "sha256:" + hex;
+}
+
+const ALLOWED_VC_COMMANDS: ReadonlySet<string> = new Set([
+  "set-logic",
+  "set-option",
+  "declare-const",
+  "declare-fun",
+  "define-fun",
+  "assert",
+  "check-sat",
+  "exit",
+]);
+
+const FP_THEORY_ATOMS: ReadonlySet<string> = new Set([
+  "FloatingPoint",
+  "Float16",
+  "Float32",
+  "Float64",
+  "Float128",
+  "RoundingMode",
+  "RNE",
+  "RNA",
+  "RTP",
+  "RTN",
+  "RTZ",
+  "roundNearestTiesToEven",
+  "roundNearestTiesToAway",
+  "roundTowardPositive",
+  "roundTowardNegative",
+  "roundTowardZero",
+  "fp",
+  "to_fp",
+  "to_fp_unsigned",
+]);
+
+const ARITH_THEORY_ATOMS: ReadonlySet<string> = new Set([
+  "Int",
+  "Real",
+  "+",
+  "-",
+  "*",
+  "/",
+  "div",
+  "mod",
+  "abs",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "to_int",
+  "to_real",
+  "is_int",
+]);
+
+const BV_THEORY_ATOMS: ReadonlySet<string> = new Set([
+  "BitVec",
+  "concat",
+  "extract",
+  "zero_extend",
+  "sign_extend",
+  "rotate_left",
+  "rotate_right",
+  "repeat",
+]);
+
+const DISALLOWED_ALETHE_RULES: ReadonlySet<string> = new Set([
+  "oracle",
+  "sorry",
+  "admit",
+  "axiom",
+  "assume_unchecked",
+  "undef",
+  "unknown",
+]);
+
+const HEX_TO_BIN: Readonly<Record<string, string>> = {
+  "0": "0000",
+  "1": "0001",
+  "2": "0010",
+  "3": "0011",
+  "4": "0100",
+  "5": "0101",
+  "6": "0110",
+  "7": "0111",
+  "8": "1000",
+  "9": "1001",
+  a: "1010",
+  b: "1011",
+  c: "1100",
+  d: "1101",
+  e: "1110",
+  f: "1111",
+};
+
+function hexLiteralToBin(atom: string): string | null {
+  if (!/^#x[0-9a-fA-F]+$/.test(atom)) return null;
+  let out = "#b";
+  for (let i = 2; i < atom.length; i++) {
+    const bits = HEX_TO_BIN[atom.charAt(i).toLowerCase()];
+    if (bits === undefined) return null;
+    out += bits;
+  }
+  return out;
+}
+
+/** Converts an unsigned decimal numeral to a fixed-width `#b...` literal without BigInt. */
+function decimalToBinLiteral(dec: string, width: number): string | null {
+  if (!/^(?:0|[1-9][0-9]*)$/.test(dec) || !Number.isInteger(width) || width < 1 || width > 4096) {
+    return null;
+  }
+  let digits: number[] = [];
+  for (let i = 0; i < dec.length; i++) {
+    digits.push(dec.charCodeAt(i) - 48);
+  }
+  const bits: string[] = [];
+  while (digits.length > 0 && !(digits.length === 1 && digits[0] === 0)) {
+    let rem = 0;
+    const next: number[] = [];
+    for (let i = 0; i < digits.length; i++) {
+      const cur = rem * 10 + (digits[i] as number);
+      const q = Math.floor(cur / 2);
+      rem = cur % 2;
+      if (next.length > 0 || q > 0) next.push(q);
+    }
+    bits.push(rem === 1 ? "1" : "0");
+    digits = next.length > 0 ? next : [0];
+    if (bits.length > width) return null;
+  }
+  while (bits.length < width) bits.push("0");
+  bits.reverse();
+  return "#b" + bits.join("");
+}
+
+function formatReductionSExpr(expr: SExpr): string {
+  if (expr.kind === "atom") return expr.text;
+  const parts: string[] = [];
+  for (let i = 0; i < expr.items.length; i++) {
+    parts.push(formatReductionSExpr(expr.items[i]!));
+  }
+  return "(" + parts.join(" ") + ")";
+}
+
 /**
- * Inspects an Alethe proof text without external dependencies, counting total steps,
- * `:rule hole` / `:rule trust` steps, `bv_bitblast_step_*` steps, and cited RARE rules.
+ * Classifies an SMT-LIB2 verification condition directly from its parsed S-expression AST
+ * (immune to comment spoofing) and determines eligibility for non-FP `cvc5` Alethe + Carcara
+ * independent replay.
+ *
+ * Fails closed on malformed SMT-LIB2, empty assertions, disallowed stateful commands,
+ * FloatingPoint theory symbols/logics, and non-standard Z3-only extensions (`fp.to_ieee_bv`).
+ */
+export function classifyIndependentCheckVc(smt2: string): IndependentVcClassification {
+  const vcSha256 = sha256Prefixed(smt2);
+  const parsed = parseSmtScript(smt2);
+  if (parsed.ok === false) {
+    return { ok: false, code: "vc-parse-error", message: parsed.message, vcSha256 };
+  }
+  if (parsed.forms.length === 0) {
+    return { ok: false, code: "vc-empty", message: "SMT script is empty", vcSha256 };
+  }
+
+  const declaredArrayConsts = new Set<string>();
+  const declaredUfs = new Set<string>();
+  const usedAssertionAtoms = new Set<string>();
+  let declaredLogic: string | null = null;
+  let assertionCount = 0;
+  let declaredConstCount = 0;
+  let seenCheckSat = false;
+  let hasQuantifiers = false;
+  let hasArrays = false;
+  let hasUninterpretedFuns = false;
+  let hasBitVectors = false;
+  let hasArithmetic = false;
+  let usesFloatingPoint = false;
+  let hasNonStandardExtensions = false;
+
+  for (let i = 0; i < parsed.forms.length; i++) {
+    const cmd = parsed.forms[i]!;
+    if (cmd.kind !== "list" || cmd.items.length === 0 || cmd.items[0]!.kind !== "atom") {
+      return {
+        ok: false,
+        code: "vc-malformed-command",
+        message: `top-level form[${String(i)}] is not a valid SMT-LIB2 command`,
+        vcSha256,
+      };
+    }
+    const head = cmd.items[0]!.text;
+    if (!ALLOWED_VC_COMMANDS.has(head)) {
+      return {
+        ok: false,
+        code: "vc-disallowed-command",
+        message: `disallowed SMT-LIB2 command '${head}' in independent replay VC`,
+        vcSha256,
+      };
+    }
+    if (seenCheckSat && head !== "exit") {
+      return {
+        ok: false,
+        code: "vc-trailing-command",
+        message: `unexpected SMT-LIB2 command '${head}' after (check-sat)`,
+        vcSha256,
+      };
+    }
+    if (head === "check-sat") {
+      if (cmd.items.length !== 1) {
+        return { ok: false, code: "vc-malformed-command", message: "malformed (check-sat) command", vcSha256 };
+      }
+      seenCheckSat = true;
+      continue;
+    }
+    if (head === "exit") {
+      if (cmd.items.length !== 1) {
+        return { ok: false, code: "vc-malformed-command", message: "malformed (exit) command", vcSha256 };
+      }
+      continue;
+    }
+    if (head === "set-logic") {
+      if (cmd.items.length !== 2 || cmd.items[1]!.kind !== "atom") {
+        return { ok: false, code: "vc-malformed-command", message: "malformed (set-logic ...) command", vcSha256 };
+      }
+      declaredLogic = cmd.items[1]!.text;
+      if (declaredLogic.includes("FP")) {
+        usesFloatingPoint = true;
+      }
+      continue;
+    }
+    let isDeclOnly = false;
+    if (head === "declare-const") {
+      if (cmd.items.length !== 3 || cmd.items[1]!.kind !== "atom") {
+        return { ok: false, code: "vc-malformed-command", message: "malformed (declare-const ...) command", vcSha256 };
+      }
+      declaredConstCount += 1;
+      isDeclOnly = true;
+      const sortNode = cmd.items[2]!;
+      if (sortNode.kind === "list" && sortNode.items.length > 0 && sortNode.items[0]!.kind === "atom" && sortNode.items[0]!.text === "Array") {
+        declaredArrayConsts.add(cmd.items[1]!.text);
+      }
+    } else if (head === "declare-fun") {
+      if (cmd.items.length !== 4 || cmd.items[1]!.kind !== "atom" || cmd.items[2]!.kind !== "list") {
+        return { ok: false, code: "vc-malformed-command", message: "malformed (declare-fun ...) command", vcSha256 };
+      }
+      isDeclOnly = true;
+      if (cmd.items[2]!.items.length === 0) {
+        declaredConstCount += 1;
+        const retNode = cmd.items[3]!;
+        if (retNode.kind === "list" && retNode.items.length > 0 && retNode.items[0]!.kind === "atom" && retNode.items[0]!.text === "Array") {
+          declaredArrayConsts.add(cmd.items[1]!.text);
+        }
+      } else {
+        declaredUfs.add(cmd.items[1]!.text);
+      }
+    } else if (head === "assert") {
+      if (cmd.items.length !== 2) {
+        return { ok: false, code: "vc-malformed-command", message: "malformed (assert ...) command", vcSha256 };
+      }
+      assertionCount += 1;
+    }
+
+    // Walk AST of declarations and assertions to classify theories.
+    const stack: SExpr[] = [cmd];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (node.kind === "atom") {
+        const t = node.text;
+        if (t === "fp.to_ieee_bv") {
+          hasNonStandardExtensions = true;
+          usesFloatingPoint = true;
+        } else if (FP_THEORY_ATOMS.has(t) || t.startsWith("fp.")) {
+          usesFloatingPoint = true;
+        } else if (ARITH_THEORY_ATOMS.has(t)) {
+          hasArithmetic = true;
+        } else if (!isDeclOnly) {
+          usedAssertionAtoms.add(t);
+          if (t === "forall" || t === "exists") {
+            hasQuantifiers = true;
+          } else if (t === "select" || t === "store" || t === "const") {
+            hasArrays = true;
+          } else if (
+            BV_THEORY_ATOMS.has(t) ||
+            t.startsWith("bv") ||
+            t.startsWith("#x") ||
+            t.startsWith("#b")
+          ) {
+            hasBitVectors = true;
+          }
+        }
+        continue;
+      }
+      for (let j = node.items.length - 1; j >= 0; j--) {
+        stack.push(node.items[j]!);
+      }
+    }
+  }
+
+  for (const arrName of declaredArrayConsts) {
+    if (usedAssertionAtoms.has(arrName)) {
+      hasArrays = true;
+      break;
+    }
+  }
+  for (const ufName of declaredUfs) {
+    if (usedAssertionAtoms.has(ufName)) {
+      hasUninterpretedFuns = true;
+      break;
+    }
+  }
+
+  if (assertionCount === 0) {
+    return { ok: false, code: "vc-empty-assertions", message: "SMT script contains no assertions", vcSha256 };
+  }
+
+  const fragment: VcFragmentKind = hasQuantifiers
+    ? "quantified"
+    : hasArrays || hasUninterpretedFuns
+      ? "qf-uf-array"
+      : "pure-qfbv";
+
+  let ineligibleReason: string | null = null;
+  if (usesFloatingPoint) {
+    ineligibleReason =
+      "FloatingPoint VCs are unsupported for hole-free cvc5 Alethe + Carcara independent proof replay";
+  } else if (hasNonStandardExtensions) {
+    ineligibleReason =
+      "VC uses non-standard SMT-LIB2 extension (fp.to_ieee_bv) unsupported by cvc5 Alethe replay";
+  }
+
+  return {
+    ok: true,
+    fragment,
+    declaredLogic,
+    assertionCount,
+    declaredConstCount,
+    hasQuantifiers,
+    hasArrays,
+    hasUninterpretedFuns,
+    hasBitVectors,
+    hasArithmetic,
+    usesFloatingPoint,
+    hasNonStandardExtensions,
+    cvc5CarcaraEligible: ineligibleReason === null,
+    ineligibleReason,
+    vcSha256,
+  };
+}
+
+function unwrapAletheProofForms(forms: SExpr[]): SExpr[] | null {
+  if (forms.length === 0) return null;
+  if (forms.length === 1 && forms[0]!.kind === "list") {
+    const outer = forms[0]!.items;
+    if (outer.length === 0) return null;
+    if (outer[0]!.kind === "list") {
+      return outer;
+    }
+  }
+  return forms;
+}
+
+function unquoteSmtString(atomText: string): string | null {
+  if (atomText.length >= 2 && atomText.charAt(0) === '"' && atomText.charAt(atomText.length - 1) === '"') {
+    return atomText.slice(1, -1).replace(/""/g, '"');
+  }
+  return null;
+}
+
+/**
+ * Inspects an Alethe proof text via strict S-expression parsing without external dependencies,
+ * counting total steps, top-level assumes, `:rule hole` / `:rule trust*` / unsupported rules,
+ * `bv_bitblast_step_*` steps, cited RARE rules, anchor balance, and whether top-level `(cl)` is derived.
  */
 export function inspectAletheProof(proofText: string): AletheProofAudit {
   let stepCount = 0;
@@ -173,31 +633,147 @@ export function inspectAletheProof(proofText: string): AletheProofAudit {
   let trustCount = 0;
   let bvBitblastStepCount = 0;
   let rareRewriteCount = 0;
+  let topLevelAssumeCount = 0;
+  let derivesEmptyClause = false;
   const uniqueRulesSet = new Set<string>();
   const citedRareSet = new Set<string>();
+  const unsupportedRulesSet = new Set<string>();
 
-  const stepRe = /\(step\s+\S+/g;
-  while (stepRe.exec(proofText) !== null) {
-    stepCount += 1;
+  const parsed = parseSmtScript(proofText);
+  if (parsed.ok === false) {
+    return {
+      stepCount: 0,
+      holeCount: 0,
+      trustCount: 0,
+      bvBitblastStepCount: 0,
+      rareRewriteCount: 0,
+      citedRareRules: [],
+      uniqueRules: [],
+      topLevelAssumeCount: 0,
+      derivesEmptyClause: false,
+      unsupportedRules: [],
+      parseOk: false,
+    };
   }
 
-  const ruleRe = /:rule\s+([^\s)]+)/g;
-  let m: RegExpExecArray | null = ruleRe.exec(proofText);
-  while (m !== null) {
-    const rule = m[1] as string;
-    uniqueRulesSet.add(rule);
-    if (rule === "hole") holeCount += 1;
-    else if (rule === "trust") trustCount += 1;
-    else if (rule.startsWith("bv_bitblast_step_")) bvBitblastStepCount += 1;
-    else if (rule === "rare_rewrite") rareRewriteCount += 1;
-    m = ruleRe.exec(proofText);
+  const forms = unwrapAletheProofForms(parsed.forms);
+  if (forms === null) {
+    return {
+      stepCount: 0,
+      holeCount: 0,
+      trustCount: 0,
+      bvBitblastStepCount: 0,
+      rareRewriteCount: 0,
+      citedRareRules: [],
+      uniqueRules: [],
+      topLevelAssumeCount: 0,
+      derivesEmptyClause: false,
+      unsupportedRules: [],
+      parseOk: false,
+    };
   }
 
-  const rareRe = /:rule\s+rare_rewrite[\s\S]{0,64}?"([A-Za-z0-9_-]+)"/g;
-  let rm: RegExpExecArray | null = rareRe.exec(proofText);
-  while (rm !== null) {
-    citedRareSet.add(rm[1] as string);
-    rm = rareRe.exec(proofText);
+  const anchorStack: string[] = [];
+  let parseOk = true;
+
+  for (let i = 0; i < forms.length; i++) {
+    const form = forms[i]!;
+    if (form.kind !== "list" || form.items.length === 0 || form.items[0]!.kind !== "atom") {
+      parseOk = false;
+      break;
+    }
+    const head = form.items[0]!.text;
+    if (head === "define-fun") {
+      continue;
+    }
+    if (head === "assume") {
+      if (form.items.length !== 3 || form.items[1]!.kind !== "atom") {
+        parseOk = false;
+        break;
+      }
+      if (anchorStack.length === 0) {
+        topLevelAssumeCount += 1;
+      }
+      continue;
+    }
+    if (head === "anchor") {
+      let stepId: string | null = null;
+      for (let j = 1; j + 1 < form.items.length; j += 2) {
+        const k = form.items[j]!;
+        const v = form.items[j + 1]!;
+        if (k.kind === "atom" && k.text === ":step" && v.kind === "atom") {
+          stepId = v.text;
+        }
+      }
+      if (stepId === null) {
+        parseOk = false;
+        break;
+      }
+      anchorStack.push(stepId);
+      continue;
+    }
+    if (head === "step") {
+      if (form.items.length < 5 || form.items[1]!.kind !== "atom" || form.items[2]!.kind !== "list") {
+        parseOk = false;
+        break;
+      }
+      stepCount += 1;
+      const stepId = form.items[1]!.text;
+      const clause = form.items[2]!;
+      if (anchorStack.length > 0 && anchorStack[anchorStack.length - 1] === stepId) {
+        anchorStack.pop();
+      }
+      if (
+        anchorStack.length === 0 &&
+        clause.items.length === 1 &&
+        clause.items[0]!.kind === "atom" &&
+        clause.items[0]!.text === "cl"
+      ) {
+        derivesEmptyClause = true;
+      }
+
+      let foundRule: string | null = null;
+      let argsList: SExpr[] | null = null;
+      for (let j = 3; j + 1 < form.items.length; j += 2) {
+        const k = form.items[j]!;
+        const v = form.items[j + 1]!;
+        if (k.kind !== "atom") continue;
+        if (k.text === ":rule" && v.kind === "atom") {
+          foundRule = v.text;
+        } else if (k.text === ":args" && v.kind === "list") {
+          argsList = v.items;
+        }
+      }
+      if (foundRule === null || foundRule.length === 0) {
+        parseOk = false;
+        break;
+      }
+      uniqueRulesSet.add(foundRule);
+      if (foundRule === "hole") {
+        holeCount += 1;
+      } else if (foundRule === "trust" || foundRule.startsWith("trust_")) {
+        trustCount += 1;
+      } else if (DISALLOWED_ALETHE_RULES.has(foundRule) || foundRule.startsWith("oracle_")) {
+        unsupportedRulesSet.add(foundRule);
+      } else if (foundRule.startsWith("bv_bitblast_step_")) {
+        bvBitblastStepCount += 1;
+      } else if (foundRule === "rare_rewrite") {
+        rareRewriteCount += 1;
+        if (argsList !== null && argsList.length > 0 && argsList[0]!.kind === "atom") {
+          const ruleName = unquoteSmtString(argsList[0]!.text);
+          if (ruleName !== null && /^[A-Za-z0-9_-]+$/.test(ruleName)) {
+            citedRareSet.add(ruleName);
+          }
+        }
+      }
+      continue;
+    }
+    parseOk = false;
+    break;
+  }
+
+  if (anchorStack.length !== 0) {
+    parseOk = false;
   }
 
   return {
@@ -208,40 +784,536 @@ export function inspectAletheProof(proofText: string): AletheProofAudit {
     rareRewriteCount,
     citedRareRules: Array.from(citedRareSet).sort(),
     uniqueRules: Array.from(uniqueRulesSet).sort(),
+    topLevelAssumeCount,
+    derivesEmptyClause,
+    unsupportedRules: Array.from(unsupportedRulesSet).sort(),
+    parseOk,
   };
+}
+
+const MAX_NORMALIZE_DEPTH = 256;
+const MAX_NORMALIZE_NODES = 65_536;
+const MAX_NORMALIZE_CHARS = 1_048_576;
+const MAX_NAMED_TERMS_TOTAL_CHARS = 4 * 1024 * 1024;
+const MAX_NAMED_TERMS_COUNT = 65_536;
+
+type NormalizeBudget = {
+  remainingNodes: number;
+  remainingChars: number;
+  exceeded: boolean;
+};
+
+type NamedTermsState = {
+  terms: Map<string, string>;
+  totalChars: number;
+};
+
+function createNormalizeBudget(): NormalizeBudget {
+  return {
+    remainingNodes: MAX_NORMALIZE_NODES,
+    remainingChars: MAX_NORMALIZE_CHARS,
+    exceeded: false,
+  };
+}
+
+function chargeNormalizeChars(budget: NormalizeBudget, count: number): boolean {
+  if (budget.exceeded) return false;
+  if (count < 0 || count > budget.remainingChars) {
+    budget.remainingChars = 0;
+    budget.exceeded = true;
+    return false;
+  }
+  budget.remainingChars -= count;
+  return true;
+}
+
+function formatReductionSExprBounded(expr: SExpr, budget: NormalizeBudget, depth: number): string {
+  if (budget.exceeded || depth > MAX_NORMALIZE_DEPTH || budget.remainingNodes <= 0) {
+    budget.exceeded = true;
+    return "";
+  }
+  budget.remainingNodes -= 1;
+  if (expr.kind === "atom") {
+    if (!chargeNormalizeChars(budget, expr.text.length)) return "";
+    return expr.text;
+  }
+  if (expr.items.length === 0) {
+    if (!chargeNormalizeChars(budget, 2)) return "";
+    return "()";
+  }
+  const sepChars = 2 + (expr.items.length > 1 ? expr.items.length - 1 : 0);
+  if (!chargeNormalizeChars(budget, sepChars)) return "";
+  const parts: string[] = [];
+  for (let i = 0; i < expr.items.length; i++) {
+    const child = expr.items[i];
+    if (child === undefined) continue;
+    parts.push(formatReductionSExprBounded(child, budget, depth + 1));
+    if (budget.exceeded) return "";
+  }
+  return "(" + parts.join(" ") + ")";
+}
+
+function normalizeAletheToString(
+  expr: SExpr,
+  namedState: NamedTermsState | null,
+  letEnv: ReadonlyMap<string, string>,
+  expandLets: boolean,
+  budget: NormalizeBudget,
+  depth: number,
+): string {
+  if (budget.exceeded || depth > MAX_NORMALIZE_DEPTH || budget.remainingNodes <= 0) {
+    budget.exceeded = true;
+    return "";
+  }
+  budget.remainingNodes -= 1;
+  if (expr.kind === "atom") {
+    const letVal = letEnv.get(expr.text);
+    if (letVal !== undefined) {
+      if (!chargeNormalizeChars(budget, letVal.length)) return "";
+      return letVal;
+    }
+    if (namedState !== null && expr.text.startsWith("@")) {
+      const def = namedState.terms.get(expr.text);
+      if (def !== undefined) {
+        if (!chargeNormalizeChars(budget, def.length)) return "";
+        return def;
+      }
+    }
+    if (expr.text.startsWith("#x")) {
+      const bin = hexLiteralToBin(expr.text);
+      if (bin !== null) {
+        if (!chargeNormalizeChars(budget, bin.length)) return "";
+        return bin;
+      }
+    }
+    if (!chargeNormalizeChars(budget, expr.text.length)) return "";
+    return expr.text;
+  }
+
+  if (expr.items.length === 0) {
+    if (!chargeNormalizeChars(budget, 2)) return "";
+    return "()";
+  }
+  const head = expr.items[0];
+  if (head === undefined) {
+    if (!chargeNormalizeChars(budget, 2)) return "";
+    return "()";
+  }
+
+  // Normalize `(_ bv<N> <W>)` to canonical `#b...`.
+  if (head.kind === "atom" && head.text === "_" && expr.items.length === 3) {
+    const bvAtom = expr.items[1];
+    const wAtom = expr.items[2];
+    if (
+      bvAtom !== undefined &&
+      wAtom !== undefined &&
+      bvAtom.kind === "atom" &&
+      wAtom.kind === "atom" &&
+      /^bv(?:0|[1-9][0-9]*)$/.test(bvAtom.text) &&
+      /^[1-9][0-9]*$/.test(wAtom.text)
+    ) {
+      const bin = decimalToBinLiteral(bvAtom.text.slice(2), Number(wAtom.text));
+      if (bin !== null) {
+        if (!chargeNormalizeChars(budget, bin.length)) return "";
+        return bin;
+      }
+    }
+  }
+
+  // Strip `(! <term> :named @p_N ...)` annotations and record `@p_N` DAG terms under cumulative size cap.
+  if (head.kind === "atom" && head.text === "!" && expr.items.length >= 2) {
+    const innerArg = expr.items[1];
+    if (innerArg === undefined) {
+      if (!chargeNormalizeChars(budget, 2)) return "";
+      return "()";
+    }
+    const inner = normalizeAletheToString(innerArg, namedState, letEnv, expandLets, budget, depth + 1);
+    if (budget.exceeded) return "";
+    if (namedState !== null) {
+      for (let j = 2; j + 1 < expr.items.length; j += 2) {
+        const k = expr.items[j];
+        const v = expr.items[j + 1];
+        if (k !== undefined && v !== undefined && k.kind === "atom" && k.text === ":named" && v.kind === "atom") {
+          const prev = namedState.terms.get(v.text);
+          const prevLen = prev !== undefined ? prev.length : 0;
+          const nextTotal = namedState.totalChars - prevLen + inner.length;
+          if (
+            (prev === undefined && namedState.terms.size >= MAX_NAMED_TERMS_COUNT) ||
+            nextTotal > MAX_NAMED_TERMS_TOTAL_CHARS
+          ) {
+            budget.exceeded = true;
+            return "";
+          }
+          namedState.terms.set(v.text, inner);
+          namedState.totalChars = nextTotal;
+        }
+      }
+    }
+    return inner;
+  }
+
+  // Capture-avoiding `(let ((v e) ...) body)` expansion when matching cvc5's parsed assumptions.
+  if (expandLets && head.kind === "atom" && head.text === "let" && expr.items.length === 3) {
+    const bindList = expr.items[1];
+    const bodyArg = expr.items[2];
+    if (bindList !== undefined && bodyArg !== undefined && bindList.kind === "list") {
+      const nextEnv = new Map(letEnv);
+      for (let j = 0; j < bindList.items.length; j++) {
+        const b = bindList.items[j];
+        if (b !== undefined && b.kind === "list" && b.items.length === 2) {
+          const bName = b.items[0];
+          const bVal = b.items[1];
+          if (bName !== undefined && bVal !== undefined && bName.kind === "atom") {
+            const val = normalizeAletheToString(bVal, namedState, letEnv, expandLets, budget, depth + 1);
+            if (budget.exceeded) return "";
+            nextEnv.set(bName.text, val);
+          }
+        }
+      }
+      return normalizeAletheToString(bodyArg, namedState, nextEnv, expandLets, budget, depth + 1);
+    }
+  }
+
+  // Respect quantifier/lambda variable shadowing when expanding outer `let` bindings.
+  if (
+    head.kind === "atom" &&
+    (head.text === "forall" || head.text === "exists" || head.text === "lambda") &&
+    expr.items.length === 3
+  ) {
+    const bindList = expr.items[1];
+    const bodyArg = expr.items[2];
+    if (bindList !== undefined && bodyArg !== undefined && bindList.kind === "list") {
+      const nextEnv = new Map(letEnv);
+      for (let j = 0; j < bindList.items.length; j++) {
+        const b = bindList.items[j];
+        if (b !== undefined && b.kind === "list" && b.items.length === 2) {
+          const bName = b.items[0];
+          if (bName !== undefined && bName.kind === "atom") {
+            nextEnv.delete(bName.text);
+          }
+        }
+      }
+      const bindStr = formatReductionSExprBounded(bindList, budget, depth + 1);
+      if (budget.exceeded) return "";
+      const normBody = normalizeAletheToString(bodyArg, namedState, nextEnv, expandLets, budget, depth + 1);
+      if (budget.exceeded) return "";
+      if (!chargeNormalizeChars(budget, head.text.length + 4)) return "";
+      return `(${head.text} ${bindStr} ${normBody})`;
+    }
+  }
+
+  const sepChars = 2 + (expr.items.length > 1 ? expr.items.length - 1 : 0);
+  if (!chargeNormalizeChars(budget, sepChars)) return "";
+  const outItems: string[] = [];
+  for (let i = 0; i < expr.items.length; i++) {
+    const child = expr.items[i];
+    if (child === undefined) continue;
+    outItems.push(normalizeAletheToString(child, namedState, letEnv, expandLets, budget, depth + 1));
+    if (budget.exceeded) return "";
+  }
+  return "(" + outItems.join(" ") + ")";
+}
+
+/**
+ * Verifies that an Alethe proof is strictly bound to the exact original VC:
+ *  - Every top-level `(assume <id> <formula>)` matches an `(assert ...)` or `(define-fun ...)`
+ *    equation from `vcSmt2` (after stripping `:named @p_N` DAG wrappers and normalizing BV literals).
+ *  - Every `(anchor ...)` subproof is balanced and closed.
+ *  - A top-level empty clause `(cl)` is derived.
+ *
+ * Fails closed on any unverified assumption, malformed proof, unclosed anchor, missing `(cl)`,
+ * or expanded-size normalization budget overflow (preventing exponential `let`/`:named` blowup).
+ */
+export function verifyAletheProofBinding(vcSmt2: string, proofText: string): AletheProofBindingResult {
+  const vcParsed = parseSmtScript(vcSmt2);
+  if (vcParsed.ok === false) {
+    return { ok: false, code: "binding-vc-parse", message: vcParsed.message };
+  }
+  const prfParsed = parseSmtScript(proofText);
+  if (prfParsed.ok === false) {
+    return { ok: false, code: "binding-proof-parse", message: prfParsed.message };
+  }
+  const prfForms = unwrapAletheProofForms(prfParsed.forms);
+  if (prfForms === null) {
+    return { ok: false, code: "binding-proof-empty", message: "Alethe proof is empty" };
+  }
+
+  const vcAllowedAssumes = new Set<string>();
+  const emptyEnv = new Map<string, string>();
+  for (let i = 0; i < vcParsed.forms.length; i++) {
+    const cmd = vcParsed.forms[i]!;
+    if (cmd.kind !== "list" || cmd.items.length === 0 || cmd.items[0]!.kind !== "atom") continue;
+    const head = cmd.items[0]!.text;
+    if (head === "assert" && cmd.items.length === 2) {
+      const assertBody = cmd.items[1];
+      if (assertBody === undefined) continue;
+      const bRaw = createNormalizeBudget();
+      const rawNorm = normalizeAletheToString(assertBody, null, emptyEnv, false, bRaw, 0);
+      if (bRaw.exceeded) {
+        return { ok: false, code: "binding-budget", message: "VC assertion exceeded normalization budget" };
+      }
+      vcAllowedAssumes.add(rawNorm);
+
+      const bExp = createNormalizeBudget();
+      const expNorm = normalizeAletheToString(assertBody, null, emptyEnv, true, bExp, 0);
+      if (bExp.exceeded) {
+        return { ok: false, code: "binding-budget", message: "VC assertion let-expansion exceeded normalization budget" };
+      }
+      vcAllowedAssumes.add(expNorm);
+    } else if (
+      head === "define-fun" &&
+      cmd.items.length === 5 &&
+      cmd.items[1]!.kind === "atom" &&
+      cmd.items[2]!.kind === "list"
+    ) {
+      const fnName = cmd.items[1]!;
+      const params = cmd.items[2]!;
+      const defBody = cmd.items[4];
+      if (defBody === undefined) continue;
+      const bBody = createNormalizeBudget();
+      const paramsStr = params.items.length === 0 ? "" : formatReductionSExprBounded(params, bBody, 0);
+      const bodyNorm = normalizeAletheToString(defBody, null, emptyEnv, true, bBody, 0);
+      if (bBody.exceeded) {
+        return { ok: false, code: "binding-budget", message: "VC define-fun body exceeded normalization budget" };
+      }
+      const rhs = params.items.length === 0 ? bodyNorm : `(lambda ${paramsStr} ${bodyNorm})`;
+      vcAllowedAssumes.add(`(= ${fnName.text} ${rhs})`);
+    }
+  }
+
+  if (vcAllowedAssumes.size === 0) {
+    return { ok: false, code: "binding-vc-empty", message: "original VC has no assertions to bind" };
+  }
+
+  const namedState: NamedTermsState = { terms: new Map<string, string>(), totalChars: 0 };
+  const anchorStack: string[] = [];
+  let topLevelAssumes = 0;
+  let matchedAssumes = 0;
+  let derivesEmptyClause = false;
+
+  for (let i = 0; i < prfForms.length; i++) {
+    const form = prfForms[i]!;
+    if (form.kind !== "list" || form.items.length === 0 || form.items[0]!.kind !== "atom") {
+      return { ok: false, code: "binding-proof-malformed", message: `malformed proof form[${String(i)}]` };
+    }
+    const head = form.items[0]!.text;
+    if (head === "define-fun") continue;
+    if (head === "anchor") {
+      let stepId: string | null = null;
+      for (let j = 1; j + 1 < form.items.length; j += 2) {
+        const k = form.items[j]!;
+        const v = form.items[j + 1]!;
+        if (k.kind === "atom" && k.text === ":step" && v.kind === "atom") {
+          stepId = v.text;
+        }
+      }
+      if (stepId === null) {
+        return { ok: false, code: "binding-proof-malformed", message: "anchor step missing :step id" };
+      }
+      anchorStack.push(stepId);
+      continue;
+    }
+    if (head === "assume") {
+      if (form.items.length !== 3 || form.items[1]!.kind !== "atom") {
+        return { ok: false, code: "binding-proof-malformed", message: "malformed assume step in Alethe proof" };
+      }
+      const assumeBody = form.items[2];
+      if (assumeBody === undefined) {
+        return { ok: false, code: "binding-proof-malformed", message: "malformed assume body in Alethe proof" };
+      }
+      const b = createNormalizeBudget();
+      const key = normalizeAletheToString(assumeBody, namedState, emptyEnv, true, b, 0);
+      if (b.exceeded) {
+        return { ok: false, code: "binding-budget", message: "Alethe assume formula exceeded normalization budget" };
+      }
+      if (anchorStack.length === 0) {
+        topLevelAssumes += 1;
+        if (!vcAllowedAssumes.has(key)) {
+          return {
+            ok: false,
+            code: "binding-assume-mismatch",
+            message: `Alethe proof top-level assume '${form.items[1]!.text}' is not in the original VC`,
+          };
+        }
+        matchedAssumes += 1;
+      }
+      continue;
+    }
+    if (head === "step") {
+      if (form.items.length < 5 || form.items[1]!.kind !== "atom" || form.items[2]!.kind !== "list") {
+        return { ok: false, code: "binding-proof-malformed", message: "malformed step in Alethe proof" };
+      }
+      const stepId = form.items[1]!.text;
+      const clause = form.items[2]!;
+      if (anchorStack.length > 0 && anchorStack[anchorStack.length - 1] === stepId) {
+        anchorStack.pop();
+      }
+      if (
+        anchorStack.length === 0 &&
+        clause.items.length === 1 &&
+        clause.items[0]!.kind === "atom" &&
+        clause.items[0]!.text === "cl"
+      ) {
+        derivesEmptyClause = true;
+      }
+      // Record any `:named @p_N` subterms introduced inside steps so later steps/assumes resolve them.
+      const b = createNormalizeBudget();
+      normalizeAletheToString(clause, namedState, emptyEnv, false, b, 0);
+      if (b.exceeded) {
+        return { ok: false, code: "binding-budget", message: "Alethe step clause exceeded normalization budget" };
+      }
+      continue;
+    }
+    return { ok: false, code: "binding-proof-malformed", message: `unexpected Alethe form '${head}'` };
+  }
+
+  if (anchorStack.length !== 0) {
+    return { ok: false, code: "binding-unclosed-anchor", message: "Alethe proof has unclosed anchor subproof" };
+  }
+  if (!derivesEmptyClause) {
+    return {
+      ok: false,
+      code: "binding-no-empty-clause",
+      message: "Alethe proof does not derive top-level empty clause (cl)",
+    };
+  }
+  return { ok: true, topLevelAssumes, matchedAssumes };
+}
+
+/**
+ * Parses and validates a `cvc5` `sat` + `(get-model)` stdout response.
+ * Fails closed when the model is missing, an `(error ...)` form, malformed, or empty when
+ * constants were declared.
+ */
+export function parseCvc5ModelOutput(
+  stdout: string,
+  requireNonEmptyModel: boolean = true,
+): ParsedCvc5ModelResult {
+  const nl = stdout.indexOf("\n");
+  const firstLine = (nl >= 0 ? stdout.slice(0, nl) : stdout).trim();
+  if (firstLine !== "sat") {
+    return { ok: false, code: "missing-model", message: `expected sat output before model; got '${firstLine}'` };
+  }
+  const rest = (nl >= 0 ? stdout.slice(nl + 1) : "").trim();
+  if (rest.length === 0) {
+    return { ok: false, code: "missing-model", message: "cvc5 returned sat with missing model" };
+  }
+  const parsed = parseSmtScript(rest);
+  if (parsed.ok === false) {
+    return { ok: false, code: "invalid-model", message: `failed to parse cvc5 model: ${parsed.message}` };
+  }
+  if (parsed.forms.length !== 1 || parsed.forms[0]!.kind !== "list") {
+    return { ok: false, code: "invalid-model", message: "cvc5 model output must be a single S-expression list" };
+  }
+  const root = parsed.forms[0]!;
+  if (root.items.length > 0 && root.items[0]!.kind === "atom" && root.items[0]!.text === "error") {
+    return { ok: false, code: "missing-model", message: `cvc5 model error: ${formatReductionSExpr(root)}` };
+  }
+
+  let defs: SExpr[] = root.items;
+  if (defs.length > 0 && defs[0]!.kind === "atom" && defs[0]!.text === "model") {
+    defs = defs.slice(1);
+  }
+  let definitionCount = 0;
+  for (let i = 0; i < defs.length; i++) {
+    const item = defs[i]!;
+    if (
+      item.kind !== "list" ||
+      item.items.length < 4 ||
+      item.items[0]!.kind !== "atom" ||
+      (item.items[0]!.text !== "define-fun" && item.items[0]!.text !== "declare-fun" && item.items[0]!.text !== "forall")
+    ) {
+      return { ok: false, code: "invalid-model", message: `unexpected entry inside cvc5 model at index ${String(i)}` };
+    }
+    if (item.items[0]!.text === "define-fun") {
+      definitionCount += 1;
+    }
+  }
+  if (requireNonEmptyModel && definitionCount === 0) {
+    return { ok: false, code: "missing-model", message: "cvc5 returned sat with empty model for declared symbols" };
+  }
+  return { ok: true, modelSmt2: rest, definitionCount };
 }
 
 /**
  * Evaluates a Carcara stdout/stderr + exit status together with the Alethe proof audit.
- * Fails closed on any `holey` or `invalid` verdict, any non-zero exit code, or any
- * `:rule hole` / `:rule trust` step in the proof.
+ * Fails closed on any `holey` or `invalid` verdict, any non-zero exit code, any parse failure,
+ * missing empty clause `(cl)`, any `:rule hole` / `:rule trust*` / unsupported rule, or
+ * `:rule rare_rewrite` without a `--rare-file`.
  */
 export function evaluateCarcaraOutput(
   exitStatus: number | null,
   stdout: string,
   stderr: string,
   audit: AletheProofAudit,
+  options: { hasRareFile?: boolean } = {},
 ): { ok: boolean; holeFree: boolean; verdict: "valid" | "holey" | "invalid" | "error"; detail: string } {
-  const lines = stdout
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-  const lastLine = lines.length > 0 ? (lines[lines.length - 1] as string) : "";
-  const errLine =
-    stderr
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.includes("error:") || l.includes("note:")) ?? "";
+  const rawOutLines = stdout.split(/\r?\n/);
+  let lastLine = "";
+  for (let i = 0; i < rawOutLines.length; i++) {
+    const t = (rawOutLines[i] ?? "").trim();
+    if (t.length > 0) lastLine = t;
+  }
+  const rawErrLines = stderr.split(/\r?\n/);
+  let errLine = "";
+  for (let i = 0; i < rawErrLines.length; i++) {
+    const t = (rawErrLines[i] ?? "").trim();
+    if (t.includes("error:") || t.includes("note:")) {
+      errLine = t;
+      break;
+    }
+  }
 
-  if (lastLine === "valid" && exitStatus === 0) {
-    if (audit.holeCount > 0 || audit.trustCount > 0) {
+  if (!audit.parseOk) {
+    return {
+      ok: false,
+      holeFree: false,
+      verdict: "invalid",
+      detail: "Alethe proof failed structural S-expression or anchor balance validation",
+    };
+  }
+  if (audit.stepCount === 0 || !audit.derivesEmptyClause) {
+    return {
+      ok: false,
+      holeFree: false,
+      verdict: "invalid",
+      detail: "Alethe proof has no steps or does not derive top-level empty clause (cl)",
+    };
+  }
+  if (audit.unsupportedRules.length > 0) {
+    return {
+      ok: false,
+      holeFree: false,
+      verdict: "invalid",
+      detail: `Alethe proof uses unsupported rule(s): ${audit.unsupportedRules.join(", ")}`,
+    };
+  }
+  if (audit.holeCount > 0 || audit.trustCount > 0) {
+    if (lastLine === "invalid" || (exitStatus !== 0 && lastLine !== "holey")) {
       return {
         ok: false,
         holeFree: false,
-        verdict: "holey",
-        detail: `proof contains ${String(audit.holeCount)} hole(s) and ${String(audit.trustCount)} trust step(s)`,
+        verdict: "invalid",
+        detail: errLine.length > 0 ? errLine : `carcara exited with status ${String(exitStatus)}`,
       };
     }
+    return {
+      ok: false,
+      holeFree: false,
+      verdict: "holey",
+      detail: `proof contains ${String(audit.holeCount)} hole(s) and ${String(audit.trustCount)} trust step(s)`,
+    };
+  }
+  if (audit.rareRewriteCount > 0 && options.hasRareFile === false) {
+    return {
+      ok: false,
+      holeFree: false,
+      verdict: "invalid",
+      detail: `Alethe proof uses ${String(audit.rareRewriteCount)} rare_rewrite step(s) without --rare-file`,
+    };
+  }
+
+  if (lastLine === "valid" && exitStatus === 0) {
     return { ok: true, holeFree: true, verdict: "valid", detail: "valid (0 holes)" };
   }
   if (lastLine === "holey") {
@@ -268,48 +1340,495 @@ export function evaluateCarcaraOutput(
   };
 }
 
+function safeRealpathLocal(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+function isInsideDirLocal(target: string, dir: string, isWin: boolean): boolean {
+  const norm = (s: string): string => {
+    const out = isWin ? s.toLowerCase().replace(/\//g, "\\") : s;
+    const sep = isWin ? "\\" : "/";
+    return out.length > 1 && out.endsWith(sep) ? out.slice(0, -1) : out;
+  };
+  const t = norm(target);
+  const d = norm(dir);
+  const sep = isWin ? "\\" : "/";
+  return t === d || t.startsWith(d + sep);
+}
+
 /**
- * Checks whether `cvc5` and `carcara` are available on PATH and prints their version lines.
+ * Resolves `carcara` to an absolute executable path strictly outside `cwd` and
+ * `ZERO_MCP_WORKSPACE_DIR`. When `requireTrusted` is true (or `expectedSha256` is supplied),
+ * verifies regular-file permissions and exact SHA-256 digest via `hashBinaryFileSha256`.
+ */
+export function resolveCarcaraExecutable(options: {
+  carcaraPath?: string | null;
+  carcaraSha256?: string | null;
+  requireTrusted?: boolean;
+} = {}): { ok: true; path: string; sha256: string | null } | { ok: false; message: string } {
+  const isWin = process.platform === "win32";
+  const cwdAbs = isWin ? process.cwd() : resolve(process.cwd());
+  const cwdReal = safeRealpathLocal(cwdAbs);
+  const exclRaw = process.env["ZERO_MCP_WORKSPACE_DIR"] ?? null;
+  const exclAbs = exclRaw !== null && exclRaw.length > 0 ? (isWin ? exclRaw : resolve(exclRaw)) : null;
+  const exclReal = exclAbs !== null ? safeRealpathLocal(exclAbs) : null;
+
+  const expectedDigest =
+    options.carcaraSha256 !== undefined && options.carcaraSha256 !== null && options.carcaraSha256.trim().length > 0
+      ? normalizeSha256Expectation(options.carcaraSha256)
+      : null;
+  if (
+    options.carcaraSha256 !== undefined &&
+    options.carcaraSha256 !== null &&
+    options.carcaraSha256.trim().length > 0 &&
+    expectedDigest === null
+  ) {
+    return { ok: false, message: "carcaraSha256 must be a 64-hex SHA-256 digest" };
+  }
+
+  if (options.requireTrusted === true && (options.carcaraPath === undefined || options.carcaraPath === null || expectedDigest === null)) {
+    return { ok: false, message: "carcara binary path and SHA-256 pin are required under requireTrusted" };
+  }
+
+  if (options.carcaraPath !== undefined && options.carcaraPath !== null && options.carcaraPath.length > 0) {
+    const abs = isAbsolute(options.carcaraPath) ? options.carcaraPath : resolve(options.carcaraPath);
+    const real = safeRealpathLocal(abs);
+    if (options.requireTrusted === true) {
+      if (
+        isInsideDirLocal(abs, cwdAbs, isWin) ||
+        isInsideDirLocal(real, cwdReal, isWin) ||
+        (exclAbs !== null && exclReal !== null && (isInsideDirLocal(abs, exclAbs, isWin) || isInsideDirLocal(real, exclReal, isWin)))
+      ) {
+        return { ok: false, message: "refusing pinned carcara binary inside workspace directory: " + abs };
+      }
+    }
+    if (expectedDigest !== null || options.requireTrusted === true) {
+      const hashed = hashBinaryFileSha256(abs);
+      if (hashed.ok === false) return { ok: false, message: hashed.message };
+      if (options.requireTrusted === true && !hashed.safeMode) {
+        return { ok: false, message: "refusing group/world-writable carcara binary: " + abs };
+      }
+      if (expectedDigest !== null && hashed.sha256 !== expectedDigest) {
+        return { ok: false, message: "carcara binary SHA-256 mismatch against expected pin" };
+      }
+      return { ok: true, path: abs, sha256: hashed.sha256 };
+    }
+    try {
+      if (!statSync(abs).isFile()) {
+        return { ok: false, message: "carcara path is not a regular file: " + abs };
+      }
+    } catch {
+      return { ok: false, message: "carcara binary not found at: " + abs };
+    }
+    return { ok: true, path: abs, sha256: null };
+  }
+
+  const pathEnv = process.env["PATH"] ?? process.env["Path"] ?? "";
+  if (pathEnv.length === 0) {
+    return { ok: false, message: "carcara is not installed on PATH" };
+  }
+  const sep = isWin ? ";" : ":";
+  const fileName = isWin ? "carcara.exe" : "carcara";
+  const entries = pathEnv.split(sep);
+  for (let i = 0; i < entries.length; i++) {
+    let dir = (entries[i] as string).trim();
+    if (isWin && dir.startsWith('"') && dir.endsWith('"') && dir.length >= 2) {
+      dir = dir.slice(1, dir.length - 1).trim();
+    }
+    if (dir.length === 0 || !isAbsolute(dir)) continue;
+    const dirReal = safeRealpathLocal(dir);
+    if (isInsideDirLocal(dir, cwdAbs, isWin) || isInsideDirLocal(dirReal, cwdReal, isWin)) continue;
+    if (exclAbs !== null && exclReal !== null && (isInsideDirLocal(dir, exclAbs, isWin) || isInsideDirLocal(dirReal, exclReal, isWin))) {
+      continue;
+    }
+    const candidate = join(dir, fileName);
+    let isFile = false;
+    try {
+      isFile = statSync(candidate).isFile();
+    } catch {
+      continue;
+    }
+    if (!isFile) continue;
+    if (expectedDigest !== null) {
+      const hashed = hashBinaryFileSha256(candidate);
+      if (hashed.ok === false) {
+        return { ok: false, message: hashed.message };
+      }
+      if (hashed.sha256 !== expectedDigest) {
+        return { ok: false, message: "carcara binary SHA-256 mismatch against expected pin" };
+      }
+      return { ok: true, path: candidate, sha256: hashed.sha256 };
+    }
+    return { ok: true, path: candidate, sha256: null };
+  }
+  return { ok: false, message: "carcara is not installed on PATH" };
+}
+
+/**
+ * Checks whether `cvc5` and `carcara` are available from safe PATH entries and prints their version lines.
  */
 export function probeCvc5AndCarcara(): {
   cvc5: string | null;
   carcara: string | null;
 } {
-  const c = spawnSync("cvc5", ["--version"], { encoding: "utf8", timeout: 5000 });
-  const k = spawnSync("carcara", ["--version"], { encoding: "utf8", timeout: 5000 });
-  const cvc5Ver = !c.error && c.status === 0 ? ((c.stdout ?? "").trim().split(/\r?\n/)[0] ?? null) : null;
-  const carcaraVer = !k.error && k.status === 0 ? ((k.stdout ?? "").trim().split(/\r?\n/)[0] ?? null) : null;
+  const cvc5Bin = resolveSolverExecutable("cvc5");
+  const carRes = resolveCarcaraExecutable();
+  let cvc5Ver: string | null = null;
+  if (cvc5Bin !== null) {
+    const c = spawnSync(cvc5Bin, ["--version"], { encoding: "utf8", timeout: 5000, env: solverSpawnEnv() });
+    if (!c.error && c.status === 0) {
+      cvc5Ver = (c.stdout ?? "").trim().split(/\r?\n/)[0] ?? null;
+    }
+  }
+  let carcaraVer: string | null = null;
+  if (carRes.ok) {
+    const k = spawnSync(carRes.path, ["--version"], { encoding: "utf8", timeout: 5000, env: solverSpawnEnv() });
+    if (!k.error && k.status === 0) {
+      carcaraVer = (k.stdout ?? "").trim().split(/\r?\n/)[0] ?? null;
+    }
+  }
   return { cvc5: cvc5Ver, carcara: carcaraVer };
 }
 
+function buildModelQueryFromOriginalVc(smt2: string, declaredLogic: string | null, hasQuantOrArith: boolean): string {
+  const parsed = parseSmtScript(smt2);
+  if (parsed.ok === false) return smt2;
+  const lines: string[] = [];
+  if (declaredLogic === null) {
+    lines.push(`(set-logic ${hasQuantOrArith ? "ALL" : "QF_AUFBV"})`);
+  }
+  let addedProduceModels = false;
+  for (let i = 0; i < parsed.forms.length; i++) {
+    const cmd = parsed.forms[i]!;
+    if (cmd.kind === "list" && cmd.items.length > 0 && cmd.items[0]!.kind === "atom") {
+      const head = cmd.items[0]!.text;
+      if (head === "check-sat" || head === "exit") continue;
+      if (
+        head === "set-option" &&
+        cmd.items.length === 3 &&
+        cmd.items[1]!.kind === "atom" &&
+        cmd.items[1]!.text === ":produce-models"
+      ) {
+        lines.push("(set-option :produce-models true)");
+        addedProduceModels = true;
+        continue;
+      }
+    }
+    lines.push(formatReductionSExpr(cmd));
+  }
+  if (!addedProduceModels) {
+    lines.splice(declaredLogic === null ? 1 : 0, 0, "(set-option :produce-models true)");
+  }
+  lines.push("(check-sat)");
+  lines.push("(get-model)");
+  return lines.join("\n") + "\n";
+}
+
 /**
- * Runs `cvc5` to generate an Alethe proof and verifies it independently with `carcara`.
- * Accepts ONLY hole-free (`valid`, 0 holes, 0 trust steps) proofs.
+ * Runs `cvc5` to generate an Alethe proof and verifies it independently with `carcara`,
+ * bound to the exact original non-FP VC (supporting quantifier-free and quantified BV/AUF/AUFLIA).
+ *
+ * Fails closed on FloatingPoint VCs, malformed scripts, any `:rule hole` / `:rule trust*` /
+ * unsupported rule, `rare_rewrite` without `--rare-file`, proof-to-VC assumption mismatch,
+ * timeout, or missing model.
  */
 export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = {}): Cvc5CarcaraResult {
   const granularity: AletheGranularity = options.granularity ?? "theory-rewrite";
   const timeoutMs = clampTimeout(options.timeoutMs);
-  const problem = smt2.includes("(set-logic ") ? smt2 : "(set-logic ALL)\n" + smt2;
+  const seed = normalizeSolverSeed(options.seed ?? DEFAULT_SOLVER_SEED);
+  const expectedStatus: "unsat" | "sat" = options.expectedStatus ?? "unsat";
+  const hasRareFile =
+    options.rareFile !== undefined && options.rareFile !== null && options.rareFile.length > 0;
+  const rlimit =
+    options.rlimit !== undefined && options.rlimit !== null && Number.isFinite(options.rlimit) && options.rlimit > 0
+      ? Math.floor(options.rlimit)
+      : null;
+
+  const classified = classifyIndependentCheckVc(smt2);
+  if (classified.ok === false) {
+    return {
+      ok: false,
+      holeFree: false,
+      cvc5Status: "error",
+      carcaraVerdict: "not_run",
+      solveMs: 0,
+      checkMs: 0,
+      proofBytes: 0,
+      audit: null,
+      detail: classified.message,
+      fragment: null,
+      vcSha256: classified.vcSha256,
+      problemSha256: classified.vcSha256,
+      proofSha256: null,
+      bindingVerified: false,
+    };
+  }
+
+  if (!classified.cvc5CarcaraEligible) {
+    return {
+      ok: false,
+      holeFree: false,
+      cvc5Status: "unsupported",
+      carcaraVerdict: "not_run",
+      solveMs: 0,
+      checkMs: 0,
+      proofBytes: 0,
+      audit: null,
+      detail: classified.ineligibleReason ?? "VC is unsupported for cvc5 Alethe + Carcara replay",
+      fragment: classified.fragment,
+      vcSha256: classified.vcSha256,
+      problemSha256: classified.vcSha256,
+      proofSha256: null,
+      bindingVerified: false,
+    };
+  }
+
+  const problem =
+    classified.declaredLogic !== null
+      ? smt2
+      : `(set-logic ${classified.hasQuantifiers || classified.hasArithmetic ? "ALL" : "QF_AUFBV"})\n${smt2}`;
+  const problemSha256 = sha256Prefixed(problem);
+
+  // Resolve cvc5 executable safely (and enforce evaluator pins under requireTrusted / deployed-execution).
+  let cvc5Bin: string | null = null;
+  if (options.cvc5Path !== undefined && options.cvc5Path !== null && options.cvc5Path.length > 0) {
+    if (options.requireTrusted === true) {
+      cvc5Bin = resolveSolverExecutable("cvc5", { requireTrusted: true });
+    } else {
+      const abs = isAbsolute(options.cvc5Path) ? options.cvc5Path : resolve(options.cvc5Path);
+      try {
+        if (statSync(abs).isFile()) cvc5Bin = abs;
+      } catch {
+        cvc5Bin = null;
+      }
+    }
+  } else {
+    cvc5Bin = resolveSolverExecutable("cvc5", { requireTrusted: options.requireTrusted === true });
+  }
+  if (cvc5Bin === null) {
+    return {
+      ok: false,
+      holeFree: false,
+      cvc5Status: "unavailable",
+      carcaraVerdict: "not_run",
+      solveMs: 0,
+      checkMs: 0,
+      proofBytes: 0,
+      audit: null,
+      detail:
+        options.requireTrusted === true
+          ? "no attested/pinned cvc5 binary available under requireTrusted"
+          : "cvc5 is not installed on PATH",
+      fragment: classified.fragment,
+      vcSha256: classified.vcSha256,
+      problemSha256,
+      proofSha256: null,
+      bindingVerified: false,
+      cvc5BinaryPath: null,
+    };
+  }
 
   const tmpDir = mkdtempSync(join(tmpdir(), "zl-cvc5-carcara-"));
   try {
     const smtPath = join(tmpDir, "vc.smt2");
     const prfPath = join(tmpDir, "vc.alethe");
+
+    // Expected SAT path (e.g., non-vacuity check): requires a valid model, failing closed on missing model.
+    if (expectedStatus === "sat") {
+      const modelProblem = buildModelQueryFromOriginalVc(
+        smt2,
+        classified.declaredLogic,
+        classified.hasQuantifiers || classified.hasArithmetic,
+      );
+      const modelProblemSha = sha256Prefixed(modelProblem);
+      writeFileSync(smtPath, modelProblem, "utf8");
+      const modelArgs: string[] = [
+        "--lang=smt2",
+        `--tlimit=${String(timeoutMs)}`,
+        `--seed=${String(seed)}`,
+        "--produce-models",
+      ];
+      if (rlimit !== null) modelArgs.push(`--rlimit=${String(rlimit)}`);
+      if (classified.hasQuantifiers) modelArgs.push("--mbqi");
+      modelArgs.push(smtPath);
+
+      const t0 = Date.now();
+      const cvc = spawnSync(cvc5Bin, modelArgs, {
+        encoding: "utf8",
+        timeout: timeoutMs + 2000,
+        maxBuffer: 16 * 1024 * 1024,
+        env: solverSpawnEnv(),
+      });
+      const solveMs = Date.now() - t0;
+
+      if (cvc.error !== undefined) {
+        const msg = String(cvc.error.message ?? cvc.error);
+        const st: Cvc5CarcaraResult["cvc5Status"] = msg.includes("ENOENT")
+          ? "unavailable"
+          : msg.includes("ETIMEDOUT")
+            ? "timeout"
+            : "error";
+        return {
+          ok: false,
+          holeFree: false,
+          cvc5Status: st,
+          carcaraVerdict: "not_run",
+          solveMs,
+          checkMs: 0,
+          proofBytes: 0,
+          audit: null,
+          detail: st === "timeout" ? `cvc5 timed out after ${String(timeoutMs)} ms` : msg,
+          fragment: classified.fragment,
+          vcSha256: classified.vcSha256,
+          problemSha256: modelProblemSha,
+          proofSha256: null,
+          bindingVerified: false,
+          modelVerified: false,
+          modelSmt2: null,
+          cvc5BinaryPath: cvc5Bin,
+        };
+      }
+
+      const out = cvc.stdout ?? "";
+      const stderr = cvc.stderr ?? "";
+      const nl = out.indexOf("\n");
+      const firstLine = (nl >= 0 ? out.slice(0, nl) : out).trim();
+      const isTimeout =
+        stderr.includes("timeout") || stderr.includes("interrupted") || stderr.includes("rlimit") || cvc.signal !== null;
+      if (cvc.signal !== null || cvc.status !== 0) {
+        const st: Cvc5CarcaraResult["cvc5Status"] = isTimeout ? "timeout" : "error";
+        const errFirst = stderr.trim().split(/\r?\n/)[0] ?? "";
+        const errDetail =
+          cvc.signal !== null
+            ? `cvc5 terminated by signal ${cvc.signal}`
+            : errFirst.length > 0
+              ? errFirst
+              : `cvc5 exited with status ${String(cvc.status)}`;
+        return {
+          ok: false,
+          holeFree: false,
+          cvc5Status: st,
+          carcaraVerdict: "not_run",
+          solveMs,
+          checkMs: 0,
+          proofBytes: 0,
+          audit: null,
+          detail: errDetail,
+          fragment: classified.fragment,
+          vcSha256: classified.vcSha256,
+          problemSha256: modelProblemSha,
+          proofSha256: null,
+          bindingVerified: false,
+          modelVerified: false,
+          modelSmt2: null,
+          cvc5BinaryPath: cvc5Bin,
+        };
+      }
+      if (firstLine !== "sat") {
+        const st: Cvc5CarcaraResult["cvc5Status"] =
+          firstLine === "unsat"
+            ? "unsat"
+            : firstLine === "unknown"
+              ? "unknown"
+              : isTimeout
+                ? "timeout"
+                : "error";
+        return {
+          ok: false,
+          holeFree: false,
+          cvc5Status: st,
+          carcaraVerdict: "not_run",
+          solveMs,
+          checkMs: 0,
+          proofBytes: 0,
+          audit: null,
+          detail: firstLine.length > 0 ? firstLine : (stderr.trim().split(/\r?\n/)[0] ?? `cvc5 exit ${String(cvc.status)}`),
+          fragment: classified.fragment,
+          vcSha256: classified.vcSha256,
+          problemSha256: modelProblemSha,
+          proofSha256: null,
+          bindingVerified: false,
+          modelVerified: false,
+          modelSmt2: null,
+          cvc5BinaryPath: cvc5Bin,
+        };
+      }
+
+      const parsedModel = parseCvc5ModelOutput(out, classified.declaredConstCount > 0);
+      if (parsedModel.ok === false) {
+        return {
+          ok: false,
+          holeFree: false,
+          cvc5Status: "sat",
+          carcaraVerdict: "not_run",
+          solveMs,
+          checkMs: 0,
+          proofBytes: 0,
+          audit: null,
+          detail: parsedModel.message,
+          fragment: classified.fragment,
+          vcSha256: classified.vcSha256,
+          problemSha256: modelProblemSha,
+          proofSha256: null,
+          bindingVerified: true,
+          modelVerified: false,
+          modelSmt2: null,
+          cvc5BinaryPath: cvc5Bin,
+        };
+      }
+      return {
+        ok: true,
+        holeFree: true,
+        cvc5Status: "sat",
+        carcaraVerdict: "not_run",
+        solveMs,
+        checkMs: 0,
+        proofBytes: 0,
+        audit: null,
+        detail: `sat with verified model (${String(parsedModel.definitionCount)} definition(s))`,
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256: modelProblemSha,
+        proofSha256: null,
+        bindingVerified: true,
+        modelVerified: true,
+        modelSmt2: parsedModel.modelSmt2,
+        cvc5BinaryPath: cvc5Bin,
+      };
+    }
+
+    // Expected UNSAT path: bound Alethe proof generation + structural binding + Carcara verification.
     writeFileSync(smtPath, problem, "utf8");
 
+    const cvcArgs: string[] = [
+      "--lang=smt2",
+      `--tlimit=${String(timeoutMs)}`,
+      `--seed=${String(seed)}`,
+      "--dump-proofs",
+      "--proof-format-mode=alethe",
+      "--proof-alethe-res-pivots",
+      `--proof-granularity=${granularity}`,
+    ];
+    if (rlimit !== null) {
+      cvcArgs.push(`--rlimit=${String(rlimit)}`);
+    }
+    if (classified.hasQuantifiers) {
+      cvcArgs.push("--mbqi");
+      cvcArgs.push("--proof-alethe-define-skolems");
+    }
+    cvcArgs.push(smtPath);
+
     const t0 = Date.now();
-    const cvc = spawnSync(
-      "cvc5",
-      [
-        `--tlimit=${String(timeoutMs)}`,
-        "--dump-proofs",
-        "--proof-format-mode=alethe",
-        "--proof-alethe-res-pivots",
-        `--proof-granularity=${granularity}`,
-        smtPath,
-      ],
-      { encoding: "utf8", timeout: timeoutMs + 2000, maxBuffer: 64 * 1024 * 1024 },
-    );
+    const cvc = spawnSync(cvc5Bin, cvcArgs, {
+      encoding: "utf8",
+      timeout: timeoutMs + 2000,
+      maxBuffer: 64 * 1024 * 1024,
+      env: solverSpawnEnv(),
+    });
     const solveMs = Date.now() - t0;
 
     if (cvc.error !== undefined) {
@@ -325,6 +1844,12 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
           proofBytes: 0,
           audit: null,
           detail: "cvc5 is not installed on PATH",
+          fragment: classified.fragment,
+          vcSha256: classified.vcSha256,
+          problemSha256,
+          proofSha256: null,
+          bindingVerified: false,
+          cvc5BinaryPath: cvc5Bin,
         };
       }
       if (msg.includes("ETIMEDOUT")) {
@@ -338,6 +1863,12 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
           proofBytes: 0,
           audit: null,
           detail: `cvc5 timed out after ${String(timeoutMs)} ms`,
+          fragment: classified.fragment,
+          vcSha256: classified.vcSha256,
+          problemSha256,
+          proofSha256: null,
+          bindingVerified: false,
+          cvc5BinaryPath: cvc5Bin,
         };
       }
       return {
@@ -350,6 +1881,12 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
         proofBytes: 0,
         audit: null,
         detail: msg,
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256,
+        proofSha256: null,
+        bindingVerified: false,
+        cvc5BinaryPath: cvc5Bin,
       };
     }
 
@@ -359,7 +1896,8 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
     const firstLine = (nl >= 0 ? out.slice(0, nl) : out).trim();
 
     if (firstLine !== "unsat") {
-      const isTimeout = stderr.includes("timeout") || cvc.signal !== null;
+      const isTimeout =
+        stderr.includes("timeout") || stderr.includes("interrupted") || stderr.includes("rlimit") || cvc.signal !== null;
       const st: Cvc5CarcaraResult["cvc5Status"] =
         firstLine === "sat"
           ? "sat"
@@ -368,6 +1906,23 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
             : isTimeout
               ? "timeout"
               : "error";
+
+      let modelVerified: boolean | undefined = undefined;
+      let modelSmt2: string | null | undefined = undefined;
+      let detail =
+        firstLine.length > 0 ? firstLine : (stderr.trim().split(/\r?\n/)[0] ?? `cvc5 exit ${String(cvc.status)}`);
+
+      if (st === "sat" && options.requireModelOnSat === true) {
+        const satCheck = runCvc5CarcaraCheck(smt2, {
+          ...options,
+          expectedStatus: "sat",
+          requireModelOnSat: false,
+        });
+        modelVerified = satCheck.modelVerified === true;
+        modelSmt2 = satCheck.modelSmt2 ?? null;
+        detail = modelVerified ? "sat (counterexample model verified)" : `sat (missing model: ${satCheck.detail})`;
+      }
+
       return {
         ok: false,
         holeFree: false,
@@ -377,44 +1932,190 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
         checkMs: 0,
         proofBytes: 0,
         audit: null,
-        detail: firstLine.length > 0 ? firstLine : (stderr.trim().split(/\r?\n/)[0] ?? `cvc5 exit ${String(cvc.status)}`),
+        detail,
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256,
+        proofSha256: null,
+        bindingVerified: false,
+        ...(modelVerified !== undefined ? { modelVerified } : {}),
+        ...(modelSmt2 !== undefined ? { modelSmt2 } : {}),
+        cvc5BinaryPath: cvc5Bin,
+      };
+    }
+
+    if (cvc.signal !== null || cvc.status !== 0) {
+      const isTimeout =
+        stderr.includes("timeout") || stderr.includes("interrupted") || stderr.includes("rlimit") || cvc.signal !== null;
+      const errFirst = stderr.trim().split(/\r?\n/)[0] ?? "";
+      const errDetail =
+        cvc.signal !== null
+          ? `cvc5 terminated by signal ${cvc.signal}`
+          : errFirst.length > 0
+            ? errFirst
+            : `cvc5 exited with status ${String(cvc.status)}`;
+      return {
+        ok: false,
+        holeFree: false,
+        cvc5Status: isTimeout ? "timeout" : "error",
+        carcaraVerdict: "not_run",
+        solveMs,
+        checkMs: 0,
+        proofBytes: 0,
+        audit: null,
+        detail: errDetail,
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256,
+        proofSha256: null,
+        bindingVerified: false,
+        cvc5BinaryPath: cvc5Bin,
       };
     }
 
     const proofText = nl >= 0 ? out.slice(nl + 1) : "";
+    if (proofText.trim().length === 0) {
+      return {
+        ok: false,
+        holeFree: false,
+        cvc5Status: "unsat",
+        carcaraVerdict: "invalid",
+        solveMs,
+        checkMs: 0,
+        proofBytes: 0,
+        audit: null,
+        detail: "cvc5 returned unsat with empty Alethe proof",
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256,
+        proofSha256: null,
+        bindingVerified: false,
+        cvc5BinaryPath: cvc5Bin,
+      };
+    }
+
+    const proofSha256 = sha256Prefixed(proofText);
     const audit = inspectAletheProof(proofText);
+    const binding = verifyAletheProofBinding(smt2, proofText);
+    if (binding.ok === false) {
+      return {
+        ok: false,
+        holeFree: false,
+        cvc5Status: "unsat",
+        carcaraVerdict: "invalid",
+        solveMs,
+        checkMs: 0,
+        proofBytes: proofText.length,
+        audit,
+        detail: `proof-to-VC binding failed: ${binding.message}`,
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256,
+        proofSha256,
+        bindingVerified: false,
+        cvc5BinaryPath: cvc5Bin,
+      };
+    }
+
+    const carRes = resolveCarcaraExecutable({
+      carcaraPath: options.carcaraPath,
+      carcaraSha256: options.carcaraSha256,
+      requireTrusted: options.requireTrusted,
+    });
+    if (carRes.ok === false) {
+      return {
+        ok: false,
+        holeFree: false,
+        cvc5Status: "unsat",
+        carcaraVerdict: "unavailable",
+        solveMs,
+        checkMs: 0,
+        proofBytes: proofText.length,
+        audit,
+        detail: carRes.message,
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256,
+        proofSha256,
+        bindingVerified: true,
+        cvc5BinaryPath: cvc5Bin,
+        carcaraBinaryPath: null,
+      };
+    }
+
     writeFileSync(prfPath, proofText, "utf8");
 
     const carcaraArgs: string[] = ["check"];
-    if (options.rareFile !== undefined && options.rareFile !== null && options.rareFile.length > 0) {
-      carcaraArgs.push("--rare-file", options.rareFile);
+    if (hasRareFile) {
+      carcaraArgs.push("--rare-file", options.rareFile as string);
     }
     carcaraArgs.push(prfPath, smtPath);
 
     const t1 = Date.now();
-    const car = spawnSync("carcara", carcaraArgs, {
+    const car = spawnSync(carRes.path, carcaraArgs, {
       encoding: "utf8",
       timeout: timeoutMs + 2000,
       maxBuffer: 16 * 1024 * 1024,
+      env: solverSpawnEnv(),
     });
     const checkMs = Date.now() - t1;
 
     if (car.error !== undefined) {
       const msg = String(car.error.message ?? car.error);
+      const verdict: Cvc5CarcaraResult["carcaraVerdict"] = msg.includes("ENOENT")
+        ? "unavailable"
+        : msg.includes("ETIMEDOUT")
+          ? "timeout"
+          : "error";
       return {
         ok: false,
         holeFree: false,
         cvc5Status: "unsat",
-        carcaraVerdict: msg.includes("ENOENT") ? "unavailable" : "error",
+        carcaraVerdict: verdict,
         solveMs,
         checkMs,
         proofBytes: proofText.length,
         audit,
-        detail: msg.includes("ENOENT") ? "carcara is not installed on PATH" : msg,
+        detail:
+          verdict === "unavailable"
+            ? "carcara is not installed on PATH"
+            : verdict === "timeout"
+              ? `carcara timed out after ${String(timeoutMs)} ms`
+              : msg,
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256,
+        proofSha256,
+        bindingVerified: true,
+        cvc5BinaryPath: cvc5Bin,
+        carcaraBinaryPath: carRes.path,
       };
     }
 
-    const evaluated = evaluateCarcaraOutput(car.status, car.stdout ?? "", car.stderr ?? "", audit);
+    if (car.signal !== null) {
+      return {
+        ok: false,
+        holeFree: false,
+        cvc5Status: "unsat",
+        carcaraVerdict: "timeout",
+        solveMs,
+        checkMs,
+        proofBytes: proofText.length,
+        audit,
+        detail: `carcara terminated by signal ${car.signal}`,
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256,
+        proofSha256,
+        bindingVerified: true,
+        cvc5BinaryPath: cvc5Bin,
+        carcaraBinaryPath: carRes.path,
+      };
+    }
+
+    const evaluated = evaluateCarcaraOutput(car.status, car.stdout ?? "", car.stderr ?? "", audit, {
+      hasRareFile,
+    });
     return {
       ok: evaluated.ok,
       holeFree: evaluated.holeFree,
@@ -425,6 +2126,13 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
       proofBytes: proofText.length,
       audit,
       detail: evaluated.detail,
+      fragment: classified.fragment,
+      vcSha256: classified.vcSha256,
+      problemSha256,
+      proofSha256,
+      bindingVerified: true,
+      cvc5BinaryPath: cvc5Bin,
+      carcaraBinaryPath: carRes.path,
     };
   } finally {
     removeDirRecursiveWithRetry(tmpDir);

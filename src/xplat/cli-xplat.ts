@@ -569,6 +569,8 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     entryMode,
     maxStackBytes: maxStackFlag.value,
     cpuLevel: cpuLevelRaw !== null ? cpuLevelRaw : (isa === "x86_64" ? "x86-64-v1" : "armv8.0-a"),
+    layout: layoutRes.id,
+    ...(rodataRes.bytes.length > 0 ? { rodataBytes: rodataRes.bytes } : {}),
     deferCalleeSpillCheck: entryMode === "core-program",
   });
   if (!coreRes.ok) {
@@ -591,6 +593,7 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
       maxStackBytes: maxStackFlag.value,
       cpuLevel: coreRes.cpuLevel,
       layout: layoutRes.id,
+      ...(rodataRes.bytes.length > 0 ? { rodataBytes: rodataRes.bytes } : {}),
       strictReadSafety: strictReads,
       actualRodataBytes: strictReads
         ? rodataRes.bytes.length
@@ -1455,6 +1458,8 @@ function executePortableCoreOnce(opts: {
     const policy = resolveXplatCapabilityPolicy({
       target: opts.target,
       allowedHostSlots: opts.slots,
+      coreBytes: opts.coreBytes,
+      ...(rodataArr.length > 0 ? { rodataBytes: rodataArr } : {}),
     });
     if (!policy.ok || policy.linuxSyscalls === undefined) {
       return {

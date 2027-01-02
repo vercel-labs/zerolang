@@ -69,8 +69,48 @@ export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
 /** WebAssembly 1.0 binary magic header (`\0asm`). */
 export const WASM_MAGIC: readonly number[] = [0x00, 0x61, 0x73, 0x6d];
 
-/** WebAssembly 1.0 binary version header (version 1, little-endian u32). */
+/** WebAssembly 1.0 binary version header (version 1, little-endian u32; layer 0). */
 export const WASM_VERSION: readonly number[] = [0x01, 0x00, 0x00, 0x00];
+
+/** WebAssembly Component Model binary version bytes (`0x000d`, little-endian u16). */
+export const WASM_COMPONENT_VERSION: readonly number[] = [0x0d, 0x00];
+
+/** WebAssembly Component Model binary layer bytes (`0x0001`, little-endian u16). */
+export const WASM_COMPONENT_LAYER: readonly number[] = [0x01, 0x00];
+
+/** Complete 8-byte WebAssembly Component Model preamble (`\0asm` + version `0x000d` + layer `0x0001`). */
+export const WASM_COMPONENT_PREAMBLE: readonly number[] = [0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
+
+export type WasmBinaryKind = "core-module" | "component" | "unknown";
+
+/**
+ * Discriminates an 8-byte WebAssembly preamble between a Core WebAssembly 1.0 module
+ * (`00 61 73 6d 01 00 00 00`), a Component Model binary (`00 61 73 6d 0d 00 01 00`),
+ * or `"unknown"` for any truncated or unrecognized header.
+ */
+export function detectWasmBinaryKind(bytes: readonly number[] | Uint8Array): WasmBinaryKind {
+  if (bytes.length < 8) return "unknown";
+  for (let i = 0; i < 4; i++) {
+    if ((bytes[i] as number) !== (WASM_MAGIC[i] as number)) return "unknown";
+  }
+  let isCore = true;
+  for (let i = 0; i < 4; i++) {
+    if ((bytes[4 + i] as number) !== (WASM_VERSION[i] as number)) {
+      isCore = false;
+      break;
+    }
+  }
+  if (isCore) return "core-module";
+  if (
+    (bytes[4] as number) === (WASM_COMPONENT_VERSION[0] as number) &&
+    (bytes[5] as number) === (WASM_COMPONENT_VERSION[1] as number) &&
+    (bytes[6] as number) === (WASM_COMPONENT_LAYER[0] as number) &&
+    (bytes[7] as number) === (WASM_COMPONENT_LAYER[1] as number)
+  ) {
+    return "component";
+  }
+  return "unknown";
+}
 
 /** Size of one WebAssembly linear memory page in bytes (64 KiB). */
 export const WASM_PAGE_BYTES = 65536;

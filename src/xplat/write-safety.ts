@@ -20,19 +20,32 @@
  *
  * Strictly isolated under `src/xplat/` and statically typed for `scriptc --strict`.
  */
-import type { DecodedInsn } from "../arch/insn.ts";
-import type { IntLimit, RoutineContract, SpanExpr } from "../catalog/schema.ts";
+import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
+import {
+  isPureScalarStructParam,
+  type IntLimit,
+  type RoutineContract,
+  type SpanExpr,
+} from "../catalog/schema.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
 import { MAX_TRACKED } from "../verify/domain.ts";
 import { profileById } from "../verify/isa-profile.ts";
 import { arm64ProfileById } from "../verify/isa-arm64.ts";
+import {
+  checkX64StringSpatialBounds,
+  maySetDirectionFlagInsn,
+  parseX64StringOp,
+  type X64StringExcludedRange,
+  type X64StringPtrRegionBound,
+} from "../verify/x64-string-bounds.ts";
 
 import {
   HOST_CONTEXT_EXTENSION_RESERVE_BYTES,
   HOST_CONTEXT_LAYOUT,
   XPLAT_112K_LAYOUT,
+  isReadOnlyHostOpenFlags,
   resolveAllowedHostSlots,
   resolvePortableLayout,
   slotIndexFromOffset,
@@ -100,6 +113,11 @@ export type WriteSafetySuccess = {
   readonly readsChecked: number;
   readonly hostBuffersChecked: number;
   readonly contractCallsChecked: number;
+  /**
+   * True iff every reachable `host_open` call site in the verified core passes a proved
+   * constant read-only `HOST_OPEN_FLAGS` value (`RDONLY` or `RDONLY | NOFOLLOW`).
+   */
+  readonly hostOpenReadOnly: boolean;
 };
 
 export type WriteSafetyFailure = {
@@ -115,7 +133,7 @@ const INF = Number.POSITIVE_INFINITY;
 const NEG_INF = Number.NEGATIVE_INFINITY;
 const MAX_TRACKED_INT = 0x7fff_ffff_ffff;
 const WIDEN_THRESHOLD = 4;
-const MAX_ITERS_PER_FN = 64;
+const MAX_ITERS_PER_FN = 256;
 
 function clampLo(v: number): number {
   if (!Number.isFinite(v) || v < -MAX_TRACKED_INT) return NEG_INF;
@@ -1315,25 +1333,6 @@ function resolveProvedCatalogIntReturn(
   return { lo: min, hi };
 }
 
-const PURE_SCALAR_STRUCT_TYPES: ReadonlySet<string> = new Set([
-  "grid3_hdr_v1",
-  "ray3_v1",
-  "hit3_v1",
-  "ray_v1",
-  "aabb_v1",
-  "hf2_hdr_v1",
-  "tri_edge_v1",
-  "sip_state_v1",
-  "atrous_params_v1",
-  "tri_clip_v1",
-  "screen_tri_v1",
-  "pcg32_v1",
-  "mat_pbr_v1",
-  "hit_mat_v1",
-  "pool_hdr_v1",
-  "deque_hdr_v1",
-]);
-
 function isKnownGprName(isa: IsaId, name: string): boolean {
   const lc = name.toLowerCase();
   if (isa === "x86_64") {
@@ -1408,6 +1407,23 @@ function ptrRangesProvablyDisjoint(
   return a.hi + spanA <= b.lo || b.hi + spanB <= a.lo;
 }
 
+/**
+ * True iff `insn` performs a conditional memory store that may fail without writing to memory
+ * (AArch64 exclusive stores `stxr*`/`stlxr*`/`stxp`/`stlxp`, AArch64 `cas*`/`casp*`, and x86-64
+ * `cmpxchg*`). Such stores must never mark stack bytes as definitely initialized.
+ */
+export function isConditionalMemoryStore(insn: DecodedInsn): boolean {
+  const op = insn.opName;
+  return (
+    op.startsWith("stxr") ||
+    op.startsWith("stlxr") ||
+    op === "stxp" ||
+    op === "stlxp" ||
+    op.startsWith("cas") ||
+    op.startsWith("cmpxchg")
+  );
+}
+
 function markInitializedStackBytes(initBytes: Set<number>, lo: number, width: number): void {
   if (!Number.isInteger(lo) || !Number.isInteger(width) || width <= 0 || width > 64) return;
   for (let i = 0; i < width; i++) {
@@ -1420,48 +1436,6 @@ function markInitializedStackRange(initBytes: Set<number>, lo: number, len: numb
   for (let i = 0; i < len; i++) {
     initBytes.add(lo + i);
   }
-}
-
-function topologicalSortEntries(
-  entries: readonly number[],
-  edges: ReadonlyMap<number, ReadonlySet<number>>,
-): number[] {
-  const inDegree = new Map<number, number>();
-  for (let i = 0; i < entries.length; i++) {
-    inDegree.set(entries[i]!, 0);
-  }
-  for (const [, callees] of edges) {
-    for (const callee of callees) {
-      if (inDegree.has(callee)) {
-        inDegree.set(callee, (inDegree.get(callee) ?? 0) + 1);
-      }
-    }
-  }
-  const queue: number[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]!;
-    if ((inDegree.get(e) ?? 0) === 0) queue.push(e);
-  }
-  const order: number[] = [];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    order.push(cur);
-    const callees = edges.get(cur);
-    if (callees !== undefined) {
-      for (const callee of callees) {
-        if (!inDegree.has(callee)) continue;
-        const d = (inDegree.get(callee) ?? 1) - 1;
-        inDegree.set(callee, d);
-        if (d === 0) queue.push(callee);
-      }
-    }
-  }
-  // Append any unvisited entries deterministically (defensive; Phase 2 already proved acyclicity).
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]!;
-    if (!order.includes(e)) order.push(e);
-  }
-  return order;
 }
 
 /** Narrows an abstract value on a branch edge given a comparison `reg <op> rhsConst`. */
@@ -1760,6 +1734,796 @@ function scrubFreedAlloc(state: WsState, allocId: number): void {
   }
 }
 
+type WtoElement =
+  | { readonly kind: "vertex"; readonly idx: number }
+  | {
+      readonly kind: "component";
+      readonly head: number;
+      readonly body: readonly WtoElement[];
+      readonly sideEntries: readonly number[];
+    };
+
+function collectWtoVertices(elements: readonly WtoElement[], out: Set<number>): void {
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i]!;
+    if (el.kind === "vertex") {
+      out.add(el.idx);
+    } else {
+      out.add(el.head);
+      collectWtoVertices(el.body, out);
+    }
+  }
+}
+
+function attachComponentSideEntries(
+  elements: readonly WtoElement[],
+  predList: ReadonlyMap<number, readonly number[]>,
+): WtoElement[] {
+  const result: WtoElement[] = [];
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i]!;
+    if (el.kind === "vertex") {
+      result.push(el);
+    } else {
+      const members = new Set<number>([el.head]);
+      collectWtoVertices(el.body, members);
+      const sideEntries: number[] = [];
+      for (const v of members) {
+        if (v === el.head) continue;
+        const preds = predList.get(v);
+        if (preds === undefined) continue;
+        for (let pi = 0; pi < preds.length; pi++) {
+          if (!members.has(preds[pi]!)) {
+            sideEntries.push(v);
+            break;
+          }
+        }
+      }
+      result.push({
+        kind: "component",
+        head: el.head,
+        body: attachComponentSideEntries(el.body, predList),
+        sideEntries,
+      });
+    }
+  }
+  return result;
+}
+
+/**
+ * Iterative Bourdoncle (1993) Weak Topological Ordering (WTO) decomposition over a rooted CFG.
+ * Acyclic subgraphs appear in topological order; every cycle is bracketed by an explicit
+ * component head (`head`) so widening applies strictly at loop headers regardless of code layout.
+ */
+function computeBourdoncleWto(
+  entryIdx: number,
+  succMap: ReadonlyMap<number, readonly number[]>,
+): readonly WtoElement[] {
+  const INF_DFN = 0x7fff_ffff;
+  const dfn = new Map<number, number>();
+  const tarjanStack: number[] = [];
+  let num = 0;
+
+  type VisitFrame = {
+    readonly kind: "visit";
+    readonly v: number;
+    readonly out: WtoElement[];
+    head: number;
+    loop: boolean;
+    readonly succs: readonly number[];
+    si: number;
+  };
+  type CompFrame = {
+    readonly kind: "component";
+    readonly v: number;
+    readonly parentOut: WtoElement[];
+    readonly body: WtoElement[];
+    readonly succs: readonly number[];
+    si: number;
+  };
+  type Frame = VisitFrame | CompFrame;
+
+  const topOut: WtoElement[] = [];
+  const frames: Frame[] = [];
+
+  const pushVisit = (v: number, out: WtoElement[]): void => {
+    tarjanStack.push(v);
+    num += 1;
+    dfn.set(v, num);
+    frames.push({
+      kind: "visit",
+      v,
+      out,
+      head: num,
+      loop: false,
+      succs: succMap.get(v) ?? [],
+      si: 0,
+    });
+  };
+
+  pushVisit(entryIdx, topOut);
+
+  while (frames.length > 0) {
+    const top = frames[frames.length - 1]!;
+    if (top.kind === "visit") {
+      if (top.si < top.succs.length) {
+        const s = top.succs[top.si]!;
+        top.si += 1;
+        const sDfn = dfn.get(s) ?? 0;
+        if (sDfn === 0) {
+          pushVisit(s, top.out);
+        } else if (sDfn <= top.head) {
+          top.head = sDfn;
+          top.loop = true;
+        }
+      } else {
+        frames.pop();
+        const v = top.v;
+        const retHead = top.head;
+        const vDfn = dfn.get(v) ?? 0;
+        const parent = frames.length > 0 ? frames[frames.length - 1]! : null;
+        if (parent !== null && parent.kind === "visit" && retHead <= parent.head) {
+          parent.head = retHead;
+          parent.loop = true;
+        }
+        if (retHead === vDfn) {
+          dfn.set(v, INF_DFN);
+          let elem = tarjanStack.pop()!;
+          if (top.loop) {
+            while (elem !== v) {
+              dfn.set(elem, 0);
+              elem = tarjanStack.pop()!;
+            }
+            frames.push({
+              kind: "component",
+              v,
+              parentOut: top.out,
+              body: [],
+              succs: top.succs,
+              si: 0,
+            });
+          } else {
+            top.out.push({ kind: "vertex", idx: v });
+          }
+        }
+      }
+    } else {
+      if (top.si < top.succs.length) {
+        const s = top.succs[top.si]!;
+        top.si += 1;
+        if ((dfn.get(s) ?? 0) === 0) {
+          pushVisit(s, top.body);
+        }
+      } else {
+        frames.pop();
+        top.body.reverse();
+        top.parentOut.push({ kind: "component", head: top.v, body: top.body, sideEntries: [] });
+      }
+    }
+  }
+
+  topOut.reverse();
+  return topOut;
+}
+
+/**
+ * Computes SCCs over the authored call graph in topological caller-before-callee order
+ * (so each SCC's callers finish before the SCC runs, and non-trivial pure tail-call SCCs
+ * can iterate their entry summaries to fixpoint).
+ */
+function computeCallGraphSccsTopDown(
+  entries: readonly number[],
+  edges: ReadonlyMap<number, ReadonlySet<number>>,
+): readonly (readonly number[])[] {
+  const entrySet = new Set<number>(entries);
+  const idxMap = new Map<number, number>();
+  const lowMap = new Map<number, number>();
+  const onStack = new Set<number>();
+  const stack: number[] = [];
+  let nextIdx = 0;
+  const revSccs: number[][] = [];
+
+  for (let ei = 0; ei < entries.length; ei++) {
+    const start = entries[ei]!;
+    if (idxMap.has(start)) continue;
+    type Frame = { readonly v: number; readonly outs: readonly number[]; pos: number };
+    const getOuts = (v: number): number[] => {
+      const s = edges.get(v);
+      if (s === undefined) return [];
+      const out: number[] = [];
+      for (const t of s) {
+        if (entrySet.has(t)) out.push(t);
+      }
+      return out;
+    };
+    idxMap.set(start, nextIdx);
+    lowMap.set(start, nextIdx);
+    nextIdx += 1;
+    stack.push(start);
+    onStack.add(start);
+    const frames: Frame[] = [{ v: start, outs: getOuts(start), pos: 0 }];
+    while (frames.length > 0) {
+      const top = frames[frames.length - 1]!;
+      if (top.pos < top.outs.length) {
+        const w = top.outs[top.pos]!;
+        top.pos += 1;
+        if (!idxMap.has(w)) {
+          idxMap.set(w, nextIdx);
+          lowMap.set(w, nextIdx);
+          nextIdx += 1;
+          stack.push(w);
+          onStack.add(w);
+          frames.push({ v: w, outs: getOuts(w), pos: 0 });
+        } else if (onStack.has(w)) {
+          const cur = lowMap.get(top.v)!;
+          const wi = idxMap.get(w)!;
+          if (wi < cur) lowMap.set(top.v, wi);
+        }
+      } else {
+        const v = top.v;
+        frames.pop();
+        const vLow = lowMap.get(v)!;
+        if (frames.length > 0) {
+          const p = frames[frames.length - 1]!.v;
+          if (vLow < lowMap.get(p)!) lowMap.set(p, vLow);
+        }
+        if (vLow === idxMap.get(v)!) {
+          const comp: number[] = [];
+          while (stack.length > 0) {
+            const w = stack.pop()!;
+            onStack.delete(w);
+            comp.push(w);
+            if (w === v) break;
+          }
+          revSccs.push(comp);
+        }
+      }
+    }
+  }
+  // Tarjan produces reverse topological order (callees first); reversing yields callers first.
+  revSccs.reverse();
+  return revSccs;
+}
+
+type FnFreeSummary =
+  | { readonly kind: "none" }
+  | { readonly kind: "only_params"; readonly paramRegs: readonly string[] }
+  | { readonly kind: "any" };
+
+/**
+ * Computes exact per-function free summaries in bottom-up (callees before callers) order.
+ * Classifies a function as `{ kind: "only_params", paramRegs }` ONLY when every reachable
+ * `host_mem_free` call (direct or transitive) is proved to receive unmodified entry argument
+ * register(s) and no other allocation can be freed; otherwise fails closed to `{ kind: "any" }`.
+ */
+function analyzeFnFreeSummaries(
+  isa: IsaId,
+  insns: readonly DecodedInsn[],
+  indexByOffset: ReadonlyMap<number, number>,
+  sccsTopDown: readonly (readonly number[])[],
+  fnSuccMaps: ReadonlyMap<number, ReadonlyMap<number, readonly number[]>>,
+  fnDepthMaps: ReadonlyMap<number, ReadonlyMap<number, number>>,
+  fnMayFreeAlloc: ReadonlySet<number>,
+  authoredEntrySet: ReadonlySet<number>,
+  allowedSlotByIndex: ReadonlyMap<number, HostSlotSpec>,
+  placedContracts: ReadonlyMap<number, RoutineContract> | undefined,
+): Map<number, FnFreeSummary> {
+  const summaries = new Map<number, FnFreeSummary>();
+  const argRegs = isa === "x86_64" ? X64_ARG_REGS : ARM64_ARG_REGS;
+  const callerSaved = isa === "x86_64" ? X64_CALLER_SAVED : ARM64_CALLER_SAVED;
+  const calleeSavedList = isa === "x86_64" ? X64_CALLEE_SAVED : ARM64_CALLEE_SAVED;
+  const spName = isa === "x86_64" ? "rsp" : "sp";
+
+  type OriginState = {
+    readonly regs: Map<string, string>;
+    readonly stack: Map<number, string>;
+  };
+
+  const cloneOrigin = (s: OriginState): OriginState => ({
+    regs: new Map<string, string>(s.regs),
+    stack: new Map<number, string>(s.stack),
+  });
+
+  const intersectOrigin = (a: OriginState, b: OriginState): OriginState => {
+    const regs = new Map<string, string>();
+    for (const [k, v] of a.regs) {
+      if (b.regs.get(k) === v) regs.set(k, v);
+    }
+    const stack = new Map<number, string>();
+    for (const [k, v] of a.stack) {
+      if (b.stack.get(k) === v) stack.set(k, v);
+    }
+    return { regs, stack };
+  };
+
+  const sameOrigin = (a: OriginState, b: OriginState): boolean => {
+    if (a.regs.size !== b.regs.size || a.stack.size !== b.stack.size) return false;
+    for (const [k, v] of a.regs) if (b.regs.get(k) !== v) return false;
+    for (const [k, v] of a.stack) if (b.stack.get(k) !== v) return false;
+    return true;
+  };
+
+  // Bottom-up: iterate SCCs from callees to callers.
+  for (let si = sccsTopDown.length - 1; si >= 0; si--) {
+    const comp = sccsTopDown[si]!;
+    if (comp.length > 1) {
+      // Any cyclic tail-call SCC that may free fails closed to `{ kind: "any" }`.
+      for (let ci = 0; ci < comp.length; ci++) {
+        const fnOff = comp[ci]!;
+        summaries.set(fnOff, fnMayFreeAlloc.has(fnOff) ? { kind: "any" } : { kind: "none" });
+      }
+      continue;
+    }
+    const fnOff = comp[0]!;
+    if (!fnMayFreeAlloc.has(fnOff)) {
+      summaries.set(fnOff, { kind: "none" });
+      continue;
+    }
+
+    const entryIdx = indexByOffset.get(fnOff)!;
+    const succMap = fnSuccMaps.get(fnOff)!;
+    const depthMap = fnDepthMaps.get(fnOff)!;
+
+    const initRegs = new Map<string, string>();
+    for (let ai = 0; ai < argRegs.length; ai++) {
+      const r = argRegs[ai]!;
+      initRegs.set(r, r);
+    }
+    const inStates = new Map<number, OriginState>();
+    inStates.set(entryIdx, { regs: initRegs, stack: new Map<number, string>() });
+    const wl: number[] = [entryIdx];
+    const inQ = new Set<number>([entryIdx]);
+    const freedParams = new Set<string>();
+    let conservativeAny = false;
+    let steps = 0;
+    const maxSteps = Math.max(succMap.size * 16, 4096);
+
+    for (let head = 0; head < wl.length; head++) {
+      steps += 1;
+      if (steps > maxSteps) {
+        conservativeAny = true;
+        break;
+      }
+      const idx = wl[head]!;
+      inQ.delete(idx);
+      const st = inStates.get(idx)!;
+      const insn = insns[idx]!;
+      const curDepth = depthMap.get(idx) ?? 0;
+      const nextDepth = curDepth + computeStackDepthDelta(isa, insn);
+      const next = cloneOrigin(st);
+
+      const isTailToAuthored =
+        insn.branchKind === "jmp" &&
+        insn.branchTarget !== null &&
+        authoredEntrySet.has(insn.branchTarget) &&
+        insn.branchTarget !== fnOff;
+
+      if (insn.branchKind === "call" || isTailToAuthored) {
+        const target = insn.branchTarget as number;
+        if (target < 0) {
+          const slotIdx = slotIndexFromOffset(target);
+          if (slotIdx === 5) {
+            const orig = st.regs.get(argRegs[0]!);
+            if (orig === undefined) {
+              conservativeAny = true;
+              break;
+            }
+            freedParams.add(orig);
+          }
+          const spec = allowedSlotByIndex.get(slotIdx);
+          if (spec !== undefined && spec.args.some((a) => a.kind === "ptr_w")) {
+            next.stack.clear();
+          }
+          for (let ci = 0; ci < callerSaved.length; ci++) next.regs.delete(callerSaved[ci]!);
+        } else if (placedContracts !== undefined && placedContracts.has(target)) {
+          const pc = placedContracts.get(target)!;
+          next.stack.clear();
+          for (let ci = 0; ci < callerSaved.length; ci++) next.regs.delete(callerSaved[ci]!);
+          for (let ci = 0; ci < pc.abi.clobbers.length; ci++) next.regs.delete(normReg(isa, pc.abi.clobbers[ci]!));
+          const presSet = new Set<string>(pc.abi.preserves.map((r) => normReg(isa, r)));
+          for (let ci = 0; ci < calleeSavedList.length; ci++) {
+            if (!presSet.has(calleeSavedList[ci]!)) next.regs.delete(calleeSavedList[ci]!);
+          }
+        } else {
+          const calleeSum = summaries.get(target);
+          if (calleeSum === undefined || calleeSum.kind === "any") {
+            conservativeAny = true;
+            break;
+          }
+          if (calleeSum.kind === "only_params") {
+            for (let pi = 0; pi < calleeSum.paramRegs.length; pi++) {
+              const orig = st.regs.get(calleeSum.paramRegs[pi]!);
+              if (orig === undefined) {
+                conservativeAny = true;
+                break;
+              }
+              freedParams.add(orig);
+            }
+            if (conservativeAny) break;
+          }
+          if (!isTailToAuthored) {
+            next.stack.clear();
+            for (let ci = 0; ci < callerSaved.length; ci++) next.regs.delete(callerSaved[ci]!);
+          }
+        }
+      } else {
+        // Non-call instruction: preserve exact 64-bit register copies and direct SP spills/reloads.
+        const op = insn.opName;
+        const isX64PushReg =
+          isa === "x86_64" &&
+          insn.opClass === "push" &&
+          insn.readsRegs.length === 1 &&
+          insn.immediate === null &&
+          !insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
+        const isX64PopReg =
+          isa === "x86_64" &&
+          insn.opClass === "pop" &&
+          insn.writesRegs.length === 1 &&
+          !insn.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite");
+
+        if (isX64PushReg) {
+          const src = normReg(isa, insn.readsRegs[0]!);
+          const orig = st.regs.get(src);
+          if (orig !== undefined) next.stack.set(nextDepth, orig);
+          else next.stack.delete(nextDepth);
+        } else if (isX64PopReg) {
+          const dst = normReg(isa, insn.writesRegs[0]!);
+          const orig = st.stack.get(curDepth);
+          if (orig !== undefined) next.regs.set(dst, orig);
+          else next.regs.delete(dst);
+          next.stack.delete(curDepth);
+        } else {
+          // Handle memory writes conservatively for `next.stack`.
+          if (insn.opClass === "string") {
+            const sp = parseX64StringOp(insn);
+            if (sp === null || sp.writesDst) next.stack.clear();
+          }
+          for (let mi = 0; mi < insn.memAccess.length; mi++) {
+            const ma = insn.memAccess[mi]!;
+            if (ma.kind !== "write" && ma.kind !== "readwrite") continue;
+            if (ma.base === spName && ma.index === null && ma.width === 8 && (op === "mov" || op === "str") && insn.srcReg !== null) {
+              const slotDepth = curDepth - ma.disp;
+              const srcOrig = st.regs.get(normReg(isa, insn.srcReg));
+              if (srcOrig !== undefined) next.stack.set(slotDepth, srcOrig);
+              else next.stack.delete(slotDepth);
+            } else {
+              next.stack.clear();
+            }
+          }
+          // Default: clear all written GPRs, then restore exact 64-bit reg-to-reg or direct SP reload.
+          for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+            const w = normReg(isa, insn.writesRegs[wi]!);
+            if (w !== spName && w !== "xzr") next.regs.delete(w);
+          }
+          const dst = insn.dstReg !== null ? normReg(isa, insn.dstReg) : null;
+          if (dst !== null && dst !== spName && dst !== "xzr" && insn.opWidth === 64) {
+            if (
+              insn.memAccess.length === 0 &&
+              (op === "mov" || (isa === "aarch64" && op === "orr" && insn.readsRegs.length === 2 && (insn.readsRegs[0] === "xzr" || insn.readsRegs[1] === "xzr")))
+            ) {
+              const srcRaw =
+                op === "mov"
+                  ? insn.srcReg
+                  : insn.readsRegs[0] === "xzr"
+                    ? insn.readsRegs[1]!
+                    : insn.readsRegs[0]!;
+              if (srcRaw !== null) {
+                const orig = st.regs.get(normReg(isa, srcRaw));
+                if (orig !== undefined) next.regs.set(dst, orig);
+              }
+            } else if (
+              insn.memAccess.length === 1 &&
+              insn.memAccess[0]!.kind === "read" &&
+              insn.memAccess[0]!.base === spName &&
+              insn.memAccess[0]!.index === null &&
+              insn.memAccess[0]!.width === 8 &&
+              (op === "mov" || op === "ldr")
+            ) {
+              const slotDepth = curDepth - insn.memAccess[0]!.disp;
+              const orig = st.stack.get(slotDepth);
+              if (orig !== undefined) next.regs.set(dst, orig);
+            }
+          }
+        }
+      }
+
+      if (nextDepth < curDepth) {
+        for (const sDepth of Array.from(next.stack.keys())) {
+          if (sDepth > nextDepth) next.stack.delete(sDepth);
+        }
+      }
+
+      const succs = succMap.get(idx) ?? [];
+      for (let i = 0; i < succs.length; i++) {
+        const sIdx = succs[i]!;
+        const prev = inStates.get(sIdx);
+        if (prev === undefined) {
+          inStates.set(sIdx, cloneOrigin(next));
+          if (!inQ.has(sIdx)) {
+            wl.push(sIdx);
+            inQ.add(sIdx);
+          }
+        } else {
+          const merged = intersectOrigin(prev, next);
+          if (!sameOrigin(merged, prev)) {
+            inStates.set(sIdx, merged);
+            if (!inQ.has(sIdx)) {
+              wl.push(sIdx);
+              inQ.add(sIdx);
+            }
+          }
+        }
+      }
+    }
+
+    if (conservativeAny || freedParams.size === 0) {
+      summaries.set(fnOff, { kind: "any" });
+    } else {
+      summaries.set(fnOff, { kind: "only_params", paramRegs: Array.from(freedParams).sort() });
+    }
+  }
+
+  return summaries;
+}
+
+/**
+ * Sound fail-closed taint check proving a placed catalog routine NEVER reads from any address
+ * derived from `paramReg` (for `access === "write"` parameters under `strictReadSafety`).
+ * Returns `true` ONLY when no memory read (explicit or string op) can touch a `paramReg`-derived pointer.
+ */
+function isWriteOnlyParamNeverRead(
+  isa: IsaId,
+  sliceInsns: readonly DecodedInsn[],
+  paramReg: string,
+): boolean {
+  const normParam = normReg(isa, paramReg);
+  const spName = isa === "x86_64" ? "rsp" : "sp";
+  const tainted = new Set<string>([normParam]);
+  let stackTainted = false;
+
+  // Monotone flow-insensitive fixpoint over the slice: over-approximates all reachable derivations
+  // of `paramReg` (if even one path could derive a register from `paramReg` and read through it, returns false).
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < sliceInsns.length; i++) {
+      const insn = sliceInsns[i]!;
+      if (insn.opClass === "call" || insn.opClass === "call_indirect" || insn.opClass === "syscall") {
+        return false;
+      }
+      if (insn.opClass === "string") {
+        const sp = parseX64StringOp(insn);
+        if (sp === null) return false;
+        if (sp.readsSrc && tainted.has("rsi")) return false;
+        if (sp.readsDst && tainted.has("rdi")) return false;
+      }
+      let readsTaintedMem = false;
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const ma = insn.memAccess[m]!;
+        const baseT = ma.base !== null && tainted.has(normReg(isa, ma.base));
+        const idxT = ma.index !== null && tainted.has(normReg(isa, ma.index));
+        if (ma.kind === "read" || ma.kind === "readwrite") {
+          if (baseT || idxT) return false;
+          if (stackTainted && ma.base !== null && normReg(isa, ma.base) === spName) {
+            readsTaintedMem = true;
+          }
+        }
+        if ((ma.kind === "write" || ma.kind === "readwrite") && !stackTainted) {
+          for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+            const rn = normReg(isa, insn.readsRegs[ri]!);
+            if (tainted.has(rn) && (ma.base === null || normReg(isa, ma.base) === spName)) {
+              stackTainted = true;
+              changed = true;
+              break;
+            }
+          }
+        }
+      }
+      let readsTaintedReg = readsTaintedMem;
+      if (!readsTaintedReg) {
+        for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+          if (tainted.has(normReg(isa, insn.readsRegs[ri]!))) {
+            readsTaintedReg = true;
+            break;
+          }
+        }
+      }
+      if (readsTaintedReg) {
+        for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+          const wn = normReg(isa, insn.writesRegs[wi]!);
+          if (wn !== spName && wn !== "xzr" && !tainted.has(wn)) {
+            tainted.add(wn);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Enforces natural operand-width alignment (2/4/8/16 B) on atomic memory accesses
+ * (`insn.opClass === "atomic" || insn.lockPrefix === true`) to prevent architectural alignment
+ * faults (AArch64 SIGBUS) and split-lock tearing.
+ */
+function checkAtomicNaturalAlign(
+  isa: IsaId,
+  ma: MemAccess,
+  addr: AbsVal,
+  width: number,
+  state: WsState,
+  curDepth: number,
+): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+  if (width <= 1) return { ok: true };
+  if (addr.kind !== "ptr") {
+    return { ok: false, reason: `atomic address is '${addr.kind}', alignment unproved for ${String(width)}-byte access` };
+  }
+  if (addr.region === "caller_stack" || addr.region === "argv_table" || addr.region === "argv_str") {
+    return { ok: false, reason: `atomic ${String(width)}-byte access to '${addr.region}' has unproved natural alignment` };
+  }
+  // On x86-64 entry RSP is 8 mod 16; on AArch64 entry SP is 0 mod 16.
+  // Scratch (64 KiB), rodata (4 KiB), alloc (16 B+), and context (16 B+) are all >= 16 B aligned.
+  const maxGuaranteedAlign = addr.region === "stack" && isa === "x86_64" ? 16 : 16;
+  if (width > maxGuaranteedAlign) {
+    return { ok: false, reason: `atomic width ${String(width)} B exceeds proved region alignment` };
+  }
+  const phase = addr.region === "stack" && isa === "x86_64" ? 8 : 0;
+  const isModZero = (v: number): boolean => Number.isSafeInteger(v) && (((v % width) + width) % width) === 0;
+
+  if (addr.lo === addr.hi) {
+    if (isModZero(addr.lo + phase)) return { ok: true };
+    return {
+      ok: false,
+      reason: `atomic ${String(width)}-byte access at '${addr.region}' offset ${String(addr.lo)} is not ${String(width)}-byte aligned`,
+    };
+  }
+  // Interval offset: prove base + disp + index*scale is aligned for every element in the interval.
+  if (!ma.ripRelative && isModZero(ma.disp) && (ma.index === null || isModZero(ma.scale))) {
+    if (ma.base === null) {
+      if (isModZero(phase)) return { ok: true };
+    } else {
+      const bv = getReg(state, isa, ma.base, curDepth);
+      if (bv.kind === "ptr" && bv.region === addr.region && bv.lo === bv.hi && isModZero(bv.lo + phase)) {
+        return { ok: true };
+      }
+    }
+  }
+  return {
+    ok: false,
+    reason: `atomic ${String(width)}-byte access to '${addr.region}' interval [${String(addr.lo)}, ${String(addr.hi)}] is not proved ${String(width)}-byte aligned`,
+  };
+}
+
+/** Converts an xplat `AbsVal` into an `X64StringPtrRegionBound` for `checkX64StringSpatialBounds`. */
+function absValToStringRegionBound(
+  val: AbsVal,
+  curDepth: number,
+  state: WsState,
+  readCtx: ReadCheckContext,
+): X64StringPtrRegionBound | null {
+  if (val.kind !== "ptr") return null;
+  if (!Number.isFinite(val.lo) || !Number.isFinite(val.hi) || val.lo > val.hi) return null;
+
+  if (val.region === "scratch") {
+    return {
+      regionName: "scratch",
+      live: true,
+      nullable: false,
+      readable: true,
+      writable: true,
+      offLo: val.lo,
+      offHi: val.hi,
+      regionLo: 0,
+      regionEndLo: XPLAT_112K_LAYOUT.scratchBytes,
+      regionEndHi: XPLAT_112K_LAYOUT.scratchBytes,
+    };
+  }
+  if (val.region === "alloc") {
+    const allocSize = state.liveAllocs.get(val.allocId);
+    return {
+      regionName: `alloc(${String(val.allocId)})`,
+      live: allocSize !== undefined,
+      nullable: false,
+      readable: true,
+      writable: true,
+      offLo: val.lo,
+      offHi: val.hi,
+      regionLo: 0,
+      regionEndLo: allocSize ?? 0,
+      regionEndHi: allocSize ?? 0,
+    };
+  }
+  if (val.region === "rodata") {
+    return {
+      regionName: "rodata",
+      live: true,
+      nullable: false,
+      readable: true,
+      writable: false,
+      offLo: val.lo,
+      offHi: val.hi,
+      regionLo: 0,
+      regionEndLo: readCtx.actualRodataBytes,
+      regionEndHi: readCtx.actualRodataBytes,
+    };
+  }
+  if (val.region === "context") {
+    return {
+      regionName: "context",
+      live: true,
+      nullable: false,
+      readable: readCtx.allowContextRead,
+      writable: false,
+      offLo: val.lo,
+      offHi: val.hi,
+      regionLo: 0,
+      regionEndLo: readCtx.contextBytes,
+      regionEndHi: readCtx.contextBytes,
+    };
+  }
+  if (val.region === "stack") {
+    const excludedRanges: X64StringExcludedRange[] = [];
+    for (const [slotOff, regName] of state.savedSlots) {
+      excludedRanges.push({
+        lo: -slotOff,
+        hi: -slotOff + 8,
+        label: `saved callee-saved '${regName}' slot`,
+      });
+    }
+    return {
+      regionName: "stack",
+      live: true,
+      nullable: false,
+      readable: true,
+      writable: true,
+      offLo: val.lo,
+      offHi: val.hi,
+      regionLo: -curDepth,
+      regionEndLo: 0,
+      regionEndHi: 0,
+      excludedRanges,
+      checkInitializedRange: readCtx.requireInitializedStack
+        ? (lo: number, hi: number): string | null => {
+            for (let b = lo; b < hi; b++) {
+              if (!readCtx.initStackBytes.has(b)) {
+                return `stack read [${String(lo)}, ${String(hi)}) reads uninitialized stack byte at offset ${String(b)}`;
+              }
+            }
+            return null;
+          }
+        : undefined,
+    };
+  }
+  if (val.region === "caller_stack") {
+    const slice = state.callerStackSlices.get(val.allocId);
+    return {
+      regionName: `caller_stack(${String(val.allocId)})`,
+      live: slice !== undefined,
+      nullable: false,
+      readable: true,
+      writable: true,
+      offLo: val.lo,
+      offHi: val.hi,
+      regionLo: slice !== undefined ? slice.lo : 0,
+      regionEndLo: slice !== undefined ? slice.hi : 0,
+      regionEndHi: slice !== undefined ? slice.hi : 0,
+      checkInitializedRange:
+        readCtx.requireInitializedStack && slice !== undefined
+          ? (lo: number, hi: number): string | null => {
+              for (let b = lo; b < hi; b++) {
+                if (!slice.initBytes.has(b)) {
+                  return `caller_stack(${String(val.allocId)}) read [${String(lo)}, ${String(hi)}) reads uninitialized byte at offset ${String(b)}`;
+                }
+              }
+              return null;
+            }
+          : undefined,
+    };
+  }
+  return null;
+}
+
 /**
  * Runs Phase 2 `verifyCore` followed by Phase 3 whole-program write-safety verification.
  * Every store and every host-call output buffer (`ptr_w`) must be statically proved in
@@ -1825,6 +2589,15 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     }
   }
 
+  // Bound any supplied `rodataBytes` to `actualRodataBytes` so jump-table certification
+  // never certifies reads beyond the mapped `.rodata` limit.
+  const effectiveRodataBytes: readonly number[] | Uint8Array | undefined =
+    opts.rodataBytes === undefined || opts.rodataBytes.length <= actualRodataBytes
+      ? opts.rodataBytes
+      : opts.rodataBytes instanceof Uint8Array
+        ? opts.rodataBytes.subarray(0, actualRodataBytes)
+        : opts.rodataBytes.slice(0, actualRodataBytes);
+
   // Always run Phase 2 core CFG, ABI, clobber, host-slot, and stack-ceiling verification first.
   // In non-leaf mode, defer non-SP store saved-slot invalidation to Phase 3 (which proves
   // per-store disjointness from savedSlots AND checks callee-saved preservation at every `ret`).
@@ -1837,6 +2610,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     maxStackBytes: opts.maxStackBytes,
     requireStackProbe: opts.requireStackProbe,
     cpuLevel: opts.cpuLevel,
+    layout: opts.layout,
+    rodataBytes: effectiveRodataBytes,
+    rodataOffsetFromCore: opts.rodataOffsetFromCore,
     deferCalleeSpillCheck: opts.entryMode !== "leaf",
     placedRanges: placedRanges.length > 0 ? placedRanges : undefined,
     nonStackPtrRegs: opts.nonStackPtrRegs,
@@ -1845,6 +2621,42 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   });
   if (!coreRes.ok) {
     return fail(coreRes.code, coreRes.offset, coreRes.message);
+  }
+  const certifiedJumpTargets = coreRes.certifiedJumpTargets;
+  const certifiedJumpLoadOffsets = coreRes.certifiedJumpLoadOffsets;
+
+  // Under `strictReadSafety`, prove which `access === "write"` parameters on placed catalog
+  // routines are genuinely write-only (never read inside the slice) so callers may pass
+  // uninitialized stack output buffers safely while dishonest write params still fail closed.
+  const provedWriteOnlyParams = new Map<number, Set<string>>();
+  if (strictReadSafety && placedContracts !== undefined && placedRanges.length > 0) {
+    for (let pi = 0; pi < placedRanges.length; pi++) {
+      const pr = placedRanges[pi]!;
+      const pc = placedContracts.get(pr.entryOffset);
+      if (pc === undefined) continue;
+      let hasWriteParam = false;
+      for (let ai = 0; ai < pc.abi.params.length; ai++) {
+        const p = pc.abi.params[ai]!;
+        if ((p.kind === "ptr" || p.kind === "struct_ptr") && p.access === "write") {
+          hasWriteParam = true;
+          break;
+        }
+      }
+      if (!hasWriteParam) continue;
+      const sliceBytes = opts.bytes.slice(pr.rangeStart, pr.rangeEnd);
+      const decSlice = isa === "x86_64" ? decodeLeaf(sliceBytes) : decodeArm64Leaf(sliceBytes);
+      if (!decSlice.ok) continue;
+      const neverReadSet = new Set<string>();
+      for (let ai = 0; ai < pc.abi.params.length; ai++) {
+        const p = pc.abi.params[ai]!;
+        if ((p.kind === "ptr" || p.kind === "struct_ptr") && p.access === "write") {
+          if (isWriteOnlyParamNeverRead(isa, decSlice.insns, p.reg)) {
+            neverReadSet.add(normReg(isa, p.reg));
+          }
+        }
+      }
+      provedWriteOnlyParams.set(pr.entryOffset, neverReadSet);
+    }
   }
 
   const slotRes =
@@ -1894,6 +2706,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         `segment-prefixed instruction (${insns[i]!.segPrefix}:) is forbidden in portable core write-safety`,
       );
     }
+    if (isa === "x86_64" && maySetDirectionFlagInsn(insns[i]!)) {
+      return fail(
+        "core-df-forbidden",
+        insns[i]!.offset,
+        `${insns[i]!.opName} at 0x${insns[i]!.offset.toString(16)} is forbidden; portable cores must preserve DF=0`,
+      );
+    }
     indexByOffset.set(insns[i]!.offset, i);
   }
 
@@ -1934,7 +2753,23 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           succs.push(cur.idx + 1);
         }
       } else if (insn.branchKind === "jmp") {
-        succs.push(indexByOffset.get(insn.branchTarget as number)!);
+        if (insn.branchTarget === null) {
+          const jtTargets = certifiedJumpTargets?.get(insn.offset);
+          if (jtTargets !== undefined) {
+            for (let ti = 0; ti < jtTargets.length; ti++) {
+              const tIdx = indexByOffset.get(jtTargets[ti]!);
+              if (tIdx !== undefined && !succs.includes(tIdx)) succs.push(tIdx);
+            }
+          }
+        } else {
+          const target = insn.branchTarget;
+          if (authoredEntrySet.has(target) && target !== entryOff) {
+            // Direct tail call at depth === 0: terminates caller CFG and adds a call-graph edge.
+            callees.add(target);
+          } else {
+            succs.push(indexByOffset.get(target)!);
+          }
+        }
       } else if (insn.branchKind === "jcc") {
         const tIdx = indexByOffset.get(insn.branchTarget as number)!;
         succs.push(cur.idx + 1);
@@ -1970,10 +2805,22 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     }
   }
 
-  const orderedEntries = topologicalSortEntries(coreRes.functionEntries, fnCallEdges);
+  const sccsTopDown = computeCallGraphSccsTopDown(coreRes.functionEntries, fnCallEdges);
+  const fnFreeSummaries = analyzeFnFreeSummaries(
+    isa,
+    insns,
+    indexByOffset,
+    sccsTopDown,
+    fnSuccMaps,
+    fnDepthMaps,
+    fnMayFreeAlloc,
+    authoredEntrySet,
+    allowedSlotByIndex,
+    placedContracts,
+  );
   const calleeSavedList = isa === "x86_64" ? X64_CALLEE_SAVED : ARM64_CALLEE_SAVED;
 
-  // Joined entry states propagated from callers to acyclic internal helper functions.
+  // Joined entry states propagated from callers to internal helper functions.
   type HelperEntrySummary = {
     readonly argVals: Map<string, AbsVal>;
     readonly liveAllocs: Map<number, number>;
@@ -1985,12 +2832,83 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
   let totalReadsChecked = 0;
   let totalHostBuffersChecked = 0;
   let totalContractCallsChecked = 0;
+  let allHostOpenReadOnly = true;
   let nextAllocId = 1;
   let nextStrId = 1;
   let nextCallerSliceId = 1;
 
-  for (let fi = 0; fi < orderedEntries.length; fi++) {
-    const entryOff = orderedEntries[fi]!;
+  const mergeHelperSummary = (
+    target: number,
+    callArgVals: Map<string, AbsVal>,
+    callerLiveAllocs: Map<number, number>,
+    callCallerSlices: Map<number, SafeSlice>,
+    argRegs: readonly string[],
+    widenSummary: boolean,
+  ): boolean => {
+    const prevSum = helperEntrySummaries.get(target);
+    if (prevSum === undefined) {
+      helperEntrySummaries.set(target, {
+        argVals: new Map<string, AbsVal>(callArgVals),
+        liveAllocs: new Map<number, number>(callerLiveAllocs),
+        callerStackSlices: new Map<number, SafeSlice>(callCallerSlices),
+      });
+      return true;
+    }
+    let changed = false;
+    for (let ai = 0; ai < argRegs.length; ai++) {
+      const aReg = argRegs[ai]!;
+      const pv = prevSum.argVals.get(aReg) ?? VAL_TOP;
+      const nv = callArgVals.get(aReg) ?? VAL_TOP;
+      const merged = widenSummary ? widenVal(pv, nv) : joinVal(pv, nv);
+      if (!valEquals(merged, pv)) {
+        prevSum.argVals.set(aReg, merged);
+        changed = true;
+      }
+    }
+    for (const [id, pSize] of Array.from(prevSum.liveAllocs.entries())) {
+      const nSize = callerLiveAllocs.get(id);
+      if (nSize === undefined) {
+        prevSum.liveAllocs.delete(id);
+        changed = true;
+      } else if (nSize < pSize) {
+        prevSum.liveAllocs.set(id, nSize);
+        changed = true;
+      }
+    }
+    for (const [id, pSl] of Array.from(prevSum.callerStackSlices.entries())) {
+      const nSl = callCallerSlices.get(id);
+      if (nSl === undefined) {
+        prevSum.callerStackSlices.delete(id);
+        changed = true;
+      } else {
+        const lo = Math.max(pSl.lo, nSl.lo);
+        const hi = Math.min(pSl.hi, nSl.hi);
+        if (lo < hi) {
+          const initBytes = new Set<number>();
+          for (const off of pSl.initBytes) {
+            if (off >= lo && off < hi && nSl.initBytes.has(off)) initBytes.add(off);
+          }
+          if (lo !== pSl.lo || hi !== pSl.hi || initBytes.size !== pSl.initBytes.size) {
+            prevSum.callerStackSlices.set(id, { lo, hi, initBytes });
+            changed = true;
+          }
+        } else {
+          prevSum.callerStackSlices.delete(id);
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  };
+
+  let sccSummaryChanged = false;
+
+  const analyzeEntryFunction = (
+    entryOff: number,
+    propagateSummaries: boolean,
+    runEnforcePass: boolean,
+    widenSummaries: boolean,
+  ): WriteSafetyFailure | null => {
     const entryIdx = indexByOffset.get(entryOff)!;
     const isMain = entryOff === 0;
     const depthAtEntry = fnDepthMaps.get(entryOff)!;
@@ -2001,6 +2919,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     const initLiveAllocs = new Map<number, number>();
     const initCallerSlices = new Map<number, SafeSlice>();
     if (isMain) {
+      if (helperEntrySummaries.has(0)) {
+        return fail(
+          "core-recursion-forbidden",
+          0,
+          "internal re-entry into core_main (0x0) is forbidden",
+        );
+      }
       initRegs.set(isa === "x86_64" ? "rdi" : "x0", {
         kind: "ptr",
         region: "context",
@@ -2030,18 +2955,21 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     };
 
     const inStates = new Map<number, WsState>();
+    const nodeOutState = new Map<number, WsState>();
     const visitCounts = new Map<number, number>();
-    const predCount = new Map<number, number>();
-    for (const [, succs] of succMap) {
+    const predList = new Map<number, number[]>();
+    for (const [u, succs] of succMap) {
       for (let si = 0; si < succs.length; si++) {
         const sIdx = succs[si]!;
-        predCount.set(sIdx, (predCount.get(sIdx) ?? 0) + 1);
+        let ps = predList.get(sIdx);
+        if (ps === undefined) {
+          ps = [];
+          predList.set(sIdx, ps);
+        }
+        if (!ps.includes(u)) ps.push(u);
       }
     }
-    inStates.set(entryIdx, initState);
-    const worklist: number[] = [entryIdx];
-    const inQueue = new Set<number>([entryIdx]);
-    let wlHead = 0;
+    const wto = attachComponentSideEntries(computeBourdoncleWto(entryIdx, succMap), predList);
 
     const allocIdByCallOffset = new Map<number, number>();
     const strIdByLoadOffset = new Map<number, number>();
@@ -2050,6 +2978,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       idx: number,
       state: WsState,
       enforceChecks: boolean,
+      doPropagateSummary: boolean = false,
     ): { readonly next: WsState } | WriteSafetyFailure => {
       const insn = insns[idx]!;
       const curDepth = depthAtEntry.get(idx)!;
@@ -2085,8 +3014,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         callerStackSlices: state.callerStackSlices,
       });
 
-      // Verify deferred callee-saved preservation at every `ret` in non-leaf mode.
-      if (isRetInsn(insn)) {
+      // Verify deferred callee-saved preservation at every `ret` and direct tail call in non-leaf mode.
+      const isDirectTailCall =
+        insn.branchKind === "jmp" &&
+        insn.branchTarget !== null &&
+        authoredEntrySet.has(insn.branchTarget) &&
+        insn.branchTarget !== entryOff;
+      if (isRetInsn(insn) || isDirectTailCall) {
         if (enforceChecks && opts.entryMode !== "leaf") {
           for (let ci = 0; ci < calleeSavedList.length; ci++) {
             const cr = calleeSavedList[ci]!;
@@ -2094,9 +3028,40 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               return fail(
                 "core-callee-saved-clobbered",
                 insn.offset,
-                `ret at 0x${insn.offset.toString(16)} returns with callee-saved register '${cr}' not proved preserved`,
+                `${isDirectTailCall ? "tail call" : "ret"} at 0x${insn.offset.toString(16)} exits with callee-saved register '${cr}' not proved preserved`,
               );
             }
+          }
+        }
+        if (isDirectTailCall && doPropagateSummary) {
+          const target = insn.branchTarget as number;
+          const argRegs = isa === "x86_64" ? X64_ARG_REGS : ARM64_ARG_REGS;
+          const callArgVals = new Map<string, AbsVal>();
+          const callCallerSlices = new Map<number, SafeSlice>();
+          for (let ai = 0; ai < argRegs.length; ai++) {
+            const aReg = argRegs[ai]!;
+            const rawVal = getReg(state, isa, aReg, curDepth);
+            if (rawVal.kind === "ptr" && rawVal.region === "caller_stack") {
+              const sl = state.callerStackSlices.get(rawVal.allocId);
+              if (sl !== undefined) {
+                callCallerSlices.set(rawVal.allocId, sl);
+                callArgVals.set(aReg, rawVal);
+              } else {
+                callArgVals.set(aReg, VAL_TOP);
+              }
+            } else if (rawVal.kind === "ptr" && rawVal.region === "stack") {
+              // At depth === 0 caller has no active stack frame; fail closed to VAL_TOP.
+              callArgVals.set(aReg, VAL_TOP);
+            } else if (rawVal.kind === "cstr_byte") {
+              callArgVals.set(aReg, { kind: "interval", lo: 0, hi: 255 });
+            } else if (rawVal.kind === "cstr_byte_sub") {
+              callArgVals.set(aReg, VAL_TOP);
+            } else {
+              callArgVals.set(aReg, rawVal);
+            }
+          }
+          if (mergeHelperSummary(target, callArgVals, state.liveAllocs, callCallerSlices, argRegs, widenSummaries)) {
+            sccSummaryChanged = true;
           }
         }
         return finalizeStep(next);
@@ -2253,6 +3218,20 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             }
           }
 
+          if (enforceChecks && spec.index === 12) {
+            // Track whether every reachable `host_open` call passes a constant read-only flags word.
+            const flagsVal = getReg(state, isa, argRegs[2]!, curDepth);
+            const flagsConst =
+              flagsVal.kind === "const"
+                ? flagsVal.value
+                : flagsVal.kind === "interval" && flagsVal.lo === flagsVal.hi
+                  ? flagsVal.lo
+                  : null;
+            if (flagsConst === null || !isReadOnlyHostOpenFlags(flagsConst)) {
+              allHostOpenReadOnly = false;
+            }
+          }
+
           for (let ci = 0; ci < callerSaved.length; ci++) {
             const cReg = callerSaved[ci]!;
             next.regs.set(cReg, VAL_UNDEF);
@@ -2358,7 +3337,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
               }
               continue;
             }
-            if (param.kind !== "ptr" && (param.kind !== "struct_ptr" || !PURE_SCALAR_STRUCT_TYPES.has(param.struct_type))) {
+            if (param.kind !== "ptr" && (param.kind !== "struct_ptr" || !isPureScalarStructParam(param))) {
               if (enforceChecks) {
                 return fail(
                   "core-unproved-contract-call",
@@ -2445,7 +3424,13 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                     `call to '${placedContract.id}@${placedContract.version}' at 0x${insn.offset.toString(16)}: ${param.access} param '${param.name}' failed: ${chk.reason}`,
                   );
                 }
-                if ((param.access === "write" || param.access === "readwrite") && strictReadSafety) {
+                const writeParamNeverRead =
+                  param.access === "write" &&
+                  (provedWriteOnlyParams.get(target)?.has(normP) === true);
+                if (
+                  strictReadSafety &&
+                  (param.access === "readwrite" || (param.access === "write" && !writeParamNeverRead))
+                ) {
                   const rChk = checkReadableRange(
                     argVal,
                     spanHi,
@@ -2598,43 +3583,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             callArgVals.set(aReg, rawVal);
           }
         }
-        if (enforceChecks && authoredEntrySet.has(target)) {
-          const prevSum = helperEntrySummaries.get(target);
-          if (prevSum === undefined) {
-            helperEntrySummaries.set(target, {
-              argVals: callArgVals,
-              liveAllocs: new Map<number, number>(state.liveAllocs),
-              callerStackSlices: callCallerSlices,
-            });
-          } else {
-            for (let ai = 0; ai < argRegs.length; ai++) {
-              const aReg = argRegs[ai]!;
-              const pv = prevSum.argVals.get(aReg) ?? VAL_TOP;
-              const nv = callArgVals.get(aReg) ?? VAL_TOP;
-              prevSum.argVals.set(aReg, joinVal(pv, nv));
-            }
-            for (const [id, pSize] of Array.from(prevSum.liveAllocs.entries())) {
-              const nSize = state.liveAllocs.get(id);
-              if (nSize === undefined) prevSum.liveAllocs.delete(id);
-              else prevSum.liveAllocs.set(id, Math.min(pSize, nSize));
-            }
-            for (const [id, pSl] of Array.from(prevSum.callerStackSlices.entries())) {
-              const nSl = callCallerSlices.get(id);
-              if (nSl === undefined) prevSum.callerStackSlices.delete(id);
-              else {
-                const lo = Math.max(pSl.lo, nSl.lo);
-                const hi = Math.min(pSl.hi, nSl.hi);
-                if (lo < hi) {
-                  const initBytes = new Set<number>();
-                  for (const off of pSl.initBytes) {
-                    if (off >= lo && off < hi && nSl.initBytes.has(off)) initBytes.add(off);
-                  }
-                  prevSum.callerStackSlices.set(id, { lo, hi, initBytes });
-                } else {
-                  prevSum.callerStackSlices.delete(id);
-                }
-              }
-            }
+        if (doPropagateSummary && authoredEntrySet.has(target)) {
+          if (mergeHelperSummary(target, callArgVals, state.liveAllocs, callCallerSlices, argRegs, widenSummaries)) {
+            sccSummaryChanged = true;
           }
         }
         if (passedCallerStackPtr) {
@@ -2642,8 +3593,39 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           next.stackVals.clear();
         }
         if (fnMayFreeAlloc.has(target)) {
-          for (const allocId of Array.from(next.liveAllocs.keys())) {
-            scrubFreedAlloc(next, allocId);
+          const freeSum = fnFreeSummaries.get(target);
+          let scrubbedPrecisely = false;
+          if (freeSum !== undefined && freeSum.kind === "only_params") {
+            const exactIdsToScrub: number[] = [];
+            let allExact = true;
+            for (let pi = 0; pi < freeSum.paramRegs.length; pi++) {
+              const pReg = freeSum.paramRegs[pi]!;
+              const argVal = getReg(state, isa, pReg, curDepth);
+              if (
+                argVal.kind === "ptr" &&
+                argVal.region === "alloc" &&
+                argVal.lo === 0 &&
+                argVal.hi === 0 &&
+                argVal.allocId >= 0 &&
+                next.liveAllocs.has(argVal.allocId)
+              ) {
+                exactIdsToScrub.push(argVal.allocId);
+              } else {
+                allExact = false;
+                break;
+              }
+            }
+            if (allExact) {
+              for (let si = 0; si < exactIdsToScrub.length; si++) {
+                scrubFreedAlloc(next, exactIdsToScrub[si]!);
+              }
+              scrubbedPrecisely = true;
+            }
+          }
+          if (!scrubbedPrecisely) {
+            for (const allocId of Array.from(next.liveAllocs.keys())) {
+              scrubFreedAlloc(next, allocId);
+            }
           }
         }
         for (let ci = 0; ci < callerSaved.length; ci++) {
@@ -2656,22 +3638,170 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         return finalizeStep(next);
       }
 
-      // Refuse string / implicit-memory-write instructions (e.g., MOVS/STOS with or without REP) fail-closed.
+      // Shared x86-64 string-instruction (`rep movs`/`stos`/`lods`/`scas`/`cmps`) spatial-bounds proof.
       if (insn.opClass === "string") {
+        const spec = isa === "x86_64" ? parseX64StringOp(insn) : null;
+        if (spec === null) {
+          if (enforceChecks) {
+            totalStoresChecked += 1;
+            return fail(
+              "core-unproved-store",
+              insn.offset,
+              `string instruction '${insn.opName}' at 0x${insn.offset.toString(16)} is not a supported x86-64 string form`,
+            );
+          }
+          next.stackVals.clear();
+          for (let wi = 0; wi < insn.writesRegs.length; wi++) {
+            const w = normReg(isa, insn.writesRegs[wi]!);
+            if (w !== "rsp" && w !== "sp" && w !== "xzr") next.regs.set(w, VAL_TOP);
+          }
+          next.cmpFact = null;
+          return finalizeStep(next);
+        }
+
+        const strReadCtx = makeReadCtx(true, strictReadSafety);
+        const rcxVal = getReg(state, isa, "rcx", curDepth);
+        const rcxBounds = spec.usesRcx ? valBounds(rcxVal) : { lo: 1, hi: 1 };
+        const countBound =
+          rcxBounds !== null && Number.isFinite(rcxBounds.lo) && Number.isFinite(rcxBounds.hi)
+            ? { lo: rcxBounds.lo, hi: rcxBounds.hi }
+            : null;
+        const rsiVal = getReg(state, isa, "rsi", curDepth);
+        const rdiVal = getReg(state, isa, "rdi", curDepth);
+        const srcBound = spec.readsSrc ? absValToStringRegionBound(rsiVal, curDepth, state, strReadCtx) : null;
+        const dstBound =
+          spec.readsDst || spec.writesDst
+            ? absValToStringRegionBound(rdiVal, curDepth, state, strReadCtx)
+            : null;
+
+        // Phase 2 (`verifyCore`) already enforces `maySetDirectionFlagInsn(insn)` refusal across the
+        // entire core, so DF=0 is statically invariant on every path reaching this instruction.
+        const strRes = checkX64StringSpatialBounds({
+          spec,
+          dfGuaranteedZero: true,
+          count: countBound,
+          src: srcBound !== null ? [srcBound] : null,
+          dst: dstBound !== null ? [dstBound] : null,
+        });
+
         if (enforceChecks) {
-          totalStoresChecked += 1;
-          return fail(
-            "core-unproved-store",
-            insn.offset,
-            `string instruction '${insn.opName}' at 0x${insn.offset.toString(16)} has an implicit memory access not proved in bounds`,
-          );
+          if (spec.writesDst) totalStoresChecked += 1;
+          if (spec.readsSrc || spec.readsDst) totalReadsChecked += 1;
+          if (!strRes.ok) {
+            const failCode =
+              strRes.code === "uninitialized-read"
+                ? "core-uninitialized-read"
+                : spec.writesDst
+                  ? "core-unproved-store"
+                  : "core-unproved-read";
+            return fail(
+              failCode,
+              insn.offset,
+              `string instruction '${insn.opName}' at 0x${insn.offset.toString(16)} failed spatial bounds (${strRes.code}): ${strRes.reason}`,
+            );
+          }
         }
-        next.stackVals.clear();
+
+        const dropCmpFactForReg = (reg: string): void => {
+          if (next.cmpFact !== null && next.cmpFact.reg === reg) {
+            next.cmpFact = null;
+          }
+        };
+
+        if (strRes.ok) {
+          const post = strRes.post;
+          if (post.rcx.kind === "interval") {
+            next.regs.set(
+              "rcx",
+              post.rcx.lo === post.rcx.hi
+                ? { kind: "const", value: post.rcx.lo }
+                : { kind: "interval", lo: clampLo(post.rcx.lo), hi: clampHi(post.rcx.hi) },
+            );
+            invalidateCstrBytesForIdx(next, "rcx");
+            dropCmpFactForReg("rcx");
+          } else if (post.rcx.kind === "top") {
+            next.regs.set("rcx", VAL_TOP);
+            invalidateCstrBytesForIdx(next, "rcx");
+            dropCmpFactForReg("rcx");
+          }
+          if (post.srcDelta.kind === "interval") {
+            const deltaVal: AbsVal =
+              post.srcDelta.lo === post.srcDelta.hi
+                ? { kind: "const", value: post.srcDelta.lo }
+                : { kind: "interval", lo: clampLo(post.srcDelta.lo), hi: clampHi(post.srcDelta.hi) };
+            next.regs.set("rsi", addAbsVals(rsiVal, deltaVal));
+            invalidateCstrBytesForIdx(next, "rsi");
+            dropCmpFactForReg("rsi");
+          } else if (post.srcDelta.kind === "top") {
+            next.regs.set("rsi", VAL_TOP);
+            invalidateCstrBytesForIdx(next, "rsi");
+            dropCmpFactForReg("rsi");
+          }
+          if (post.dstDelta.kind === "interval") {
+            const deltaVal: AbsVal =
+              post.dstDelta.lo === post.dstDelta.hi
+                ? { kind: "const", value: post.dstDelta.lo }
+                : { kind: "interval", lo: clampLo(post.dstDelta.lo), hi: clampHi(post.dstDelta.hi) };
+            next.regs.set("rdi", addAbsVals(rdiVal, deltaVal));
+            invalidateCstrBytesForIdx(next, "rdi");
+            dropCmpFactForReg("rdi");
+          } else if (post.dstDelta.kind === "top") {
+            next.regs.set("rdi", VAL_TOP);
+            invalidateCstrBytesForIdx(next, "rdi");
+            dropCmpFactForReg("rdi");
+          }
+          if (post.rax === "u32") {
+            next.regs.set("rax", { kind: "interval", lo: 0, hi: 0xffff_ffff });
+            invalidateCstrBytesForIdx(next, "rax");
+            dropCmpFactForReg("rax");
+          } else if (post.rax === "top") {
+            next.regs.set("rax", VAL_TOP);
+            invalidateCstrBytesForIdx(next, "rax");
+            dropCmpFactForReg("rax");
+          }
+          for (let ai = 0; ai < strRes.accesses.length; ai++) {
+            const acc = strRes.accesses[ai]!;
+            if (acc.role === "dst-write" && rdiVal.kind === "ptr" && rdiVal.region === "stack") {
+              invalidateOverlappingStackVals(next.stackVals, acc.accessLo, acc.accessHi);
+              invalidateOverlappingSavedSlots(next.savedSlots, acc.accessLo, acc.accessHi);
+              invalidateOverlappingSavedSlots(next.restorableSlots, acc.accessLo, acc.accessHi);
+              if (acc.guaranteedHi > acc.guaranteedLo) {
+                markInitializedStackRange(next.initStackBytes, acc.guaranteedLo, acc.guaranteedHi - acc.guaranteedLo);
+              }
+            }
+          }
+        } else {
+          // Non-enforce pass before loop bounds stabilize: havoc written regs and stack values conservatively.
+          if (spec.writesDst) next.stackVals.clear();
+          if (spec.usesRcx) {
+            next.regs.set("rcx", VAL_TOP);
+            invalidateCstrBytesForIdx(next, "rcx");
+            dropCmpFactForReg("rcx");
+          }
+          if (spec.readsSrc) {
+            next.regs.set("rsi", VAL_TOP);
+            invalidateCstrBytesForIdx(next, "rsi");
+            dropCmpFactForReg("rsi");
+          }
+          if (spec.readsDst || spec.writesDst) {
+            next.regs.set("rdi", VAL_TOP);
+            invalidateCstrBytesForIdx(next, "rdi");
+            dropCmpFactForReg("rdi");
+          }
+          if (spec.writesRax) {
+            next.regs.set("rax", VAL_TOP);
+            invalidateCstrBytesForIdx(next, "rax");
+            dropCmpFactForReg("rax");
+          }
+        }
+        // Any register written by the string instruction invalidates any comparison fact mentioning it,
+        // even when the instruction does not modify architectural flags (e.g., `lods`/`movs`/`stos`).
         for (let wi = 0; wi < insn.writesRegs.length; wi++) {
-          const w = normReg(isa, insn.writesRegs[wi]!);
-          if (w !== "rsp" && w !== "sp" && w !== "xzr") next.regs.set(w, VAL_TOP);
+          dropCmpFactForReg(normReg(isa, insn.writesRegs[wi]!));
         }
-        next.cmpFact = null;
+        if (spec.clobbersFlags) {
+          next.cmpFact = null;
+        }
         return finalizeStep(next);
       }
 
@@ -3080,7 +4210,9 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 }
                 return false;
               })();
-            if (!isValidArgvScanByte && !isValidArgvTableRead) {
+            const isCertifiedJtLoad =
+              certifiedJumpLoadOffsets !== undefined && certifiedJumpLoadOffsets.has(insn.offset);
+            if (!isValidArgvScanByte && !isValidArgvTableRead && !isCertifiedJtLoad) {
               const rChk = checkReadableRange(
                 rAddr,
                 ma.width,
@@ -3096,6 +4228,19 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                   insn.offset,
                   `read '${insn.opName}' at 0x${insn.offset.toString(16)} failed read safety: ${rChk.reason}`,
                 );
+              }
+            }
+            if (insn.opClass === "atomic" || insn.lockPrefix === true) {
+              const reqAlign = Math.max(ma.width, ma.requiredAlign ?? 1);
+              if (reqAlign > 1) {
+                const aChk = checkAtomicNaturalAlign(isa, ma, rAddr, reqAlign, state, addrBaseDepth);
+                if (!aChk.ok) {
+                  return fail(
+                    "core-unaligned-atomic",
+                    insn.offset,
+                    `atomic '${insn.opName}' at 0x${insn.offset.toString(16)} failed alignment check: ${aChk.reason}`,
+                  );
+                }
               }
             }
           }
@@ -3148,13 +4293,27 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
                 `store '${insn.opName}' at 0x${insn.offset.toString(16)} failed write safety: ${chk.reason}`,
               );
             }
+            if (insn.opClass === "atomic" || insn.lockPrefix === true) {
+              const reqAlign = Math.max(ma.width, ma.requiredAlign ?? 1);
+              if (reqAlign > 1) {
+                const aChk = checkAtomicNaturalAlign(isa, ma, addr, reqAlign, state, addrBaseDepth);
+                if (!aChk.ok) {
+                  return fail(
+                    "core-unaligned-atomic",
+                    insn.offset,
+                    `atomic '${insn.opName}' at 0x${insn.offset.toString(16)} failed alignment check: ${aChk.reason}`,
+                  );
+                }
+              }
+            }
           }
           // Unconditionally clear EVERY tracked stack slot and saved slot overlapping this store before recording any exact slot.
+          const isCondStore = isConditionalMemoryStore(insn);
           if (addr.kind === "ptr" && addr.region === "stack") {
             invalidateOverlappingStackVals(next.stackVals, addr.lo, addr.hi + ma.width);
             invalidateOverlappingSavedSlots(next.savedSlots, addr.lo, addr.hi + ma.width);
             invalidateOverlappingSavedSlots(next.restorableSlots, addr.lo, addr.hi + ma.width);
-            if (addr.lo === addr.hi) {
+            if (addr.lo === addr.hi && !isCondStore) {
               markInitializedStackBytes(next.initStackBytes, addr.lo, ma.width);
             }
             if (
@@ -3165,7 +4324,7 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
             ) {
               next.stackVals.set(-addr.lo, degradeForStackSpill(getReg(state, isa, insn.srcReg, curDepth)));
             }
-          } else if (addr.kind === "ptr" && addr.region === "caller_stack" && addr.lo === addr.hi) {
+          } else if (addr.kind === "ptr" && addr.region === "caller_stack" && addr.lo === addr.hi && !isCondStore) {
             const curSlice = next.callerStackSlices.get(addr.allocId);
             if (curSlice !== undefined) {
               const updatedInit = new Set<number>(curSlice.initBytes);
@@ -3337,8 +4496,18 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
         }
       }
 
+      if (insn.opClass === "atomic" || insn.lockPrefix === true) {
+        next.cmpFact = null;
+      }
+
       // Only refine an abstract value when the instruction writes strictly one non-SP register (`dst`).
-      if (writtenNonSp.length === 1 && dst !== null && writtenNonSp[0] === dst) {
+      if (
+        writtenNonSp.length === 1 &&
+        dst !== null &&
+        writtenNonSp[0] === dst &&
+        insn.opClass !== "atomic" &&
+        insn.lockPrefix !== true
+      ) {
         const isNarrowX64 = isa === "x86_64" && insn.opWidth < 64;
         const is32BitZeroExtX64 = isa === "x86_64" && insn.opWidth === 32;
         const isNarrowArm64 = isa === "aarch64" && insn.opWidth < 64;
@@ -3653,12 +4822,25 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       return outState;
     };
 
-    // Ascending fixpoint iteration with widening on loop headers.
-    while (wlHead < worklist.length) {
-      const idx = worklist[wlHead]!;
-      wlHead += 1;
-      inQueue.delete(idx);
+    // Ascending fixpoint iteration following Bourdoncle (1993) Weak Topological Ordering (WTO):
+    // acyclic merges compute exact unwidened joins in topological order, while widening applies
+    // strictly at WTO component heads (`MAX_ITERS_PER_FN = 256`, local engineering choice).
+    const computeJoinedInState = (idx: number): WsState | undefined => {
+      let acc: WsState | undefined = idx === entryIdx ? cloneState(initState) : undefined;
+      const preds = predList.get(idx);
+      if (preds !== undefined) {
+        for (let pi = 0; pi < preds.length; pi++) {
+          const pIdx = preds[pi]!;
+          const pOut = nodeOutState.get(pIdx);
+          if (pOut === undefined) continue;
+          const edgeState = computeEdgeState(pIdx, pOut, idx);
+          acc = acc === undefined ? cloneState(edgeState) : joinStates(acc, edgeState, false);
+        }
+      }
+      return acc;
+    };
 
+    const stepVertex = (idx: number, state: WsState): WriteSafetyFailure | null => {
       const visits = (visitCounts.get(idx) ?? 0) + 1;
       visitCounts.set(idx, visits);
       if (visits > MAX_ITERS_PER_FN) {
@@ -3668,50 +4850,103 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
           `write-safety abstract interpretation exceeded ${String(MAX_ITERS_PER_FN)} iterations at 0x${insns[idx]!.offset.toString(16)}`,
         );
       }
-
-      const state = inStates.get(idx)!;
       const stepRes = stepInsn(idx, state, false);
       if ("ok" in stepRes) return stepRes;
-      const outState = stepRes.next;
-      const succs = succMap.get(idx) ?? [];
+      nodeOutState.set(idx, stepRes.next);
+      return null;
+    };
 
-      for (let si = 0; si < succs.length; si++) {
-        const sIdx = succs[si]!;
-        const edgeState = computeEdgeState(idx, outState, sIdx);
-
-        const prevIn = inStates.get(sIdx);
-        if (prevIn === undefined) {
-          inStates.set(sIdx, cloneState(edgeState));
-          if (!inQueue.has(sIdx)) {
-            worklist.push(sIdx);
-            inQueue.add(sIdx);
-          }
-        } else if ((predCount.get(sIdx) ?? 0) <= 1) {
-          // Single-predecessor node (e.g. immediately after a branch guard): preserve exact narrowed state without widening.
-          if (!stateEquals(edgeState, prevIn)) {
-            inStates.set(sIdx, cloneState(edgeState));
-            if (!inQueue.has(sIdx)) {
-              worklist.push(sIdx);
-              inQueue.add(sIdx);
-            }
-          }
+    const stabilizeWto = (elements: readonly WtoElement[]): WriteSafetyFailure | null => {
+      for (let ei = 0; ei < elements.length; ei++) {
+        const el = elements[ei]!;
+        if (el.kind === "vertex") {
+          const cand = computeJoinedInState(el.idx);
+          if (cand === undefined) continue;
+          inStates.set(el.idx, cand);
+          const err = stepVertex(el.idx, cand);
+          if (err !== null) return err;
         } else {
-          const useWiden = sIdx <= idx && (visitCounts.get(sIdx) ?? 0) >= WIDEN_THRESHOLD;
-          const merged = joinStates(prevIn, edgeState, useWiden);
-          if (!stateEquals(merged, prevIn)) {
-            inStates.set(sIdx, merged);
-            if (!inQueue.has(sIdx)) {
-              worklist.push(sIdx);
-              inQueue.add(sIdx);
+          let compIter = 0;
+          while (true) {
+            const candHead = computeJoinedInState(el.head);
+            const prevHead = inStates.get(el.head);
+            const headDirty =
+              candHead !== undefined &&
+              (prevHead === undefined || !isSubState(candHead, prevHead));
+
+            let sideEntryDirty = false;
+            for (let si = 0; si < el.sideEntries.length; si++) {
+              const seIdx = el.sideEntries[si]!;
+              const candSe = computeJoinedInState(seIdx);
+              if (candSe === undefined) continue;
+              const prevSe = inStates.get(seIdx);
+              if (prevSe === undefined || !isSubState(candSe, prevSe)) {
+                sideEntryDirty = true;
+                break;
+              }
+            }
+
+            if (!headDirty && !sideEntryDirty) {
+              break;
+            }
+
+            if (candHead !== undefined) {
+              const nextHead =
+                prevHead === undefined
+                  ? candHead
+                  : joinStates(prevHead, candHead, compIter >= WIDEN_THRESHOLD);
+              if (prevHead === undefined || !stateEquals(nextHead, prevHead) || headDirty) {
+                inStates.set(el.head, nextHead);
+                const headErr = stepVertex(el.head, nextHead);
+                if (headErr !== null) return headErr;
+              }
+            }
+            const bodyErr = stabilizeWto(el.body);
+            if (bodyErr !== null) return bodyErr;
+            compIter += 1;
+            if (compIter > MAX_ITERS_PER_FN) {
+              return fail(
+                "core-write-safety-nonconvergent",
+                insns[el.head]!.offset,
+                `write-safety WTO component exceeded ${String(MAX_ITERS_PER_FN)} iterations at 0x${insns[el.head]!.offset.toString(16)}`,
+              );
             }
           }
         }
       }
-    }
+      return null;
+    };
+
+    const wtoErr = stabilizeWto(wto);
+    if (wtoErr !== null) return wtoErr;
+
+    const verifyPostFixpoint = (states: ReadonlyMap<number, WsState>): boolean => {
+      const entrySt = states.get(entryIdx);
+      if (entrySt === undefined || !isSubState(initState, entrySt)) {
+        return false;
+      }
+      for (const idx of succMap.keys()) {
+        if (!states.has(idx)) return false;
+      }
+      for (const [idx, st] of states) {
+        const sRes = stepInsn(idx, st, false);
+        if ("ok" in sRes) return false;
+        const succs = succMap.get(idx) ?? [];
+        for (let si = 0; si < succs.length; si++) {
+          const sIdx = succs[si]!;
+          const edgeState = computeEdgeState(idx, sRes.next, sIdx);
+          const targetState = states.get(sIdx);
+          if (targetState === undefined || !isSubState(edgeState, targetState)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
 
     // Sound transfer function (iii): self-certifying descending narrowing pass for guarded loop back-edges.
-    // Recomputes incoming states by unwidened join of predecessor edges (up to 4 iterations) and ONLY
-    // commits the narrowed map after verifying EVERY CFG edge remains a valid post-fixpoint (`isSubState`).
+    // Recomputes incoming states by unwidened join of predecessor edges (up to 16 iterations) and ONLY
+    // commits the narrowed map after verifying EVERY CFG edge remains a valid post-fixpoint (`verifyPostFixpoint`).
     let activeStates = inStates;
     const candidateStates = new Map<number, WsState>();
     for (const [k, v] of inStates) candidateStates.set(k, cloneState(v));
@@ -3746,37 +4981,72 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
       }
       if (!changed) break;
     }
-    if (narrowedAny) {
-      let certifiedPostFixpoint = isSubState(initState, candidateStates.get(entryIdx)!);
-      if (certifiedPostFixpoint) {
-        for (const [idx, st] of candidateStates) {
-          const sRes = stepInsn(idx, st, false);
-          if ("ok" in sRes) {
-            certifiedPostFixpoint = false;
-            break;
-          }
-          const succs = succMap.get(idx) ?? [];
-          for (let si = 0; si < succs.length; si++) {
-            const sIdx = succs[si]!;
-            const edgeState = computeEdgeState(idx, sRes.next, sIdx);
-            const targetState = candidateStates.get(sIdx);
-            if (targetState === undefined || !isSubState(edgeState, targetState)) {
-              certifiedPostFixpoint = false;
-              break;
-            }
-          }
-          if (!certifiedPostFixpoint) break;
-        }
-      }
-      if (certifiedPostFixpoint) {
-        activeStates = candidateStates;
-      }
+    if (narrowedAny && verifyPostFixpoint(candidateStates)) {
+      activeStates = candidateStates;
+    } else if (!verifyPostFixpoint(activeStates)) {
+      // Mandatory fail-closed certification gate: never run enforcement on uncertified abstract states.
+      return fail(
+        "core-write-safety-nonconvergent",
+        insns[entryIdx]!.offset,
+        `write-safety abstract interpretation failed post-fixpoint certification at 0x${insns[entryIdx]!.offset.toString(16)}`,
+      );
     }
 
     // Final verification pass: check every store, read, host buffer, contract call, and ret at the certified fixpoint!
-    for (const [idx, state] of activeStates) {
-      const checkRes = stepInsn(idx, state, true);
-      if ("ok" in checkRes) return checkRes;
+    if (runEnforcePass) {
+      for (const [idx, state] of activeStates) {
+        const checkRes = stepInsn(idx, state, true, propagateSummaries);
+        if ("ok" in checkRes) return checkRes;
+      }
+    } else if (propagateSummaries) {
+      // Summary-only round inside a non-trivial tail-call SCC: propagate call/tail-call summaries at the fixpoint.
+      for (const [idx, state] of activeStates) {
+        const insn = insns[idx]!;
+        if (insn.branchKind === "call" || insn.branchKind === "jmp") {
+          const checkRes = stepInsn(idx, state, false, true);
+          if ("ok" in checkRes) return checkRes;
+        }
+      }
+    }
+    return null;
+  };
+
+  for (let si = 0; si < sccsTopDown.length; si++) {
+    const comp = sccsTopDown[si]!;
+    if (comp.length === 1) {
+      const err = analyzeEntryFunction(comp[0]!, true, true, false);
+      if (err !== null) return err;
+    } else {
+      // Pure tail-call SCC (`depth === 0`): iterate entry summaries to a true fixpoint (widening
+      // after the first round) and fail closed if summaries do not converge within the cap.
+      // Never run the final enforcement pass using unconverged summaries.
+      const maxSccRounds = Math.min(MAX_ITERS_PER_FN, Math.max(comp.length * 4 + 8, 64));
+      let sccConverged = false;
+      for (let round = 0; round < maxSccRounds; round++) {
+        sccSummaryChanged = false;
+        const widenNow = round >= 1;
+        for (let ci = 0; ci < comp.length; ci++) {
+          const fnOff = comp[ci]!;
+          if (fnOff !== 0 && !helperEntrySummaries.has(fnOff)) continue;
+          const err = analyzeEntryFunction(fnOff, true, false, widenNow);
+          if (err !== null) return err;
+        }
+        if (!sccSummaryChanged) {
+          sccConverged = true;
+          break;
+        }
+      }
+      if (!sccConverged) {
+        return fail(
+          "core-write-safety-nonconvergent",
+          comp[0]!,
+          `tail-call SCC entry summaries at 0x${comp[0]!.toString(16)} did not converge within ${String(maxSccRounds)} rounds`,
+        );
+      }
+      for (let ci = 0; ci < comp.length; ci++) {
+        const err = analyzeEntryFunction(comp[ci]!, false, true, false);
+        if (err !== null) return err;
+      }
     }
   }
 
@@ -3788,5 +5058,6 @@ export function verifyWriteSafety(opts: VerifyWriteSafetyOptions): WriteSafetyRe
     readsChecked: totalReadsChecked,
     hostBuffersChecked: totalHostBuffersChecked,
     contractCallsChecked: totalContractCallsChecked,
+    hostOpenReadOnly: allHostOpenReadOnly,
   };
 }

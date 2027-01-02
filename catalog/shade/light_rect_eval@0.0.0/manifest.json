@@ -335,10 +335,12 @@
       "files": {
         "intent.md": "sha256:27fd86436525ac6463b63e5fff60d9f9657dbe2e4b1edc34225b7422de03d68c",
         "wasm32/code.hex": "sha256:16fdd26fc73555b63a91ee8c6eebf1844de33d8ff4392c600465335dae5f0526",
+        "wasm32/spec.json": "sha256:9d5957bd24c7f47484f03544914975af6a478f1e55d5a96f1d1773b639f57394",
         "wasm32/tests/public.json": "sha256:90610415a96054c5d9abf0457be87f5112253a3e70bb13d356eecf7f6e0ab768"
       },
-      "bundle_digest": "sha256:d547e8289c5e69f3f003a4ef4d31825eb6e374841f0140502d6f5fc0f1364699",
-      "tests_digest": "sha256:6de2e701e40385fb1d46f089f69b1a5d3d5cf1d66ecc97925adecd22d34f444e"
+      "bundle_digest": "sha256:41aa70905bcb1445e7b158d934dac9253d0c3df274d18e511f0c24d942d80079",
+      "tests_digest": "sha256:6de2e701e40385fb1d46f089f69b1a5d3d5cf1d66ecc97925adecd22d34f444e",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 128-bit IEEE-754 f32 rectangular area-light witness via load_u64 (directly_under_center nonzero illumination; 0 loops)."
     }
   }
 }

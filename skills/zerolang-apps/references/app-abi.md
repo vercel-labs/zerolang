@@ -52,6 +52,16 @@ All slots are invoked via direct relative `call` (`x86_64`, SysV args `rdi, rsi,
 - **Opcodes:** `1=CREATE_BUFFER`, `2=UPLOAD_BUFFER`, `3=DESTROY_RESOURCE`, `4=CREATE_TEXTURE_2D`, `5=CREATE_SHADER_PIPELINE` (requires `--allow-unverified-shaders`), `6=BEGIN_PASS` (`target_id = 0` for swapchain, `clear_argb`), `7=BIND_PIPELINE` (`kind: 1=BUILTIN, 2=CUSTOM`; built-ins: `1=SOLID_QUAD_2D`, `2=MESH_LIT_3D`, `3=OCEAN_WAVE_3D`), `8=BIND_VERTEX_BUFFER`, `9=DRAW`, `10=END_PASS`, `11=PRESENT_SWAPCHAIN`.
 - **Quotas & atomicity:** Validation completes before any state mutation; simultaneous preallocations + live memory cannot exceed `max_mem_bytes` (`<= 128 MiB`), live resources `<= 1024`, draws `<= 1024`, and pixel work `<= 16,777,216` per submit.
 
+### Additive `ZLGPU2` Command Stream Wire Format (Little-Endian)
+
+- **Header (`16 B`):** `+0..+7` `"ZLGPU2\0\0"`, `+8` `u32 command_count` (`<= 4096`), `+12` `u32 body_bytes` (`stream_len - 16`, `stream_len <= 4 MiB`). Retains all `ZLGPU1` opcodes `1..11` plus:
+  - `12=BIND_INDEX_BUFFER` (`payload_bytes = 16`, inside pass): `res_id`, `offset` (aligned to `2`/`4`), `index_format` (`1=U16`, `2=U32`); requires `INDEX` buffer usage.
+  - `13=DRAW_INDEXED` (`payload_bytes = 24`, inside pass): `index_count` (`1..1,000,000`, `<= 4,000,000` total per submit), `instance_count`, `first_index`, `base_vertex`, `first_instance`; validates both index-buffer byte bounds and referenced vertex indices against every bound vertex buffer.
+  - `14=BIND_UNIFORM_BUFFER` (`payload_bytes = 20`, inside pass): `slot` (`0..7`), `res_id`, `offset` (`16 B`-aligned), `byte_size` (`1..65536`); requires `UNIFORM` buffer usage.
+  - `15=UPLOAD_TEXTURE_2D` (`payload_bytes = 28 + byte_len`, outside pass): `res_id`, `dst_x`, `dst_y`, `width`, `height`, `byte_len` (`width * height * 4`), followed by texel bytes.
+  - `16=BIND_TEXTURE_2D` (`payload_bytes = 16`, inside pass): `slot` (`0..7`), `res_id`, `sampler_flags` (`bit0=LINEAR`, `bit1=REPEAT`); refuses binding the active render pass color target (`gpu-texture-target-hazard`).
+- **Backend-scaled pixel budget:** `ZLGPU2` scales the per-submit pixel-work budget to the target resolution and backend (`"null"`: `max(16 Mi, 8 × target_pixels)` capped at `128 Mi`, supporting multi-pass 4K `3840×2160` rendering; `"hardware"`: `max(256 Mi, 64 × target_pixels)` capped at `512 Mi`). `ZLGPU1` streams keep their fixed `16,777,216` cap and reject opcodes `12..16`.
+
 ## Portable Input Events (`HostInputEvent`, `32 B`) & HID Keys
 
 - Event kinds (`HOST_INPUT_KIND`): `1=KEY_DOWN`, `2=KEY_UP`, `3=TEXT_UTF8`, `4=MOUSE_MOVE`, `5=MOUSE_MOVE_REL`, `6=MOUSE_BUTTON`, `7=MOUSE_WHEEL`, `8=WIN_RESIZE`, `9=WIN_CLOSE`, `10=WIN_FOCUS`.
