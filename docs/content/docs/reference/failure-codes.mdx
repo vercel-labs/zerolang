@@ -350,6 +350,7 @@ subcommand on [Proving routines](/docs/prove). The taint, solver, and independen
 | `macho-invalid-code-signature` | <Num>1</Num> | `LC_CODE_SIGNATURE` has a malformed SuperBlob/CodeDirectory or a page hash mismatch over `0 .. codeLimit` |
 | `macho-resign-unsupported-layout` | <Num>1</Num> | `--ad-hoc-resign` cannot safely update or append `LC_CODE_SIGNATURE` / `__LINKEDIT` without overwriting data or shifting non-EOF structures |
 | `macho-resign-bad-ident` | <Num>1</Num> | An ad-hoc code-signature identifier is empty, longer than 255 bytes, or contains non-printable ASCII |
+| `macho-section-header-overlap`, `macho-symbol-header-overlap`, `macho-patch-header-overlap` | <Num>1</Num> | A non-zerofill Mach-O section, resolved text symbol, or patch span overlaps `mach_header_64` or the load command table (`0 .. 32 + sizeofcmds`) |
 
 ## Skills
 

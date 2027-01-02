@@ -13,10 +13,12 @@ import test from "node:test";
 import {
   CPU_TYPE_ARM64,
   CPU_TYPE_X86_64,
+  adHocResignMachO64,
   checkAndApplyMachOSymbolPatch,
   extractMachOSlice,
   parseForeignMachO,
   readForeignMachOFileBounded,
+  resolveMachOSymbol,
   verifyMachOCodeDirectoryHashes,
 } from "../src/foreign/macho-symbols.ts";
 import {
@@ -2942,6 +2944,33 @@ test("Universal/Fat Mach-O (FAT_MAGIC & FAT_MAGIC_64): --arch slice extraction p
 
   // 11. Thin x86_64 binary passed with --arch arm64
   assert.equal((extractMachOSlice(x64Slice, "arm64") as { ok: false; code: string }).code, "macho-arch-mismatch");
+
+  // 12. Unselected Fat slice defects (nested Fat header, mismatched inner cputype, > 16 MiB) MUST still fail closed even when selecting the valid arm64 slice!
+  const unselNested = buildSyntheticFatMachO([
+    { cputype: CPU_TYPE_X86_64, bytes: x64OnlyFat, align: 12 },
+    { cputype: CPU_TYPE_ARM64, bytes: arm64Slice, align: 14 },
+  ]);
+  const vmUnselNested = verifyForeignMachOContainer(unselNested, { arch: "arm64", allowedSyscalls: ["write"] });
+  assert.equal(vmUnselNested.ok, false);
+  assert.equal(vmUnselNested.code, "macho-bad-fat-header");
+
+  const unselMismatch = buildSyntheticFatMachO([
+    { cputype: CPU_TYPE_X86_64, bytes: arm64Slice, align: 12 },
+    { cputype: CPU_TYPE_ARM64, bytes: arm64Slice, align: 14 },
+  ]);
+  const vmUnselMismatch = verifyForeignMachOContainer(unselMismatch, { arch: "arm64", allowedSyscalls: ["write"] });
+  assert.equal(vmUnselMismatch.ok, false);
+  assert.equal(vmUnselMismatch.code, "macho-fat-cputype-mismatch");
+
+  const oversizedX64 = new Uint8Array(16 * 1024 * 1024 + 4096);
+  oversizedX64.set(x64Slice, 0);
+  const unselTooBig = buildSyntheticFatMachO([
+    { cputype: CPU_TYPE_X86_64, bytes: oversizedX64, align: 12 },
+    { cputype: CPU_TYPE_ARM64, bytes: arm64Slice, align: 14 },
+  ]);
+  const vmUnselTooBig = verifyForeignMachOContainer(unselTooBig, { arch: "arm64", allowedSyscalls: ["write"] });
+  assert.equal(vmUnselTooBig.ok, false);
+  assert.equal(vmUnselTooBig.code, "macho-too-large");
 });
 
 test("LC_DYLD_CHAINED_FIXUPS DYLD_CHAINED_PTR_START_MULTI: positive multi-start bind extraction & fail-closed negatives", () => {
@@ -3351,4 +3380,119 @@ test("macho-patch-check explicit opt-in --ad-hoc-resign: preserves original iden
   );
   assert.equal(resBadIdent.ok, false);
   assert.equal(resBadIdent.code, "macho-resign-bad-ident");
+});
+
+test("security regression: Mach-O header/load-command overlapping symbols and resigner corrupted ncmds/cmdsize fail closed", () => {
+  const cleanX64 = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_add_u32", bytes: [0x8d, 0x04, 0x37, 0xc3, 0x90, 0x90, 0x90, 0x90] }],
+  });
+  const parsedClean = parseForeignMachO(cleanX64);
+  assert.equal(parsedClean.ok, true);
+  assert.ok(parsedClean.macho.cmds_end > 32);
+
+  // 1. Crafted Mach-O where __TEXT,__text overlaps mach_header_64 (offset = 16 -> ncmds) and load commands (offset = 48):
+  for (const overlapOff of [16, 48]) {
+    const crafted = cleanX64.slice();
+    const dv = new DataView(crafted.buffer);
+    const sec1Off = 32 + 72; // __TEXT,__text section_64 header
+    dv.setBigUint64(sec1Off + 32, BigInt(0x100000000 + overlapOff), true); // addr
+    dv.setUint32(sec1Off + 48, overlapOff, true); // offset inside header/load commands!
+    // Point symbol _add_u32 n_value to 0x100000000 + overlapOff
+    dv.setBigUint64(0x3000 + 8, BigInt(0x100000000 + overlapOff), true);
+
+    const parsedCrafted = parseForeignMachO(crafted);
+    assert.equal(parsedCrafted.ok, false, `section at offset ${String(overlapOff)} overlapping header/load commands must fail closed`);
+    assert.equal(parsedCrafted.code, "macho-section-header-overlap");
+
+    // End-to-end CLI macho-patch-check --ad-hoc-resign MUST refuse it fail-closed!
+    const dir = mkdtempSync(join(tmpdir(), "zero-hdr-overlap-"));
+    try {
+      const p = join(dir, "crafted_hdr_overlap.macho");
+      writeFileSync(p, crafted);
+      const cli = runCli([
+        "macho-patch-check",
+        "--macho", p,
+        "--symbol", "add_u32",
+        "--abi", "sysv",
+        "--signature", "u64-to-u64",
+        "--replacement-hex", "b8 ff ff ff ff c3",
+        "--ad-hoc-resign",
+      ]);
+      assert.equal(cli.status, 1);
+      assert.equal((JSON.parse(cli.stdout) as { code: string }).code, "macho-section-header-overlap");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 2. Direct resolveMachOSymbol & checkAndApplyMachOSymbolPatch defense-in-depth: even a pre-built
+  //    ParsedForeignMachO with a symbol overlapping `[0, cmds_end)` MUST be refused fail-closed!
+  const cleanSym = parsedClean.macho.symbols[0]!;
+  const forgedMacho = {
+    ...parsedClean.macho,
+    symbols: [
+      {
+        ...cleanSym,
+        vaddr: 0x100000010,
+        file_offset: 16,
+      },
+    ],
+  };
+  const resolvedForged = resolveMachOSymbol(cleanX64, forgedMacho, "_add_u32");
+  assert.equal(resolvedForged.ok, false);
+  assert.equal(resolvedForged.code, "macho-symbol-header-overlap");
+
+  const patchForged = checkAndApplyMachOSymbolPatch(
+    cleanX64,
+    forgedMacho,
+    "_add_u32",
+    [0x31, 0xc0, 0xc3],
+    null,
+    { adHocResign: true },
+  );
+  assert.equal(patchForged.ok, false);
+  assert.equal(patchForged.code, "macho-symbol-header-overlap");
+
+  // 3. Direct adHocResignMachO64 defense-in-depth: corrupted ncmds (0xffffffff), OOB sizeofcmds,
+  //    mismatched sizeofcmds, zero cmdsize, OOB cmdsize, and header-overlapping sym MUST all fail
+  //    closed immediately without looping!
+  const corruptNcmds = cleanX64.slice();
+  new DataView(corruptNcmds.buffer).setUint32(16, 0xffffffff, true); // 4.29B load commands!
+  const rNcmds = adHocResignMachO64(corruptNcmds, parsedClean.macho, cleanSym, "zerolang-ad-hoc");
+  assert.equal(rNcmds.ok, false);
+  assert.equal(rNcmds.code, "macho-too-many-load-cmds");
+
+  const corruptSizeofOob = cleanX64.slice();
+  new DataView(corruptSizeofOob.buffer).setUint32(20, 0x7fffffff, true);
+  const rSizeOob = adHocResignMachO64(corruptSizeofOob, parsedClean.macho, cleanSym, "zerolang-ad-hoc");
+  assert.equal(rSizeOob.ok, false);
+  assert.equal(rSizeOob.code, "macho-bad-load-cmds");
+
+  const corruptSizeofDrift = cleanX64.slice();
+  new DataView(corruptSizeofDrift.buffer).setUint32(20, parsedClean.macho.cmds_end - 32 + 16, true);
+  const rSizeDrift = adHocResignMachO64(corruptSizeofDrift, parsedClean.macho, cleanSym, "zerolang-ad-hoc");
+  assert.equal(rSizeDrift.ok, false);
+  assert.equal(rSizeDrift.code, "macho-bad-load-cmds");
+
+  const corruptZeroCmdsize = cleanX64.slice();
+  new DataView(corruptZeroCmdsize.buffer).setUint32(32 + 4, 0, true); // cmdsize = 0!
+  const rZeroCmd = adHocResignMachO64(corruptZeroCmdsize, parsedClean.macho, cleanSym, "zerolang-ad-hoc");
+  assert.equal(rZeroCmd.ok, false);
+  assert.equal(rZeroCmd.code, "macho-bad-load-cmds");
+
+  const corruptOobCmdsize = cleanX64.slice();
+  new DataView(corruptOobCmdsize.buffer).setUint32(32 + 4, 0x1000, true); // cmdsize > cmdsEnd
+  const rOobCmd = adHocResignMachO64(corruptOobCmdsize, parsedClean.macho, cleanSym, "zerolang-ad-hoc");
+  assert.equal(rOobCmd.ok, false);
+  assert.equal(rOobCmd.code, "macho-bad-load-cmds");
+
+  const rSymOverlap = adHocResignMachO64(
+    cleanX64,
+    parsedClean.macho,
+    { ...cleanSym, file_offset: 16, vaddr: 0x100000010 },
+    "zerolang-ad-hoc",
+  );
+  assert.equal(rSymOverlap.ok, false);
+  assert.equal(rSymOverlap.code, "macho-patch-header-overlap");
 });

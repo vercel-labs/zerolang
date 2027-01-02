@@ -1305,6 +1305,53 @@ export function extractMachOSlice(
       }
     }
 
+    // Validate EVERY slice in the Fat container (both selected and unselected) for thin size cap,
+    // non-nested Fat headers, valid Mach-O magic, and matching inner cputype.
+    const MH_MAGIC_32 = 0xfeedface;
+    for (let i = 0; i < slices.length; i++) {
+      const s = slices[i]!;
+      if (s.size > MAX_FOREIGN_MACHO_BYTES) {
+        return {
+          ok: false,
+          code: "macho-too-large",
+          message: `universal/fat Mach-O slice #${String(i)} (${String(s.size)} bytes) exceeds ${String(MAX_FOREIGN_MACHO_BYTES)}-byte cap`,
+        };
+      }
+      const sliceMagicBE = readU32BE(bytes, s.offset);
+      const sliceMagicLE = readU32LE(bytes, s.offset);
+      if (
+        sliceMagicBE === FAT_MAGIC ||
+        sliceMagicBE === FAT_MAGIC_64 ||
+        sliceMagicLE === FAT_MAGIC ||
+        sliceMagicLE === FAT_MAGIC_64
+      ) {
+        return {
+          ok: false,
+          code: "macho-bad-fat-header",
+          message: `universal/fat Mach-O slice #${String(i)} contains a nested fat header; refusing fail-closed`,
+        };
+      }
+      let sliceInnerCpu: number;
+      if (sliceMagicLE === MH_MAGIC_64 || sliceMagicLE === MH_MAGIC_32) {
+        sliceInnerCpu = readU32LE(bytes, s.offset + 4);
+      } else if (sliceMagicBE === MH_MAGIC_64 || sliceMagicBE === MH_MAGIC_32) {
+        sliceInnerCpu = readU32BE(bytes, s.offset + 4);
+      } else {
+        return {
+          ok: false,
+          code: "macho-bad-magic",
+          message: `universal/fat Mach-O slice #${String(i)} does not start with a valid Mach-O magic`,
+        };
+      }
+      if (sliceInnerCpu !== s.cputype) {
+        return {
+          ok: false,
+          code: "macho-fat-cputype-mismatch",
+          message: `universal/fat Mach-O slice #${String(i)} fat_arch cputype 0x${s.cputype.toString(16)} disagrees with inner mach_header cputype 0x${sliceInnerCpu.toString(16)}`,
+        };
+      }
+    }
+
     const availLabels = slices.map((s) => s.arch);
     if (arch === null) {
       return {
@@ -1658,6 +1705,13 @@ export function parseForeignMachO(
         const secType = sFlags & SECTION_TYPE_MASK;
         const isZeroFill = secType === S_ZEROFILL || secType === S_GB_ZEROFILL;
         if (!isZeroFill && size > 0) {
+          if (offset < cmdsEnd) {
+            return {
+              ok: false,
+              code: "macho-section-header-overlap",
+              message: `section ${sSegname},${sectname} file offset 0x${offset.toString(16)} overlaps mach_header_64/load commands (0..0x${cmdsEnd.toString(16)})`,
+            };
+          }
           if (offset + size > bytes.length) {
             return {
               ok: false,
@@ -2459,6 +2513,13 @@ export function resolveMachOSymbol(
       ok: false,
       code: "macho-section-segment-mismatch",
       message: `symbol "${sym.name}" section file offset 0x${sym.file_offset.toString(16)} disagrees with segment ${mapped.segment.segname} mapping 0x${mapped.fileOffset.toString(16)} for VA 0x${sym.vaddr.toString(16)}`,
+    };
+  }
+  if (sym.file_offset < macho.cmds_end || mapped.fileOffset < macho.cmds_end) {
+    return {
+      ok: false,
+      code: "macho-symbol-header-overlap",
+      message: `symbol "${sym.name}" file offset 0x${mapped.fileOffset.toString(16)} overlaps mach_header_64/load commands (0..0x${macho.cmds_end.toString(16)})`,
     };
   }
   if (macho.filetype !== "MH_OBJECT" && (mapped.segment.initprot & VM_PROT_EXECUTE) === 0) {
@@ -3291,7 +3352,7 @@ function buildAdHocCodeSignatureSuperBlob(
  * Fails closed on unsupported layouts (non-EOF signature, unaligned `dataoff`, insufficient zero
  * header slack, or size exceeding `MAX_FOREIGN_MACHO_BYTES`).
  */
-function adHocResignMachO64(
+export function adHocResignMachO64(
   patched: Uint8Array,
   macho: ParsedForeignMachO,
   sym: MachOSymbolEntry,
@@ -3323,6 +3384,40 @@ function adHocResignMachO64(
     }
   }
 
+  // Re-validate mach_header_64 and load command table bounds directly against `patched`
+  // so corrupted/mutated headers can never cause an unbounded or OOB load-command walk.
+  if (patched.length < 32 || readU32LE(patched, 0) !== MH_MAGIC_64) {
+    return {
+      ok: false,
+      code: "macho-bad-magic",
+      message: "ad-hoc resign requires a valid 64-bit little-endian mach_header_64",
+    };
+  }
+  const ncmds = readU32LE(patched, 16);
+  const sizeofcmds = readU32LE(patched, 20);
+  if (ncmds > MAX_MACHO_LOAD_CMDS) {
+    return {
+      ok: false,
+      code: "macho-too-many-load-cmds",
+      message: `Mach-O ncmds (${String(ncmds)}) exceeds limit of ${String(MAX_MACHO_LOAD_CMDS)}`,
+    };
+  }
+  const cmdsEnd = 32 + sizeofcmds;
+  if (cmdsEnd > patched.length || cmdsEnd !== macho.cmds_end) {
+    return {
+      ok: false,
+      code: "macho-bad-load-cmds",
+      message: `Mach-O load commands (32 + ${String(sizeofcmds)}) are out of bounds or disagree with parsed header`,
+    };
+  }
+  if (sym.file_offset < cmdsEnd) {
+    return {
+      ok: false,
+      code: "macho-patch-header-overlap",
+      message: `patched symbol "${sym.name}" at 0x${sym.file_offset.toString(16)} overlaps mach_header_64/load commands (0..0x${cmdsEnd.toString(16)})`,
+    };
+  }
+
   const prevDetails = inspectCodeSignatureDetails(patched, macho.code_signature);
   const vmPageSize = macho.target === "darwin-aarch64" ? 0x4000 : 0x1000;
 
@@ -3343,9 +3438,6 @@ function adHocResignMachO64(
   }
 
   // Locate load command offsets inside `patched` and collect data bounds for fail-closed checks.
-  const ncmds = readU32LE(patched, 16);
-  const sizeofcmds = readU32LE(patched, 20);
-  const cmdsEnd = 32 + sizeofcmds;
   let cmdOff = 32;
   let linkeditCmdOff = -1;
   let linkeditSeg: MachOSegment64 | null = null;
@@ -3369,8 +3461,22 @@ function adHocResignMachO64(
   }
 
   for (let c = 0; c < ncmds; c++) {
+    if (cmdOff + 8 > cmdsEnd) {
+      return {
+        ok: false,
+        code: "macho-bad-load-cmds",
+        message: `truncated load command #${String(c)} during ad-hoc resign`,
+      };
+    }
     const cmd = readU32LE(patched, cmdOff);
     const cmdsize = readU32LE(patched, cmdOff + 4);
+    if (cmdsize < 8 || (cmdsize & 3) !== 0 || cmdOff + cmdsize > cmdsEnd) {
+      return {
+        ok: false,
+        code: "macho-bad-load-cmds",
+        message: `invalid load command #${String(c)} size ${String(cmdsize)} during ad-hoc resign`,
+      };
+    }
     if (cmd === LC_SEGMENT_64 && cmdsize >= 72) {
       const segname = readFixedName(patched, cmdOff + 8, 16);
       if (segname === "__LINKEDIT") {
@@ -3663,6 +3769,13 @@ export function checkAndApplyMachOSymbolPatch(
   const resolved = resolveMachOSymbol(image, macho, symbolName, symbolVa);
   if (resolved.ok === false) return resolved;
   const sym = resolved.symbol;
+  if (sym.file_offset < macho.cmds_end) {
+    return {
+      ok: false,
+      code: "macho-patch-header-overlap",
+      message: `symbol "${sym.name}" at 0x${sym.file_offset.toString(16)} overlaps mach_header_64/load commands (0..0x${macho.cmds_end.toString(16)}); refusing in-place patch fail-closed`,
+    };
+  }
   // Also fail closed if the section containing `sym` declares any section relocations (`nreloc > 0`).
   for (let i = 0; i < macho.sections.length; i++) {
     const sec = macho.sections[i]!;
