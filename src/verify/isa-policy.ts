@@ -1217,7 +1217,7 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
       const modrmLen = x64ModrmExtraBytes(bytes, pos);
       if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated EVEX ModRM" } : finish();
       pos += modrmLen;
-      if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2))) {
+      if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2 || op === 0xc6))) {
         pos += 1;
       }
       if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated EVEX imm" } : finish();

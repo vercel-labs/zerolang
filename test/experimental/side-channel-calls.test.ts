@@ -1122,6 +1122,145 @@ test("memory-form vpsllvd refuses secret count data at public address and accept
   }
 });
 
+test("variable EVEX shifts and rotates pass x86_64-no-mul-v1 with public count and refuse secret count", () => {
+  // Representative newly admitted variable EVEX shifts/rotates (both memory-count and register-count forms):
+  //   vpsrlvd zmm0, zmm1, [rdi]   (62 f2 75 48 45 07)
+  //   vpsravd zmm0, zmm1, [rdi]   (62 f2 75 48 46 07)
+  //   vpsrlvw zmm0, zmm1, [rdi]   (62 f2 f5 48 10 07)
+  //   vprorvd zmm0, zmm1, [rdi]   (62 f2 75 48 14 07)
+  //   vprolvq zmm0, zmm1, [rdi]   (62 f2 f5 48 15 07)
+  const memCases: readonly { name: string; opBytes: readonly number[] }[] = [
+    { name: "vpsrlvd_mem", opBytes: [0x62, 0xf2, 0x75, 0x48, 0x45, 0x07] },
+    { name: "vpsravd_mem", opBytes: [0x62, 0xf2, 0x75, 0x48, 0x46, 0x07] },
+    { name: "vpsrlvw_mem", opBytes: [0x62, 0xf2, 0xf5, 0x48, 0x10, 0x07] },
+    { name: "vprorvd_mem", opBytes: [0x62, 0xf2, 0x75, 0x48, 0x14, 0x07] },
+    { name: "vprolvq_mem", opBytes: [0x62, 0xf2, 0xf5, 0x48, 0x15, 0x07] },
+  ];
+
+  for (const tc of memCases) {
+    // <op> zmm0, zmm1, [rdi]; vpxord zmm0, zmm0, zmm0; sub esi, esi; xor eax, eax; ret
+    const bytes = [...tc.opBytes, 0x62, 0xf1, 0x7d, 0x48, 0xef, 0xc0, 0x29, 0xf6, 0x31, 0xc0, 0xc3];
+    const cText = makeContractText({
+      id: `crypto/${tc.name}`,
+      bytes,
+      params: [
+        { reg: "rdi", name: "cnt", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 64 }, align: 1, nullable: false },
+        { reg: "rsi", name: "other", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+      clobbers: ["rax", "rsi", "flags"],
+    });
+    const contract = parseContract(cText);
+    const dec = decodeLeaf(bytes);
+    assert.equal(dec.ok, true, tc.name);
+    if (!dec.ok) continue;
+    const probe = verifyLeafWithStates([0x90, 0x90, 0x29, 0xf6, 0x31, 0xc0, 0xc3], FUNC_V2_PROFILE, null, contract);
+    assert.equal(probe.ok, true, tc.name);
+    if (!probe.ok) continue;
+    const states = probe.states.slice(0, dec.insns.length);
+
+    // Public count (`cnt` public, only `other` secret): MUST pass under x86_64-no-mul-v1
+    const pubSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        secrets: { params: [{ name: "other", scope: "value" }], returns: [{ name: "ok", classification: "public" }], erase: {} },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+      cText,
+    );
+    assert.equal(pubSpec.ok, true, tc.name);
+    if (pubSpec.ok) {
+      const rPub = verifySideChannelX64(dec.insns, states, pubSpec.spec, contract, null, FUNC_V2_PROFILE, "x86_64-no-mul-v1");
+      assert.equal(rPub.ok, true, `${tc.name} with public count must pass x86_64-no-mul-v1: ${rPub.ok ? "" : rPub.message}`);
+    }
+
+    // Secret count (`cnt` pointee secret): MUST fail with ct-secret-var-latency under x86_64-no-mul-v1
+    const secSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        secrets: { params: [{ name: "cnt", scope: "pointee" }], returns: [{ name: "ok", classification: "public" }], erase: {} },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+      cText,
+    );
+    assert.equal(secSpec.ok, true, tc.name);
+    if (secSpec.ok) {
+      const rSec = verifySideChannelX64(dec.insns, states, secSpec.spec, contract, null, FUNC_V2_PROFILE, "x86_64-no-mul-v1");
+      assert.equal(rSec.ok, false, `${tc.name} with secret count must fail x86_64-no-mul-v1`);
+      if (!rSec.ok) assert.equal(rSec.code, "ct-secret-var-latency", tc.name);
+    }
+  }
+
+  // Register-count EVEX variable shift (`vprorvd zmm0, zmm1, zmm2`):
+  //   vpbroadcastd zmm1, edi (secret data)
+  //   vpbroadcastd zmm2, esi (public count)
+  //   vprorvd zmm0, zmm1, zmm2
+  //   erase zmm0, zmm1, edi; xor eax, eax; ret
+  const regBytes = [
+    0x62, 0xf2, 0x7d, 0x48, 0x7c, 0xcf, // vpbroadcastd zmm1, edi
+    0x62, 0xf2, 0x7d, 0x48, 0x7c, 0xd6, // vpbroadcastd zmm2, esi
+    0x62, 0xf2, 0x75, 0x48, 0x14, 0xc2, // vprorvd zmm0, zmm1, zmm2
+    0x62, 0xf1, 0x7d, 0x48, 0xef, 0xc0, // vpxord zmm0, zmm0, zmm0
+    0x62, 0xf1, 0x75, 0x48, 0xef, 0xc9, // vpxord zmm1, zmm1, zmm1
+    0x29, 0xff,                         // sub edi, edi
+    0x31, 0xc0,                         // xor eax, eax
+    0xc3,                               // ret
+  ];
+  const regCText = makeContractText({
+    id: "crypto/vprorvd_reg",
+    bytes: regBytes,
+    params: [
+      { reg: "rdi", name: "data", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      { reg: "rsi", name: "cnt", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    ],
+    returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+    clobbers: ["rax", "rdi", "flags"],
+  });
+  const regContract = parseContract(regCText);
+  const regDec = decodeLeaf(regBytes);
+  assert.equal(regDec.ok, true);
+  if (!regDec.ok) return;
+  const regProbe = verifyLeafWithStates([0x90, 0x90, 0x90, 0x90, 0x90, 0x29, 0xff, 0x31, 0xc0, 0xc3], FUNC_V2_PROFILE, null, regContract);
+  assert.equal(regProbe.ok, true);
+  if (!regProbe.ok) return;
+  const regStates = regProbe.states.slice(0, regDec.insns.length);
+
+  // Secret data + public count -> MUST pass under x86_64-no-mul-v1
+  const regPubCntSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "data", scope: "value" }], returns: [{ name: "ok", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    regCText,
+  );
+  assert.equal(regPubCntSpec.ok, true);
+  if (regPubCntSpec.ok) {
+    const rOk = verifySideChannelX64(regDec.insns, regStates, regPubCntSpec.spec, regContract, null, FUNC_V2_PROFILE, "x86_64-no-mul-v1");
+    assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+  }
+
+  // Secret count (`cnt` secret) -> MUST fail with ct-secret-var-latency under x86_64-no-mul-v1
+  const regSecCntSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: { params: [{ name: "cnt", scope: "value" }], returns: [{ name: "ok", classification: "public" }], erase: {} },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    regCText,
+  );
+  assert.equal(regSecCntSpec.ok, true);
+  if (regSecCntSpec.ok) {
+    const rBad = verifySideChannelX64(regDec.insns, regStates, regSecCntSpec.spec, regContract, null, FUNC_V2_PROFILE, "x86_64-no-mul-v1");
+    assert.equal(rBad.ok, false);
+    if (!rBad.ok) assert.equal(rBad.code, "ct-secret-var-latency");
+  }
+});
+
 test("call site refuses secret stack/red-zone spill and secret preserved flags before call", () => {
   // Pure callee that preserves flags: mov eax, edi (89 f8); ret (c3)
   const calleeBytes = [0x89, 0xf8, 0xc3];
