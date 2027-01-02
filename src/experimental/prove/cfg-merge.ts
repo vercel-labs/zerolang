@@ -313,15 +313,17 @@ export function parseSmtStoreExpr(expr: string): { base: string; addr: string; v
  *   `(ite g (store base a v) base)` === `(store base a (ite g v (select base a)))`
  * Unrolls chains of up to `maxStores` stores on one branch against the unchanged base
  * array on the other branch (sound even when store addresses alias), eliminating array-level
- * `ite` splits in Z3's array theory solver.
+ * `ite` splits in Z3's array theory solver. Each intermediate store is bound via `bindStep`
+ * to an atomic SSA memory symbol so multi-byte/vector stores stay strictly O(M) linear.
  */
 export function tryHoistGuardedMemStore(
   guard: string,
   thenMem: string,
   elseMem: string,
   lookupDef: (sym: string) => string | undefined,
+  bindStep: (memExpr: string) => string | null,
   maxStores: number = 16,
-): string | null {
+): { matched: true; mem: string | null } | { matched: false } {
   const unwrapChain = (target: string, base: string): { addr: string; val: string }[] | null => {
     const rev: { addr: string; val: string }[] = [];
     let cur = target;
@@ -342,9 +344,14 @@ export function tryHoistGuardedMemStore(
     let cur = elseMem;
     for (let i = 0; i < thenChain.length; i++) {
       const s = thenChain[i]!;
-      cur = "(store " + cur + " " + s.addr + " (ite " + guard + " " + s.val + " (select " + cur + " " + s.addr + ")))";
+      // When `guard` is false, `cur === elseMem` by induction, so `(select elseMem s.addr)`
+      // is exact even when store addresses alias and avoids quadratic read-over-write chains.
+      const next = "(store " + cur + " " + s.addr + " (ite " + guard + " " + s.val + " (select " + elseMem + " " + s.addr + ")))";
+      const bound = bindStep(next);
+      if (bound === null) return { matched: true, mem: null };
+      cur = bound;
     }
-    return cur;
+    return { matched: true, mem: cur };
   }
 
   const elseChain = unwrapChain(elseMem, thenMem);
@@ -352,12 +359,15 @@ export function tryHoistGuardedMemStore(
     let cur = thenMem;
     for (let i = 0; i < elseChain.length; i++) {
       const s = elseChain[i]!;
-      cur = "(store " + cur + " " + s.addr + " (ite " + guard + " (select " + cur + " " + s.addr + ") " + s.val + "))";
+      const next = "(store " + cur + " " + s.addr + " (ite " + guard + " (select " + thenMem + " " + s.addr + ") " + s.val + "))";
+      const bound = bindStep(next);
+      if (bound === null) return { matched: true, mem: null };
+      cur = bound;
     }
-    return cur;
+    return { matched: true, mem: cur };
   }
 
-  return null;
+  return { matched: false };
 }
 
 /**

@@ -781,14 +781,25 @@ function attachArm64RoTableLemmas(st: Arm64SymState, addr: string, width: number
       const shift = width === 4 ? 2 : 3;
       const alignHi = width === 4 ? "1" : "2";
       const alignZero = width === 4 ? "#b00" : "#b000";
+      const aligned = "(= ((_ extract " + alignHi + " 0) " + off + ") " + alignZero + ")";
       const cond =
         "(and " + noWrap + " (bvuge " + boundAddr + " " + tLo + ") (bvule " + endAddr + " " + tHi +
-        ") (= ((_ extract " + alignHi + " 0) " + off + ") " + alignZero + "))";
+        ") " + aligned + ")";
       const idxExpr = "(bvlshr " + off + " " + bv64Int(shift) + ")";
       const s0Load = loadMem("s0_mem", boundAddr, width);
       const lemma = "(=> " + cond + " (= " + s0Load + " (" + tbl.entryFnName + " " + idxExpr + ")))";
       st.rodataLemmas.push(lemma);
       chargeChars(st.termBudget, lemma.length);
+      // Fallback byte lemmas for unaligned 4-/8-byte reads overlapping `[tLo, tHi)`.
+      tbl.byteFnUsed.used = true;
+      const notAligned = "(not " + aligned + ")";
+      for (let b = 0; b < width; b++) {
+        const ab = b === 0 ? boundAddr : "(bvadd " + boundAddr + " " + bv64Int(b) + ")";
+        const bCond = "(and " + notAligned + " (bvuge " + ab + " " + tLo + ") (bvult " + ab + " " + tHi + "))";
+        const bLemma = "(=> " + bCond + " (= (select s0_mem " + ab + ") (" + tbl.byteFnName + " (bvsub " + ab + " " + tLo + "))))";
+        st.rodataLemmas.push(bLemma);
+        chargeChars(st.termBudget, bLemma.length);
+      }
     } else {
       tbl.byteFnUsed.used = true;
       for (let b = 0; b < width; b++) {
@@ -4634,7 +4645,7 @@ function mergeArm64StateGroup(
     if (iteRes.allSame) {
       merged.mem = iteRes.value;
     } else {
-      let hoisted: string | null = null;
+      let hoistedMem: string | null = null;
       if (k === 2) {
         const defMap = new Map<string, string>();
         for (let di = 0; di < merged.defs.length; di++) {
@@ -4643,9 +4654,16 @@ function mergeArm64StateGroup(
           const sp = d.indexOf(" ", 3);
           if (sp > 3) defMap.set(d.slice(3, sp), d.slice(sp + 1, d.length - 1));
         }
-        hoisted = tryHoistGuardedMemStore(guards[0] as string, memVals[0] as string, memVals[1] as string, (sym) => defMap.get(sym));
+        const hoisted = tryHoistGuardedMemStore(
+          guards[0] as string,
+          memVals[0] as string,
+          memVals[1] as string,
+          (sym) => defMap.get(sym),
+          (expr) => bindMem(merged, expr),
+        );
+        if (hoisted.matched) hoistedMem = hoisted.mem;
       }
-      merged.mem = bindMem(merged, hoisted !== null ? hoisted : iteRes.expr);
+      merged.mem = hoistedMem !== null ? hoistedMem : bindMem(merged, iteRes.expr);
     }
   }
   const mergeFlag = (pick: (s: Arm64SymState) => string): string => {
@@ -5578,6 +5596,7 @@ export function emitArm64ProofVcs(
   // balanced-`ite` `define-fun` rodata lemmas attached on symbolic loads. Register every table
   // in `readRegions` only (never `writeRegions`), and assert every non-empty writable region is disjoint.
   const emittedRoByteVas = new Set<number>();
+  const roNonVacuityAsserts: string[] = [];
   const roTableLemmas: Arm64RoTableLemmaSpec[] = [];
   const emittedByteFnNames = new Set<string>();
   const flushUsedByteFns = (): void => {
@@ -5624,6 +5643,11 @@ export function emitArm64ProofVcs(
       const byteLits: string[] = [];
       for (let b = 0; b < tbl.bytes.length; b++) {
         byteLits.push(bv8Hex(tbl.bytes[b] as number));
+        const byteVa = tbl.va + b;
+        if (!emittedRoByteVas.has(byteVa)) {
+          emittedRoByteVas.add(byteVa);
+          roNonVacuityAsserts.push("(= (select s0_mem " + arm64RelocVaExpr(byteVa, jtIsPie) + ") " + bv8Hex(tbl.bytes[b] as number) + ")");
+        }
       }
       const byteFnName = "ro_tbl_b_" + String(tblIdx);
       const byteBody = buildBalancedIteBvTable(byteLits, "off", bv64Int);
@@ -5797,9 +5821,11 @@ export function emitArm64ProofVcs(
   entry.st.decls.length = 0;
   entry.st.path.length = 0;
 
-  // VC 0: Non-vacuity check (MUST be `sat`)
+  // VC 0: Non-vacuity check (MUST be `sat`; includes certified bytes of large jump tables
+  // so preconditions contradicting them fail closed rather than proving vacuously)
   const nvLines: string[] = [...baseHeader];
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
+  for (let i = 0; i < roNonVacuityAsserts.length; i++) nvLines.push("(assert " + (roNonVacuityAsserts[i] as string) + ")");
   for (let i = 0; i < foldNonVacuityAxioms.length; i++) nvLines.push("(assert " + (foldNonVacuityAxioms[i] as string) + ")");
   nvLines.push("(check-sat)");
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);

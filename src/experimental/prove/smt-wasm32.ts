@@ -4529,7 +4529,9 @@ function mergeWasmStateGroup(
     if (iteRes.allSame) {
       merged.mem = iteRes.value;
     } else {
-      let hoisted: string | null = null;
+      const memSort = isMemory64 ? "(Array (_ BitVec 64) (_ BitVec 8))" : "(Array (_ BitVec 32) (_ BitVec 8))";
+      let hoistedMem: string | null = null;
+      let hoistMatched = false;
       if (k === 2) {
         const defMap = new Map<string, string>();
         const pfxHead = "(= " + prefix + "_t";
@@ -4539,12 +4541,26 @@ function mergeWasmStateGroup(
           const sp = d.indexOf(" ", 3);
           if (sp > 3) defMap.set(d.slice(3, sp), d.slice(sp + 1, d.length - 1));
         }
-        hoisted = tryHoistGuardedMemStore(guards[0] as string, memVals[0] as string, memVals[1] as string, (sym) => defMap.get(sym));
+        const hoisted = tryHoistGuardedMemStore(
+          guards[0] as string,
+          memVals[0] as string,
+          memVals[1] as string,
+          (sym) => defMap.get(sym),
+          (expr) => shareBySort(merged, memSort, expr, prefix),
+        );
+        if (hoisted.matched) {
+          hoistMatched = true;
+          hoistedMem = hoisted.mem;
+        }
       }
-      const memSort = isMemory64 ? "(Array (_ BitVec 64) (_ BitVec 8))" : "(Array (_ BitVec 32) (_ BitVec 8))";
-      const shMem = shareBySort(merged, memSort, hoisted !== null ? hoisted : iteRes.expr, prefix);
-      if (shMem === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
-      merged.mem = shMem;
+      if (hoistMatched) {
+        if (hoistedMem === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+        merged.mem = hoistedMem;
+      } else {
+        const shMem = shareBySort(merged, memSort, iteRes.expr, prefix);
+        if (shMem === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during CFG merge" };
+        merged.mem = shMem;
+      }
     }
   }
   if (first.loc.kind === "returned") {

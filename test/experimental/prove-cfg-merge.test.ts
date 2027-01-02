@@ -7,6 +7,7 @@ import {
   MAX_TOTAL_SMT_CHARS,
   MAX_VC_CHARS,
   buildBalancedIteBvTable,
+  tryHoistGuardedMemStore,
 } from "../../src/experimental/prove/cfg-merge.ts";
 import {
   emitArm64ProofVcs,
@@ -861,5 +862,298 @@ test("wasm32 CFG join-point ite merge collapses 2^9 = 512 paths WITH memory stor
     if (vBad.ok) {
       assert.equal(runSmt2(solver.solver, vBad.vcs.find((v) => v.kind === "proof")!.smt2, 30_000).status, "sat", "false v128 spec on merged CFG must refute");
     }
+  }
+});
+
+test("review regression 1: multi-byte conditional store hoisting binds each step linearly (O(M), no 2^M term-budget blowup)", () => {
+  // Unit test: 16-byte chained store (e.g. SSE/NEON/Wasm v128 store) hoisted against base `s0_mem`.
+  const defs = new Map<string, string>();
+  let prev = "s0_mem";
+  for (let b = 0; b < 16; b++) {
+    const sym = "tm_" + String(b + 1);
+    defs.set(sym, "(store " + prev + " (bvadd s0_rsi #x" + b.toString(16).padStart(16, "0") + ") #x" + (0x10 + b).toString(16) + ")");
+    prev = sym;
+  }
+  const boundDefs: string[] = [];
+  let nextId = 100;
+  const res = tryHoistGuardedMemStore(
+    "tb_guard",
+    prev,
+    "s0_mem",
+    (sym) => defs.get(sym),
+    (expr) => {
+      const sym = "tm_" + String(nextId++);
+      boundDefs.push("(= " + sym + " " + expr + ")");
+      return sym;
+    },
+  );
+  assert.equal(res.matched, true);
+  if (!res.matched) return;
+  assert.ok(res.mem !== null);
+  assert.equal(boundDefs.length, 16);
+  let totalChars = 0;
+  for (const d of boundDefs) totalChars += d.length;
+  assert.ok(totalChars < 3_000, `16-byte hoisted store must stay O(M) (< 3000 chars), got ${String(totalChars)}`);
+
+  // End-to-end x86-64: 256-path CFG containing a conditional 16-byte SSE2 vector store
+  // (`movdqu [rsi], xmm0`, 16 chained byte stores) proves with Z3 without `prove-term-budget`!
+  const solver = resolveSolver("auto");
+  if (!solver.ok) return;
+  const code: number[] = [
+    0x31, 0xc0, // xor eax, eax
+    0x66, 0x0f, 0xef, 0xc0, // pxor xmm0, xmm0
+    // Branch 0: if (rdi & 1) { movdqu [rsi], xmm0; add eax, 1 }
+    0xf7, 0xc7, ...le32(1), // test edi, 1
+    0x74, 0x07, // jz +7 (movdqu [rsi], xmm0 [4 B] + add eax, 1 [3 B])
+    0xf3, 0x0f, 0x7f, 0x06, // movdqu xmmword ptr [rsi], xmm0 (4 B -> 16-byte store!)
+    0x83, 0xc0, 0x01, // add eax, 1 (3 B)
+  ];
+  for (let k = 1; k < 8; k++) {
+    code.push(0xf7, 0xc7, ...le32(1 << k)); // test edi, (1 << k)
+    code.push(0x74, 0x03); // jz +3
+    code.push(0x83, 0xc0, 0x01); // add eax, 1 (3 B)
+  }
+  code.push(0xc3); // ret
+  const lit64 = (v: number) => ({ op: "lit", sort: "u64", v });
+  const xParam = { op: "param", name: "x" };
+  const bit0 = { op: "bitand", a: xParam, b: lit64(1) };
+  const makeVecStoreSpec = (wrongLo: number) => {
+    const parsed = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "x", kind: "int", sort: "u64" },
+          { name: "out", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        ],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "load_u64", mem: "post", ptr: "out", off: lit64(0) },
+            b: {
+              op: "ite",
+              cond: { op: "eq", a: bit0, b: lit64(0) },
+              then: { op: "load_u64", mem: "pre", ptr: "out", off: lit64(0) },
+              else: lit64(wrongLo),
+            },
+          },
+          {
+            op: "eq",
+            a: { op: "load_u64", mem: "post", ptr: "out", off: lit64(8) },
+            b: {
+              op: "ite",
+              cond: { op: "eq", a: bit0, b: lit64(0) },
+              then: { op: "load_u64", mem: "pre", ptr: "out", off: lit64(8) },
+              else: lit64(0),
+            },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.message);
+    return parsed.ok ? parsed.spec : null!;
+  };
+  const okEmit = emitX64ProofVcs(code, makeVecStoreSpec(0), null);
+  assert.equal(okEmit.ok, true, okEmit.ok ? "" : `${okEmit.code}: ${okEmit.message}`);
+  if (okEmit.ok) {
+    const xProof = okEmit.vcs.find((v) => v.kind === "proof")!;
+    assert.ok(xProof.smt2.length < 30_000, `x86-64 16-byte conditional movdqu VC must stay compact (< 30 KB), got ${String(xProof.smt2.length)}`);
+  }
+
+  // End-to-end AArch64: 256-path CFG with conditional 16-byte NEON `str q0, [x1]` vector store proves & refutes with Z3!
+  const aWs: number[] = [
+    0x6e201c00, // eor v0.16b, v0.16b, v0.16b
+    0xd2800002, // mov x2, #0
+    0x36000060, // tbz x0, #0, +12
+    0x3d800020, // str q0, [x1] (16-byte NEON vector store!)
+    0x91000442, // add x2, x2, #1
+  ];
+  for (let k = 1; k < 8; k++) {
+    aWs.push((0x36000040 | (k << 19)) >>> 0); // tbz x0, #k, +8
+    aWs.push(0x91000442); // add x2, x2, #1
+  }
+  aWs.push(0xaa0203e0, 0xd65f03c0); // mov x0, x2; ret
+  const aVecOk = emitArm64ProofVcs(arm64Words(aWs), makeVecStoreSpec(0), null);
+  assert.equal(aVecOk.ok, true, aVecOk.ok ? "" : `${aVecOk.code}: ${aVecOk.message}`);
+  if (aVecOk.ok) {
+    assert.equal(aVecOk.vcs.filter((v) => v.kind === "proof").length, 1);
+    const aProof = aVecOk.vcs.find((v) => v.kind === "proof")!;
+    assert.ok(aProof.smt2.length < 15_000, `ARM64 16-byte conditional str q0 VC must stay compact, got ${String(aProof.smt2.length)}`);
+    for (const vc of aVecOk.vcs) {
+      assert.equal(runSmt2(solver.solver, vc.smt2, 30_000).status, vc.kind === "non_vacuity" ? "sat" : "unsat");
+    }
+  }
+  const aVecBad = emitArm64ProofVcs(arm64Words(aWs), makeVecStoreSpec(1), null);
+  assert.equal(aVecBad.ok, true);
+  if (aVecBad.ok) {
+    assert.equal(runSmt2(solver.solver, aVecBad.vcs.find((v) => v.kind === "proof")!.smt2, 30_000).status, "sat", "wrong 16-byte vector store spec must refute");
+  }
+});
+
+test("review regressions 2 & 3: large jump-table non-vacuity rejects contradicting requires, and unaligned 4-byte rodata reads prove (x86-64 + AArch64)", () => {
+  const solver = resolveSolver("auto");
+  if (!solver.ok) return;
+
+  const codeVa = 0x10000;
+  const tableVa = 0x20000;
+
+  // Build 256-entry x86-64 switch whose default arm reads an UNALIGNED 4-byte dword at `[tableVa + 1]`:
+  //   cmp rsi, 256; jae default; lea rcx, [rip+tbl]; movsxd rax, [rcx+rsi*4]; add rax, rcx; jmp rax
+  //   default: lea rcx, [rip+tbl]; mov eax, dword ptr [rcx + 1]; ret
+  //   case c (0..255): mov eax, c; ret
+  const xCode: number[] = [];
+  xCode.push(0x48, 0x81, 0xfe, ...le32(256)); // cmp rsi, 256
+  const xJaeDispIdx = xCode.length + 2;
+  xCode.push(0x0f, 0x83, 0, 0, 0, 0); // jae default
+  const xLea1Off = xCode.length;
+  xCode.push(0x48, 0x8d, 0x0d, ...le32(tableVa - (codeVa + xLea1Off + 7)));
+  xCode.push(0x48, 0x63, 0x04, 0xb1, 0x48, 0x01, 0xc8, 0xff, 0xe0);
+  const xDefOff = xCode.length;
+  const xJaeRel = le32(xDefOff - (xJaeDispIdx + 4));
+  for (let i = 0; i < 4; i++) xCode[xJaeDispIdx + i] = xJaeRel[i]!;
+  const xLea2Off = xCode.length;
+  xCode.push(0x48, 0x8d, 0x0d, ...le32(tableVa - (codeVa + xLea2Off + 7))); // lea rcx, [rip + tbl]
+  xCode.push(0x8b, 0x41, 0x01); // mov eax, dword ptr [rcx + 1] (UNALIGNED 4-byte read from large table!)
+  xCode.push(0xc3); // ret
+  const xCaseOffs: number[] = [];
+  for (let c = 0; c < 256; c++) {
+    xCaseOffs.push(xCode.length);
+    xCode.push(0xb8, ...le32(c), 0xc3);
+  }
+  const xRoBytes: number[] = [];
+  for (const off of xCaseOffs) xRoBytes.push(...le32(codeVa + off - tableVa));
+  const xUnalignedWord =
+    ((xRoBytes[1]! & 0xff) |
+      ((xRoBytes[2]! & 0xff) << 8) |
+      ((xRoBytes[3]! & 0xff) << 16) |
+      ((xRoBytes[4]! & 0xff) << 24)) >>> 0;
+  const xCtx: JumpTableContext = { codeVa, roRegions: [{ va: tableVa, bytes: xRoBytes }], isPie: false };
+
+  // Build 256-entry AArch64 switch whose default arm reads an UNALIGNED 4-byte word at `[tableVa + 1]`:
+  const pageDelta1 = Math.floor(tableVa / 4096) - Math.floor((codeVa + 8) / 4096);
+  const pageDelta2 = Math.floor(tableVa / 4096) - Math.floor((codeVa + 0x1c) / 4096);
+  const aWs: number[] = [
+    (0xf100003f | ((256 & 0xfff) << 10)) >>> 0, // 00: cmp x1, #256
+    0x540000c2, // 04: b.hs +24 (0x1c: default)
+    arm64AdrpWord(3, pageDelta1), // 08: adrp x3, #pageDelta1
+    arm64AddImmWord(3, 3, 0), // 0c: add x3, x3, #0
+    0xb8a17864, // 10: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064, // 14: add x4, x3, x4
+    0xd61f0080, // 18: br x4
+    arm64AdrpWord(3, pageDelta2), // 1c: default: adrp x3, #pageDelta2
+    arm64AddImmWord(3, 3, 0), // 20: add x3, x3, #0
+    0xb8401060, // 24: ldur w0, [x3, #1] (UNALIGNED 4-byte read from large table!)
+    0xd65f03c0, // 28: ret
+  ];
+  const aCaseOffs: number[] = [];
+  for (let c = 0; c < 256; c++) {
+    aCaseOffs.push(aWs.length * 4);
+    aWs.push((0xd2800000 | ((c & 0xffff) << 5)) >>> 0);
+    aWs.push(0xd65f03c0);
+  }
+  const aRoBytes: number[] = [];
+  for (const off of aCaseOffs) aRoBytes.push(...le32(codeVa + off - tableVa));
+  const aUnalignedWord =
+    ((aRoBytes[1]! & 0xff) |
+      ((aRoBytes[2]! & 0xff) << 8) |
+      ((aRoBytes[3]! & 0xff) << 16) |
+      ((aRoBytes[4]! & 0xff) << 24)) >>> 0;
+  const aCode = arm64Words(aWs);
+  const aCtx: JumpTableContext = { codeVa, roRegions: [{ va: tableVa, bytes: aRoBytes }], isPie: false };
+
+  // Regression 2 (non-vacuity): `requires` contradicting byte 0 of the 1024-byte jump table MUST make `vc_non_vacuity` `unsat`!
+  const makeContradictingSpec = (byte0: number) => {
+    const parsed = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 4 },
+          { name: "idx", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [
+          { op: "eq", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u64", v: tableVa } },
+          { op: "ne", a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } }, b: { op: "lit", sort: "u8", v: byte0 } },
+        ],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 12345 } }],
+      }),
+      null,
+    );
+    assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.message);
+    return parsed.ok ? parsed.spec : null!;
+  };
+
+  const xVacEmit = emitX64ProofVcs(xCode, makeContradictingSpec(xRoBytes[0]!), null, false, false, [], null, xCtx);
+  assert.equal(xVacEmit.ok, true, xVacEmit.ok ? "" : `${xVacEmit.code}: ${xVacEmit.message}`);
+  if (xVacEmit.ok) {
+    const nv = xVacEmit.vcs.find((v) => v.kind === "non_vacuity")!;
+    assert.equal(runSmt2(solver.solver, nv.smt2, 30_000).status, "unsat", "x86-64 vc_non_vacuity must detect precondition contradicting large jump table");
+  }
+
+  const aVacEmit = emitArm64ProofVcs(aCode, makeContradictingSpec(aRoBytes[0]!), null, false, false, [], null, aCtx);
+  assert.equal(aVacEmit.ok, true, aVacEmit.ok ? "" : `${aVacEmit.code}: ${aVacEmit.message}`);
+  if (aVacEmit.ok) {
+    const nv = aVacEmit.vcs.find((v) => v.kind === "non_vacuity")!;
+    assert.equal(runSmt2(solver.solver, nv.smt2, 30_000).status, "unsat", "AArch64 vc_non_vacuity must detect precondition contradicting large jump table");
+  }
+
+  // Regression 3 (unaligned 4-byte read from large jump table): exact value PROVES, wrong value REFUTES!
+  const makeUnalignedSpec = (expectedDefault: number) => {
+    const idx = { op: "param", name: "idx" };
+    const lit = (v: number) => ({ op: "lit", sort: "u64", v });
+    const parsed = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "unused", kind: "int", sort: "u64" },
+          { name: "idx", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "result", name: "r" },
+            b: {
+              op: "ite",
+              cond: { op: "ult", a: idx, b: lit(256) },
+              then: idx,
+              else: lit(expectedDefault),
+            },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.message);
+    return parsed.ok ? parsed.spec : null!;
+  };
+
+  const xUnOk = emitX64ProofVcs(xCode, makeUnalignedSpec(xUnalignedWord), null, false, false, [], null, xCtx);
+  assert.equal(xUnOk.ok, true, xUnOk.ok ? "" : `${xUnOk.code}: ${xUnOk.message}`);
+  if (xUnOk.ok) {
+    for (const vc of xUnOk.vcs) {
+      assert.equal(runSmt2(solver.solver, vc.smt2, 30_000).status, vc.kind === "non_vacuity" ? "sat" : "unsat", `x64 unaligned ${vc.name}`);
+    }
+  }
+  const xUnBad = emitX64ProofVcs(xCode, makeUnalignedSpec((xUnalignedWord ^ 1) >>> 0), null, false, false, [], null, xCtx);
+  assert.equal(xUnBad.ok, true);
+  if (xUnBad.ok) {
+    assert.equal(runSmt2(solver.solver, xUnBad.vcs.find((v) => v.name === "vc_entry_0_ret")!.smt2, 30_000).status, "sat", "x64 wrong unaligned read spec must refute");
+  }
+
+  const aUnOk = emitArm64ProofVcs(aCode, makeUnalignedSpec(aUnalignedWord), null, false, false, [], null, aCtx);
+  assert.equal(aUnOk.ok, true, aUnOk.ok ? "" : `${aUnOk.code}: ${aUnOk.message}`);
+  if (aUnOk.ok) {
+    for (const vc of aUnOk.vcs) {
+      assert.equal(runSmt2(solver.solver, vc.smt2, 30_000).status, vc.kind === "non_vacuity" ? "sat" : "unsat", `arm64 unaligned ${vc.name}`);
+    }
+  }
+  const aUnBad = emitArm64ProofVcs(aCode, makeUnalignedSpec((aUnalignedWord ^ 1) >>> 0), null, false, false, [], null, aCtx);
+  assert.equal(aUnBad.ok, true);
+  if (aUnBad.ok) {
+    assert.equal(runSmt2(solver.solver, aUnBad.vcs.find((v) => v.name === "vc_entry_0_ret")!.smt2, 30_000).status, "sat", "arm64 wrong unaligned read spec must refute");
   }
 });
