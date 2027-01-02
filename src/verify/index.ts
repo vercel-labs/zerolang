@@ -478,9 +478,7 @@ export function verifyLeaf(
   const cacheEligible =
     verifyCache !== null &&
     !hasWaivers &&
-    waiverWindows === null &&
-    abiCtx === null &&
-    contract === null;
+    waiverWindows === null;
 
   if (cacheEligible) {
     const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
@@ -504,6 +502,8 @@ export function verifyLeaf(
         callCtx,
         jumpTableCtx,
         allowedSyscalls,
+        contract,
+        abiCtx,
       );
       if (plan !== null) {
         const hitRaw = verifyCache.get(plan.key, "leaf-v1");

@@ -257,15 +257,53 @@ test("CLI: --target linux-aarch64 rejects x86-64 --ct-model and missing --contra
       requires: [],
       ensures: [{ op: "lit", sort: "bool", v: true }],
     }));
-    const rNoContract = runZero([
+    const rNoContractLeak = runZero([
       "--experimental=prove", "prove",
       "--target", "linux-aarch64",
       "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
       "--spec", standaloneSpec,
       "--mode", "side-channel",
     ]);
-    assert.equal(rNoContract.status, 1);
-    assert.equal(JSON.parse(rNoContract.stdout).code, "prove-contract-required");
+    assert.equal(rNoContractLeak.status, 1);
+    assert.equal(JSON.parse(rNoContractLeak.stdout).code, "ct-secret-return-leak");
+
+    // With explicit declassification of `equal`, standalone AArch64 CT passes as CONDITIONAL_PROVED
+    // with mandatory `caller_disjointness_assumed` premise.
+    const standaloneDeclassSpec = join(dir, "standalone-declass.spec.json");
+    writeFileSync(standaloneDeclassSpec, JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "b", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "equal", sort: "u64" }],
+      secrets: {
+        params: [{ name: "a", scope: "pointee" }],
+        returns: [{ name: "equal", classification: "declassified", reason: "constant-time memeq boolean" }],
+        erase: {},
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }));
+    const rStandaloneOk = runZero([
+      "--experimental=prove", "prove",
+      "--target", "linux-aarch64",
+      "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
+      "--spec", standaloneDeclassSpec,
+      "--mode", "side-channel",
+    ]);
+    assert.equal(rStandaloneOk.status, 0, rStandaloneOk.stdout + rStandaloneOk.stderr);
+    const armStandaloneObj = JSON.parse(rStandaloneOk.stdout) as {
+      ok: boolean;
+      verdict: string;
+      contract_sha256: string | null;
+      assumption_ledger: { id: string; attested: boolean }[];
+    };
+    assert.equal(armStandaloneObj.ok, true);
+    assert.equal(armStandaloneObj.verdict, "CONDITIONAL_PROVED");
+    assert.equal(armStandaloneObj.contract_sha256, null);
+    assert.ok(armStandaloneObj.assumption_ledger.some((e) => e.id === "caller_disjointness_assumed" && e.attested === false));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1056,4 +1094,84 @@ test("AArch64 clz and cls are fixed_all under aarch64-dit-v2 (32-bit and 64-bit)
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("AArch64 secret-erasure taints all 128 bits of native vec4f parameters and refuses unerased upper half", () => {
+  // 1. Negative: secret vec4f parameter in v0, returning only low 64 bits (kind: "f64", secret)
+  //    with bare `ret` leaves v0:bits[64..127] unerased -> MUST fail with ct-secret-reg-not-erased!
+  const v0VecParam = [{ reg: "v0", name: "sv", kind: "vec4f" }];
+  const d0SecretRet = [{ reg: "v0", name: "r", kind: "f64" }];
+  const v0SecretRetSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "sv", scope: "value" }],
+      returns: [{ name: "r", classification: "secret" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const v0Opts = {
+    params: v0VecParam,
+    returns: d0SecretRet,
+    clobbers: ["x0", "v0", "flags"],
+    profileId: "zerolang-neon-arm64-v1",
+  };
+  const rUnerasedUpper = checkArm64Direct([0xd65f03c0], v0SecretRetSpec, v0Opts, NEON_ARM64_PROFILE);
+  assert.equal(rUnerasedUpper.ok, false, "vec4f upper 64 bits left unerased on 64-bit f64 return must fail");
+  if (!rUnerasedUpper.ok) {
+    assert.equal(rUnerasedUpper.code, "ct-secret-reg-not-erased");
+    assert.equal(rUnerasedUpper.detail, "v0:bits[64..127]");
+  }
+
+  // Positive 1: `fmov d0, d0` (0x1e604000) preserves low 64-bit secret return and architecturally
+  //             zeroes v0:bits[64..127] -> passes!
+  const rErasedUpper = checkArm64Direct([0x1e604000, 0xd65f03c0], v0SecretRetSpec, v0Opts, NEON_ARM64_PROFILE);
+  assert.equal(rErasedUpper.ok, true, rErasedUpper.ok ? "" : rErasedUpper.message);
+
+  // 2. Negative: secret vec4f parameter in callee-saved v8 (preserves: ["v8"] covers low 64 bits
+  //    d8 under AAPCS64, while v8:bits[64..127] is caller-saved and MUST be erased) -> bare
+  //    `movz x0, #0; ret` MUST fail on v8:bits[64..127]!
+  const v8VecParam = [{ reg: "v8", name: "sv", kind: "vec4f" }];
+  const pubRetSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "sv", scope: "value" }],
+      returns: [{ name: "r", classification: "public" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const v8PresOpts = {
+    params: v8VecParam,
+    clobbers: ["x0", "flags"],
+    preserves: ["v8"],
+    profileId: "zerolang-neon-arm64-v1",
+  };
+  const rV8Unerased = checkArm64Direct([0xd2800000, 0xd65f03c0], pubRetSpec, v8PresOpts, NEON_ARM64_PROFILE);
+  assert.equal(rV8Unerased.ok, false, "callee-saved v8 upper 64 bits of secret vec4f left unerased must fail");
+  if (!rV8Unerased.ok) {
+    assert.equal(rV8Unerased.code, "ct-secret-reg-not-erased");
+    assert.equal(rV8Unerased.detail, "v8:bits[64..127]");
+  }
+
+  // Positive 2: full 128-bit secret vec4f return in v0 (`ret`) -> passes!
+  const v0FullRetOpts = {
+    params: v0VecParam,
+    returns: [{ reg: "v0", name: "r", kind: "vec4f" }],
+    clobbers: ["x0", "v0", "flags"],
+    profileId: "zerolang-neon-arm64-v1",
+  };
+  const rFullRet = checkArm64Direct([0xd65f03c0], v0SecretRetSpec, v0FullRetOpts, NEON_ARM64_PROFILE);
+  assert.equal(rFullRet.ok, true, rFullRet.ok ? "" : rFullRet.message);
+
+  // Positive 3: full 128-bit wipe `movi v0.2d, #0; movz x0, #0; ret` -> passes!
+  const v0PubOpts = {
+    params: v0VecParam,
+    clobbers: ["x0", "v0", "flags"],
+    profileId: "zerolang-neon-arm64-v1",
+  };
+  const rFullWipe = checkArm64Direct([0x6f00e400, 0xd2800000, 0xd65f03c0], pubRetSpec, v0PubOpts, NEON_ARM64_PROFILE);
+  assert.equal(rFullWipe.ok, true, rFullWipe.ok ? "" : rFullWipe.message);
 });

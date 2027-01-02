@@ -14,6 +14,11 @@ import { dominates, type Cfg, type Violation } from "./cfg.ts";
 import { andMaskRounding, defaultEntryStackResidue, pow2AlignOfConst } from "./align.ts";
 import { negateCondition, normalizeCond, signedCondAsUnsigned, unsignedCond } from "./cond.ts";
 import {
+  restoreX64StringPreservedWalks,
+  stepDirectionFlagZero,
+  stepX64StringFlow,
+} from "./x64-string-bounds.ts";
+import {
   MAX_ALIGN,
   MAX_WALK_COEFF,
   SINT32_MIN,
@@ -2651,6 +2656,13 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
 
   if (op === "pop") {
     const reg = insn.dstReg;
+    if (
+      reg !== null &&
+      (archNormalizeReg(arch, reg) === profile.stackReg ||
+        (insn.opWidth !== null && insn.opWidth !== 64))
+    ) {
+      return "untracked-rsp";
+    }
     const topPushed =
       state.frame.pushedDepths.length > 0
         ? (state.frame.pushedDepths[state.frame.pushedDepths.length - 1] as number)
@@ -3355,6 +3367,35 @@ export function applyInsn(
   }
 
   const next = copyState(state);
+
+  if (arch.id === "linux-x86_64") {
+    const nextDfZero = stepDirectionFlagZero(state.dfUnknown !== true, insn);
+    if (nextDfZero) {
+      delete next.dfUnknown;
+    } else {
+      next.dfUnknown = true;
+    }
+    if (insn.opClass === "string") {
+      const step = stepX64StringFlow(state, next, insn, arch);
+      if (step.clobbersFlags) {
+        next.flags = null;
+      } else if (next.flags !== null) {
+        for (let wi = 0; wi < step.writtenRegs.length; wi++) {
+          const idx = archGprIndex(arch, step.writtenRegs[wi]!);
+          if (idx >= 0 && flagsMention(next.flags, idx)) {
+            next.flags = null;
+            break;
+          }
+        }
+      }
+      const wMask = regMask(step.writtenRegs, arch);
+      syncWalks(state, next, insn, wMask, arch);
+      syncRegRelations(state, next, insn, wMask, arch);
+      restoreX64StringPreservedWalks(next, step.preservedWalks);
+      establishWalks(next, profile, arch, walkHints);
+      return { ok: true, state: normalizeStateInPlace(next) };
+    }
+  }
 
   for (const written of insn.writesRegs) {
     if (archNormalizeReg(arch, written) === profile.stackReg && insn.opName !== "push" && insn.opName !== "pop") {

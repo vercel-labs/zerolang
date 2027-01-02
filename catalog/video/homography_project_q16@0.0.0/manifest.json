@@ -406,10 +406,13 @@
       "files": {
         "intent.md": "sha256:52cf5e0361b50093b34c28cf58d3ad7c2d78aedccf2078da27ccb9bf218a4806",
         "wasm32/code.hex": "sha256:ee11072d1e9ec6d433b37259cdc12fa1d6793ee1728db7846867b11bc0a1ec82",
+        "wasm32/proof.json": "sha256:28c6e11c84b7ea5a63de49177f27a5ff325a150eadd00b56e25ce5411d024d63",
+        "wasm32/spec.json": "sha256:7a959024c94d29fcfc830716d3cad366967839ab00ec5c961229db46e2bc875c",
         "wasm32/tests/public.json": "sha256:d911922e42af9360878b65f518d66511b56f0d8cf4ff198048254f5975154731"
       },
-      "bundle_digest": "sha256:0bb0f42aecf46f0717266e894515de6624a42f348f3a2fb10344f6548cbe8f3c",
-      "tests_digest": "sha256:f7debf7567fdb2341c027ca6605736a7bd32d6e9baf3b56a47e3f16087605d12"
+      "bundle_digest": "sha256:a4faf69c0c0d8092e7abb897ff9a215dc2292901a372e030b9187ccaa426c7ed",
+      "tests_digest": "sha256:f7debf7567fdb2341c027ca6605736a7bd32d6e9baf3b56a47e3f16087605d12",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src/mat_h): valid <= 512, invalid bounds or npts==0 -> 0 + mem_unchanged_all, exact 1-point identity-homography witness (H=diag(1.0) in Q16.16, (1.0, 2.0) -> (1.0, 2.0), valid=1), and loop termination."
     }
   }
 }

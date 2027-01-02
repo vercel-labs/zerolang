@@ -23,13 +23,14 @@ import {
   decodeDarwinArm64SyscallReg,
   decodeDarwinX64SyscallReg,
   impliedDarwinSyscallsForSymbol,
-  isAllowedDarwinSystemDylib,
+  isAllowedDarwinDylibPath,
   isCallbackTakingDarwinImport,
   isControlTransferDarwinSyscall,
   isMemoryWritingDarwinImport,
   isMemoryWritingDarwinSyscall,
   isPermanentlyForbiddenDarwinSyscall,
   lookupDarwinSyscallByName,
+  resolveAllowedDarwinFrameworks,
   type DarwinSyscallClass,
 } from "../verify/darwin-syscalls.ts";
 import type { SyscallTier } from "../verify/syscall-catalog.ts";
@@ -380,6 +381,7 @@ function buildInventoryFromParsed(
   bytes: Uint8Array,
   macho: ParsedForeignMachO,
   matchFilter: string | null,
+  allowedFrameworkNames?: ReadonlySet<string>,
 ): ForeignMachOSyscallInventoryReport {
   const stubByVa = new Map<number, string>();
   for (let i = 0; i < macho.stubs.length; i++) {
@@ -1091,7 +1093,7 @@ function buildInventoryFromParsed(
           const targetVa = startVa + ins.branchTarget;
           const stubTarget = stubByVa.get(targetVa);
           if (stubTarget !== undefined) {
-            const implied = impliedDarwinSyscallsForSymbol(stubTarget);
+            const implied = impliedDarwinSyscallsForSymbol(stubTarget, allowedFrameworkNames);
             const forbidden = implied.some((s) => isPermanentlyForbiddenDarwinSyscall(s));
             stubCalls.push({
               vaddr: "0x" + (startVa + ins.offset).toString(16),
@@ -1484,7 +1486,7 @@ function buildInventoryFromParsed(
           const targetVa = startVa + ins.branchTarget;
           const stubTarget = stubByVa.get(targetVa);
           if (stubTarget !== undefined) {
-            const implied = impliedDarwinSyscallsForSymbol(stubTarget);
+            const implied = impliedDarwinSyscallsForSymbol(stubTarget, allowedFrameworkNames);
             const forbidden = implied.some((s) => isPermanentlyForbiddenDarwinSyscall(s));
             stubCalls.push({
               vaddr: "0x" + (startVa + ins.offset).toString(16),
@@ -1572,7 +1574,7 @@ function buildInventoryFromParsed(
   const forbiddenSet = new Set<string>();
 
   for (const [sym, info] of importedMap) {
-    const cls = classifyDarwinImport(sym);
+    const cls = classifyDarwinImport(sym, allowedFrameworkNames);
     const implied = cls.syscalls;
     const forbidden = cls.kind === "forbidden";
     const via: "stub" | "undef" | "stub+undef" =
@@ -1653,6 +1655,12 @@ export function buildForeignMachOSyscallInventory(
 export type VerifyForeignMachOOptions = {
   readonly allowedSyscalls?: readonly string[];
   readonly requireCodeSignature?: boolean;
+  /**
+   * Opt-in audited macOS `/System/Library/Frameworks/...` allowlist (`false`/omitted = none,
+   * `true` = all audited public system frameworks, or a list of framework names / canonical
+   * install paths). Unknown, private, or non-system frameworks fail closed.
+   */
+  readonly allowFrameworks?: boolean | readonly string[];
 };
 
 export type VerifyForeignMachOResult =
@@ -1721,12 +1729,23 @@ export function verifyForeignMachOContainer(
     }
   }
 
-  // Enforce system-dylib allowlist and two-level namespace (`MH_TWOLEVEL`, !`MH_FORCE_FLAT`) so
-  // non-system dylibs or flat-namespace bindings can NEVER spoof libSystem wrapper semantics!
+  const fwPolicy = resolveAllowedDarwinFrameworks(opts.allowFrameworks);
+  if (fwPolicy.ok === false) {
+    return {
+      ok: false,
+      code: "macho-framework-policy-invalid",
+      message: `disallowed or unknown macOS framework in --allow-frameworks: "${fwPolicy.invalidName}"`,
+      target: macho.target,
+    };
+  }
+
+  // Enforce system-dylib (and opt-in audited system-framework) allowlist and two-level namespace
+  // (`MH_TWOLEVEL`, !`MH_FORCE_FLAT`) so non-system dylibs or flat-namespace bindings can NEVER
+  // spoof libSystem or framework semantics!
   const untrustedDylibs: string[] = [];
   for (let i = 0; i < macho.dylibs.length; i++) {
     const dylibPath = macho.dylibs[i]!;
-    if (!isAllowedDarwinSystemDylib(dylibPath)) {
+    if (!isAllowedDarwinDylibPath(dylibPath, fwPolicy.allowedPaths)) {
       untrustedDylibs.push(`non-system Mach-O dylib dependency "${dylibPath}" is not in allowed system dylibs`);
     }
   }
@@ -1740,7 +1759,7 @@ export function verifyForeignMachOContainer(
     };
   }
 
-  const inv = buildInventoryFromParsed(bytes, macho, null);
+  const inv = buildInventoryFromParsed(bytes, macho, null, fwPolicy.allowedNames);
   if (inv.truncated) {
     return {
       ok: false,
@@ -1763,7 +1782,11 @@ export function verifyForeignMachOContainer(
     const badBindings: string[] = [];
     for (let i = 0; i < macho.import_bindings.length; i++) {
       const b = macho.import_bindings[i]!;
-      if (b.dylib_ordinal < 1 || b.dylib_path === null || !isAllowedDarwinSystemDylib(b.dylib_path)) {
+      if (
+        b.dylib_ordinal < 1 ||
+        b.dylib_path === null ||
+        !isAllowedDarwinDylibPath(b.dylib_path, fwPolicy.allowedPaths)
+      ) {
         badBindings.push(
           `import "${b.symbol}" has flat/self/untrusted dylib binding (ordinal ${String(b.dylib_ordinal)}, path ${b.dylib_path ?? "none"})`,
         );

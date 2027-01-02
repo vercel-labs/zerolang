@@ -51,9 +51,12 @@ Before verifying any call instruction, `verifyStructure` checks two whole-graph 
 
 1. **Acyclic call graph (`call-cycle`) or declared bounded recursion:** by default, a topological
    sort (Kahn's algorithm) over `caller_range_id` and every target's `callees` list refuses both
-   direct and mutual recursion. A routine that declares `recursion: { max_depth: N }` in its
-   contract may recurse directly when `src/verify/recursion.ts` proves a strictly decreasing
-   non-negative argument and bounded total stack use across `max_depth` frames.
+   direct and mutual recursion. Routines that declare `abi.recursion` (`measure_reg` or
+   `measure_expr: { op: "sub", hi_reg, lo_reg }`, shared `max_depth`, optional `frame_bytes`) may
+   recurse directly or mutually on both `linux-x86_64` and `linux-aarch64` when
+   `src/verify/recursion.ts` proves a strictly decreasing non-negative measure (linear or
+   logarithmic halving) and bounded worst-case SCC stack use across `max_depth` nested calls plus
+   the base activation.
 2. **Side-effect capability (`capability-denied`):** every target's `memory.side_effect_class` must
    appear in the caller profile's `allowedSideEffects` (`["pure"]` in `zerolang-leaf-v1`). Calling a
    `mem_write`, `stateful_arena`, or `syscall:*` bundle from `zerolang-leaf-v1` is refused.

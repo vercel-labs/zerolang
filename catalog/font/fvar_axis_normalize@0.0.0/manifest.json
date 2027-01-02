@@ -293,10 +293,12 @@
       "files": {
         "intent.md": "sha256:a33156d34769862b8c94af1d916cfc50c8004699d1a6f063634ca5cbc1fde352",
         "wasm32/code.hex": "sha256:9e43fe7953e45290a521d3bf6f075bef4ef3aa509f2df66759d10e8e00168ed3",
+        "wasm32/spec.json": "sha256:92ebbd4d6676293f638a3ff319c99e7cb8adff213591cea64e8e09ded870f9d2",
         "wasm32/tests/public.json": "sha256:298d38462033b2398bfc0db912b6dbcee5f549ed6ef0bdf05bbbff0e7bd3ebd9"
       },
-      "bundle_digest": "sha256:d8beaaa847595140007be5adaeb250cb20e43183174efd0a55cc76d1e1bedf05",
-      "tests_digest": "sha256:0c311ea3a41f48ee00b87dcf3b012dd0bec2e15e36d654eae5db7e1d5fa6de7b"
+      "bundle_digest": "sha256:67ae9d88afcaacd67657ad923a3af7ae42246aa8c7d26958677b14538056e00c",
+      "tests_digest": "sha256:0c311ea3a41f48ee00b87dcf3b012dd0bec2e15e36d654eae5db7e1d5fa6de7b",
+      "proof_notes": "Proved live in Z3 5.4.1 (BV, wasm32): mem_unchanged_all, universal axis order validation (mn>df||df>mx -> -32769), default identity (v==df -> 0), upper/lower clamping (+16384/-16384), and exact positive/negative F2DOT14 normalization witnesses (5461, -8192; 0 loops)."
     }
   }
 }

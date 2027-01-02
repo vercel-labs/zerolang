@@ -12,13 +12,15 @@
  * state beyond the answer it returns.
  */
 import type { RoutineContract } from "../catalog/schema.ts";
-import { verifyStructure } from "./bounds.ts";
+import type { WaiverWindow } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
-import { assertNever, ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal, type SIntVal } from "./domain.ts";
+import { assertNever, ptrBases, type CmpOperand, type FlagFact, type FlowState, type ForeignAbiVerifyContext, type FrameSlot, type PtrVal, type RegVal, type SIntVal } from "./domain.ts";
 import { DEFAULT_ARCH, archById, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
-import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { verifyLeafWithStates } from "./index.ts";
 import { LEAF_PROFILE, REG8_NO_REX, regName, type LeafProfile } from "./isa-profile.ts";
+import type { JumpTableContext } from "./jump-tables.ts";
+import type { AllowedRangeSyscalls } from "./syscalls.ts";
 
 /** A register the verifier can account for, and what it holds. */
 export type FlowRegister = {
@@ -284,61 +286,54 @@ export function summarizeState(state: FlowState, arch: ArchDescriptor = DEFAULT_
 /**
  * The state before every instruction of one leaf, or the verifier's first refusal.
  *
- * The bytes are read exactly as `verifyLeaf` reads them: decoded here, checked against
- * the profile's allowlist, then solved by `structureStates`. Nothing is reported for a
- * span that does not reach a proof. A caller that knows where the range sits in a project
- * passes the same call context the verifier used, so a call resolves the same way.
+ * Delegates directly to `verifyLeafWithStates` so state inspection shares the exact same
+ * decoding, allowlist deferrals (`jumpTableCtx`, `contract.rodata`, `allowedSyscalls`),
+ * structural verification (`callCtx`, `contract`, `abiCtx`, `waiverWindows`), and
+ * dual-decoder cross-check as `verifyLeaf` (following Linux eBPF's `BPF_LOG_LEVEL2`
+ * verifier state logger and LLVM's unified verification pass so inspection never drifts
+ * from the accepting verifier). Nothing is reported for a span that does not reach a proof.
  */
 export function leafFlow(
   bytes: readonly number[],
   profile: LeafProfile = LEAF_PROFILE,
   contract: RoutineContract | null = null,
   callCtx: CallContext | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
+  abiCtx: ForeignAbiVerifyContext | null = null,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
+  waiverWindows: readonly WaiverWindow[] | null = null,
 ): FlowReport {
-  if (bytes.length > profile.maxLeafBytes) {
-    const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
+  const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
+  const verified = verifyLeafWithStates(
+    bytes,
+    profile,
+    callCtx,
+    contract,
+    null,
+    "bytes",
+    waiverWindows,
+    jumpTableCtx,
+    abiCtx,
+    allowedSyscalls,
+  );
+  if (verified.ok === false) {
     return {
       ok: false,
-      code: "capacity-overflow",
-      message: "leaf is " + String(bytes.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
-      offset: 0,
+      code: verified.result.code,
+      message: verified.result.message,
+      offset: verified.result.offset,
     };
   }
-  const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
-  const decoded = decodeForArch(arch, bytes);
-  if (decoded.ok === false) {
-    return { ok: false, code: decoded.code, message: decoded.message, offset: decoded.offset };
-  }
-  for (const insn of decoded.insns) {
-    const verdict = profileVerdictForArch(arch, profile.id, insn);
-    if (verdict.ok === false) {
-      return { ok: false, code: verdict.code, message: verdict.message, offset: insn.offset };
-    }
-  }
-  // `verifyLeaf` proves a span only when both decoders agree on it, so a disagreement is a
-  // refusal here too: a state read from one decoder's view of bytes the other rejects is a
-  // proof for a span the verifier never accepted.
-  const cross = crossCheckForArch(arch, bytes, decoded.insns);
-  if (cross.ok === false) {
-    return { ok: false, code: cross.code, message: cross.message, offset: null };
-  }
-  // The per-instruction checks are part of the proof, so a leaf the verifier refuses for an
-  // unsafe access or an unproven return has no state to report. Reading the states without
-  // them would present a proved state for a routine that was rejected.
-  const solved = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract);
-  if (solved.ok === false) {
-    return { ok: false, code: solved.code, message: solved.message, offset: solved.offset };
-  }
   const steps: FlowStep[] = [];
-  for (let i = 0; i < decoded.insns.length; i++) {
-    const insn = decoded.insns[i] as DecodedInsn;
+  for (let i = 0; i < verified.insns.length; i++) {
+    const insn = verified.insns[i] as DecodedInsn;
     steps.push({
       offset: insn.offset,
       length: insn.length,
       bytes_hex: insn.bytesHex,
       op: insn.opName,
       target: insn.branchTarget,
-      state: summarizeState(solved.states[i] as FlowState, arch),
+      state: summarizeState(verified.states[i] as FlowState, arch),
     });
   }
   return { ok: true, steps: steps };

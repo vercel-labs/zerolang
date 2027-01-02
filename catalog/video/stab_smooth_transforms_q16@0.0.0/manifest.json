@@ -371,10 +371,13 @@
       "files": {
         "intent.md": "sha256:347779fdce2256c0683365c3b19d5aa0061631b6c9fa7416adb9965b25a37af5",
         "wasm32/code.hex": "sha256:f7cdc11b51f183d2eae7028a03cd5648e97d262293e2903c65a7ebe8e292da32",
+        "wasm32/proof.json": "sha256:35161f66561e9f2f4d24e90658ec752aa65a3584f1d2afebf862d694aeb57d81",
+        "wasm32/spec.json": "sha256:bbbea9d2f68acca3fcbc6eb39c174b18039b5f498492abb98a8d7c9ada2c7076",
         "wasm32/tests/public.json": "sha256:6b3ee65fdb19d12f7d9f04c9c8a9dd9983f46b2ae18258c293697e009853b7fd"
       },
-      "bundle_digest": "sha256:98859692458f009d0412d157178871116872d85b6150b8f093cbf3f164dea60c",
-      "tests_digest": "sha256:a1415364b37b995aa38876ec71b403507bdc2eaaaa1b9ccf0b792badab02b486"
+      "bundle_digest": "sha256:9be1ed6b6bf3cb9d32111df3d85eae80be1a8ff9f39cab538e9b16f1a95bc965",
+      "tests_digest": "sha256:a1415364b37b995aa38876ec71b403507bdc2eaaaa1b9ccf0b792badab02b486",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src): rc in {-1, 0}, invalid bounds -> -1 + mem_unchanged_all, n==0 -> 0 + mem_unchanged_all, exact 1-frame radius=0 witness (src[0]=[100,200,300] -> dst[0]=[100,200,300], rc=0), and nested loop termination."
     }
   }
 }

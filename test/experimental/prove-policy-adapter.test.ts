@@ -147,6 +147,9 @@ function sealFunctionalFixture(
     assumed_callees: null,
     assumption_ledger: (rec.assumption_ledger as ProofAssumptionEntry[] | undefined) ?? null,
     solver_provenance: (rec.solver_provenance as SolverProvenance | null | undefined) ?? null,
+    secondary_solver: (rec.secondary_solver as string | null | undefined) ?? null,
+    secondary_solver_version: (rec.secondary_solver_version as string | null | undefined) ?? null,
+    crosscheck: (rec.crosscheck as ProofSealPayload["crosscheck"]) ?? null,
   };
   rec.seal = computeProofReceiptSeal(payload, key);
   return JSON.stringify(rec);
@@ -389,6 +392,9 @@ test("policy adapter fails closed against unsealed vcs stripping, hidden sealed 
       assumed_callees: null,
       assumption_ledger: (rec.assumption_ledger as ProofAssumptionEntry[] | undefined) ?? null,
       solver_provenance: (rec.solver_provenance as SolverProvenance | null | undefined) ?? null,
+      secondary_solver: (rec.secondary_solver as string | null | undefined) ?? null,
+      secondary_solver_version: (rec.secondary_solver_version as string | null | undefined) ?? null,
+      crosscheck: (rec.crosscheck as ProofSealPayload["crosscheck"]) ?? null,
     };
     rec.seal = computeProofReceiptSeal(payload, TEST_KEY);
     return JSON.stringify(rec);

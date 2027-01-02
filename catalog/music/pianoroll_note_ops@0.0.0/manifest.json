@@ -351,10 +351,13 @@
       "files": {
         "intent.md": "sha256:af8f95d4caa09d3bb5b61762b6c3a0701d81ca823bc04d363a54fd61838fd36b",
         "wasm32/code.hex": "sha256:f86a429d06a25e75454c1cb6665699295e46656fe245cf5aa3898218a22c29af",
+        "wasm32/proof.json": "sha256:44cf27dd730c098f1cd9d7548ae908ab146e94ffe75ab8bf2c7653ad56a502b4",
+        "wasm32/spec.json": "sha256:16023be98474fcf271123936b0de8cdb20a394fa637cab2e43e17008ec47c0b5",
         "wasm32/tests/public.json": "sha256:80cd77527924266faf684135518029f6e5afee94d79688a7b106b89f26535093"
       },
-      "bundle_digest": "sha256:af959f634968db71d079c5ef0a727c44fa23c5f40301cbf98fd8a827a25032b0",
-      "tests_digest": "sha256:9d887271758ebbddc49077237e49d44580f9e662292fc13cd8eb18fab97feca3"
+      "bundle_digest": "sha256:f3f7d68ae74e959bc331bd0f25c0e2f5358d9b284878553976fd7569d9182845",
+      "tests_digest": "sha256:9d887271758ebbddc49077237e49d44580f9e662292fc13cd8eb18fab97feca3",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): processed in {-1, count}, invalid bounds -> -1 + mem_unchanged_all, exact 1-note pitch transpose & velocity-scale witness (pitch 60 + 2 -> 62, vel 100 @ 256/256 -> 100, processed=1), and termination of pass-1 and overlap-clamping loops."
     }
   }
 }

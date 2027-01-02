@@ -77,10 +77,13 @@ zero verify-receipt --receipt <path> (--hex <path> | --wasm <path> | --dir <bund
   NEON lanes (`ld1`/`st1`/`ld1r`, `shrn`/`shrn2`, `addp`, `xtn`/`xtn2`, `sli`/`sri`, `usra`/`ssra`,
   `tbl`/`tbx`, `cnt`, `rev*`, compares, reductions, shuffles, bitwise, arithmetic, and shifts). For
   `wasm32`, `wasm64`, `wasm32-threads`, and `wasm64-threads`, `prove` decodes modules with
-  `decodeWasmModule` (Core + Bulk + SIMD128, all 67 `0xfe` atomics on threads targets, Memory64
-  64-bit linear memory, 66-bit load/store end checks, and 65-bit `memory.fill` bounds on `wasm64`,
-  modeling `memory.size` over `[min, max]` for externally visible memories) and emits exact unsigned
-  linear-memory trap-freedom VCs. Threads proving defaults to `--concurrency-model
+  `decodeWasmModule` (Core + Bulk including overlapping `memory.copy`, `br_table`, `global.get`,
+  `rotl`/`rotr`, `popcnt`, `i64.clz`, `div_s`/`rem_s`, `extend*_s`, Fixed-Width and Relaxed SIMD128
+  including parameterized `relaxed_min`/`max`/`trunc` under `--fp-model ieee`, all 67 `0xfe` atomics
+  on threads targets, Memory64 64-bit linear memory up to `2^48` pages in exact `U65`, 66-bit load/store
+  end checks, and 65-bit `memory.fill`/`memory.copy` bounds on `wasm64`), supports Wasm hint parity
+  (`forall_stride`, per-invariant `unroll`, `vec_*`, `entry_reg`, `ret_exprs`, and `local0`..`local255`),
+  and emits exact unsigned linear-memory trap-freedom VCs. Threads proving defaults to `--concurrency-model
   single-thread-atomics` (unshared linear memory only) and supports opt-in `--concurrency-model
   interference-havoc` for shared-memory trap-safety proofs. Every target lowers
   instructions to SMT-LIB2 over flat byte memory, fails closed on unmodeled instructions or missing

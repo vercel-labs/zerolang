@@ -250,10 +250,12 @@
       "files": {
         "intent.md": "sha256:2ceeb30f2ae5373d5d121b8fd690bb3bb9699bb03526dd8c50205bc3f7e5812e",
         "wasm32/code.hex": "sha256:ce78cbd2c29de805c22ae4278e8fd9c5d0b02f4f5facdd80486a840311c683c0",
+        "wasm32/spec.json": "sha256:5839490718ca13bd2623c921992d42c32f68a34e83add2943ebfb72a1d198734",
         "wasm32/tests/public.json": "sha256:268fe410d8e78f95ecda07a97334bd80de3f3f8157d31853c2712d8a9bd3c48d"
       },
-      "bundle_digest": "sha256:51baeb0767cb8e24fda3df38cf1cf443da85f07d479e4ff6962b1e005ba2c4ae",
-      "tests_digest": "sha256:e0a30a23c4307070fa75e737c5b816d0fac751837f69c37a2643176bb9e13693"
+      "bundle_digest": "sha256:f981b11242ba189f3d35970bd7c979227549235dc131330bf96470936741ae8f",
+      "tests_digest": "sha256:e0a30a23c4307070fa75e737c5b816d0fac751837f69c37a2643176bb9e13693",
+      "proof_notes": "Proved live in Z3 5.4.1 (BV, wasm32): full bit-exact functional equivalence matching x86_64/arm64 specification + mem_unchanged_all (0 loops)."
     }
   }
 }
