@@ -401,10 +401,13 @@
       "files": {
         "intent.md": "sha256:7e7a3ea6240e7cffc55d39554593af68b21230f8eba1ec71903bbe80bf54bf31",
         "wasm32/code.hex": "sha256:e6e574149e458fb2871b9d99a1397692c7c6b17246108f9b50f370db27ad1a65",
+        "wasm32/proof.json": "sha256:8103a73bbdc14b96eb1bfe3069f24ab4e6b9c9ebea09281488e11f96624fde00",
+        "wasm32/spec.json": "sha256:ce4469dc2f4af6f736894976fc6f1dc55b391d97979261047763ceb3804fb16e",
         "wasm32/tests/public.json": "sha256:dac6da793713c08b71f2947b177cd5d70e7b204a57f5b3977c6e548191ccf793"
       },
-      "bundle_digest": "sha256:3a90dcbd390d25ba84ed4007ec6a93083395799c4b5237952d950681dca22d36",
-      "tests_digest": "sha256:fef3c09935616ba28145a69d5d28d220214ecc1a9fcfe8b47815d481cd1a587a"
+      "bundle_digest": "sha256:9137352ac5e156eb864cd2e2ea60cbdb05e25ff173db05dd9e5f0d383d1a0211",
+      "tests_digest": "sha256:fef3c09935616ba28145a69d5d28d220214ecc1a9fcfe8b47815d481cd1a587a",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_mb/part/state_in): status in {-1, 0..part_len}, invalid bounds -> -1 + mem_unchanged_all, exact Intra MB decode + 1-byte boolean-decoder refill witness (part[0]=0x55, range=128, bc=1, prob_inter=128 -> is_inter=0, pos=1, range=128, val=0x55, bc=8), and termination of FSM/renorm/neighbor loops; Inter MV trees and neighbor MV clamping are additionally verified by the concrete test suite."
     }
   }
 }
