@@ -282,10 +282,12 @@
       "files": {
         "intent.md": "sha256:d9c779c5bb62f8e53baf088e21bf3dda8773f9e5d6ddf6038eac5f729e857bb0",
         "wasm32/code.hex": "sha256:9fb57ef37ee9c69c422f5eb92a30bf0a6edad2ea99e38505b5f6fa788903f12e",
+        "wasm32/spec.json": "sha256:296c35eac8b84d5782bc326060f75d408785ca99c665a3ca728f06e4877b84ab",
         "wasm32/tests/public.json": "sha256:8d8abdbd942d9ae9ed87db0929f1d5eb502e4277c6a81cf8d34927af8ac14442"
       },
-      "bundle_digest": "sha256:71c4949d5a27f8bc87e0ee124b3a4f68cd644b1b59597fdcfaaa45b99a743e08",
-      "tests_digest": "sha256:d5c3cbbc93f882fa142859d1b5f080f57d1fbbfd59f4b7836df7314e24375f1d"
+      "bundle_digest": "sha256:32b01a5d0139e403ea3fb49f7817d1a6210e904c9fc6d342b4fb607c92a4c499",
+      "tests_digest": "sha256:d5c3cbbc93f882fa142859d1b5f080f57d1fbbfd59f4b7836df7314e24375f1d",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 right-handed cross-product witnesses (i x j = +k, j x i = -k with w=0; 0 loops)."
     }
   }
 }

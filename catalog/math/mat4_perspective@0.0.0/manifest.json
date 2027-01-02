@@ -350,10 +350,12 @@
       "files": {
         "intent.md": "sha256:ce97f3af9aa2a91d4d4b6414ec1ffb8fae939b103b80fd027f5fc96a520068ee",
         "wasm32/code.hex": "sha256:8c45acff4ffecec7a548857e8e6980e0f559ba6d6b7f8a7a2d7bc15668eb2df0",
+        "wasm32/spec.json": "sha256:75d6145ebde2cc98e5472fdee9de0cbb83e30fbbd6299bf1eba1f94d00ce444a",
         "wasm32/tests/public.json": "sha256:93d403876159509a21106c53d0e9f4bd34d3264bb00796204a2865be718837d0"
       },
-      "bundle_digest": "sha256:ea0e8301ccf73dc5d885d4189ce3f9ea69de55b4e5630785fea24008ece72f50",
-      "tests_digest": "sha256:463d618219c985ee52aeb60b55c6e54f98f168652a07879cc0e66ed0e4de2b96"
+      "bundle_digest": "sha256:0006612ce53f7cee7fa432f76a0ddec44e9b79150091623c0ded060a8affbb43",
+      "tests_digest": "sha256:463d618219c985ee52aeb60b55c6e54f98f168652a07879cc0e66ed0e4de2b96",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 4x4 perspective projection matrix witness (tan_half_fov=1, aspect=2, znear=1, zfar=2 -> all 16 f32 entries exact; 0 loops)."
     }
   }
 }

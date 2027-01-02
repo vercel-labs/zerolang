@@ -418,10 +418,12 @@
       "files": {
         "intent.md": "sha256:1e7c7bca3264db48e7da58fd4eb80c94f9f771d7d835d8dbcaf9025a318e4699",
         "wasm32/code.hex": "sha256:e8b0a6d782bd31c40a83aca04ee2a18e7d9a3eee8a4378c0946d43824ddb9cbb",
+        "wasm32/spec.json": "sha256:c2f5f1b796e06e0491718879d2589bb1275fb0c0c4293e56efd5abcbced89343",
         "wasm32/tests/public.json": "sha256:2f52a6e8e48cb543ece8d4c4f64697ef6d753c6cdb885f2f3585d21e182ccd4c"
       },
-      "bundle_digest": "sha256:3e573ec3259af49db372b4546cf8cc4f683d066058990884dcbdf876a3957cd9",
-      "tests_digest": "sha256:de913a815f503200d76f80819b3e0fa63e1efcbedb92a01e4447ef7670490f61"
+      "bundle_digest": "sha256:4e184e027e1b239417c1f757d3f91198e98249d0999f65d5e8b0038e66623d9d",
+      "tests_digest": "sha256:de913a815f503200d76f80819b3e0fa63e1efcbedb92a01e4447ef7670490f61",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): ok==0 and bit-exact IEEE-754 f32 Stormer-Verlet 2D step witness (pos=(2,1), prev=(1,1), acc=(0,-2), dt^2=0.5 -> pos'=(3,0), prev'=(2,1); 0 loops)."
     }
   }
 }
