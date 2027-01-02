@@ -1456,17 +1456,73 @@ export function enumerateDirectCallSites(
       }
     }
 
+    let literalAuditWork = 0;
+    const chargeLiteralAuditWork = (steps: number = 1): boolean => {
+      literalAuditWork += steps;
+      return literalAuditWork <= MAX_ARM64_LITERAL_AUDIT_WORK;
+    };
+    const literalAuditBudgetErr = (): { ok: false; code: string; message: string } => ({
+      ok: false,
+      code: "call-site-scan-limit",
+      message: `AArch64 literal-alias audit exceeded ${String(MAX_ARM64_LITERAL_AUDIT_WORK)} work steps`,
+    });
+
+    execCodeRanges.sort((a, b) => a.vaddr - b.vaddr);
+    const execRangePrefixMaxEnd = new Array<number>(execCodeRanges.length);
+    let runningExecMaxEnd = 0;
+    for (let r = 0; r < execCodeRanges.length; r++) {
+      const er = execCodeRanges[r]!;
+      const end = er.vaddr + er.size;
+      if (end > runningExecMaxEnd) runningExecMaxEnd = end;
+      execRangePrefixMaxEnd[r] = runningExecMaxEnd;
+    }
+
+    const firstExecRangeEndingAfter = (va: number): number => {
+      let lo = 0;
+      let hi = execRangePrefixMaxEnd.length;
+      while (lo < hi) {
+        if (!chargeLiteralAuditWork(1)) return -2;
+        const mid = (lo + hi) >>> 1;
+        if ((execRangePrefixMaxEnd[mid] as number) <= va) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      return lo;
+    };
+
     const inExecCodeRange = (
       va: number,
       size: number,
-    ): { readonly fileOffset: number; readonly shndx: number | null } | null => {
-      for (let r = 0; r < execCodeRanges.length; r++) {
-        const er = execCodeRanges[r]!;
+      hintRangeIdx: number = -1,
+    ):
+      | { readonly ok: true; readonly match: { readonly rangeIdx: number; readonly fileOffset: number; readonly shndx: number | null } | null }
+      | { readonly ok: false; readonly code: string; readonly message: string } => {
+      if (hintRangeIdx >= 0 && hintRangeIdx < execCodeRanges.length) {
+        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        const er = execCodeRanges[hintRangeIdx]!;
         if (va >= er.vaddr && va + size <= er.vaddr + er.size) {
-          return { fileOffset: er.fileOffset + (va - er.vaddr), shndx: er.shndx };
+          return {
+            ok: true,
+            match: { rangeIdx: hintRangeIdx, fileOffset: er.fileOffset + (va - er.vaddr), shndx: er.shndx },
+          };
         }
       }
-      return null;
+      const startIdx = firstExecRangeEndingAfter(va);
+      if (startIdx === -2) return literalAuditBudgetErr();
+      for (let r = startIdx; r < execCodeRanges.length; r++) {
+        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        const er = execCodeRanges[r]!;
+        if (va < er.vaddr) break; // execCodeRanges is sorted ascending by vaddr
+        if (va + size <= er.vaddr + er.size) {
+          return {
+            ok: true,
+            match: { rangeIdx: r, fileOffset: er.fileOffset + (va - er.vaddr), shndx: er.shndx },
+          };
+        }
+      }
+      return { ok: true, match: null };
     };
 
     const rawArmExecSyms: {
@@ -1477,9 +1533,10 @@ export function enumerateDirectCallSites(
     for (let i = 0; i < parsed.symbols.length; i++) {
       const s = parsed.symbols[i] as ElfSymbolEntry;
       if (s.vaddr === targetVa || s.size <= 0) continue;
-      const mapped = inExecCodeRange(s.vaddr, s.size);
-      if (mapped !== null) {
-        rawArmExecSyms.push({ sym: s, fileOffset: mapped.fileOffset, shndx: mapped.shndx });
+      const mappedRes = inExecCodeRange(s.vaddr, s.size);
+      if (mappedRes.ok === false) return mappedRes;
+      if (mappedRes.match !== null) {
+        rawArmExecSyms.push({ sym: s, fileOffset: mappedRes.match.fileOffset, shndx: mappedRes.match.shndx });
       }
     }
     rawArmExecSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
@@ -1521,16 +1578,6 @@ export function enumerateDirectCallSites(
     const ptrVisitCountPerSym: Uint8Array[] = [];
     const sawIndirectBr = new Uint8Array(armExecSyms.length);
     const literalDataVas = new Set<number>();
-    let literalAuditWork = 0;
-    const chargeLiteralAuditWork = (steps: number = 1): boolean => {
-      literalAuditWork += steps;
-      return literalAuditWork <= MAX_ARM64_LITERAL_AUDIT_WORK;
-    };
-    const literalAuditBudgetErr = (): { ok: false; code: string; message: string } => ({
-      ok: false,
-      code: "call-site-scan-limit",
-      message: `AArch64 literal-alias audit exceeded ${String(MAX_ARM64_LITERAL_AUDIT_WORK)} work steps`,
-    });
 
     const markDataRange = (addr: number, byteLen: number, _readerPc: number): void => {
       if (byteLen <= 0 || !Number.isSafeInteger(addr) || addr < 0) return;
@@ -1611,16 +1658,24 @@ export function enumerateDirectCallSites(
     const gapPtrVisitCount = new Map<number, number>();
     const workSym: number[] = [];
     const workOff: number[] = [];
+    const workGapRangeIdx: number[] = [];
     const workPtrs: (readonly Arm64PtrBinding[])[] = [];
     const emptyPtrs: readonly Arm64PtrBinding[] = [];
 
     const enqueueGapWord = (
       va: number,
       ptrs: readonly Arm64PtrBinding[],
+      hintRangeIdx: number = -1,
     ): { ok: true } | { ok: false; code: string; message: string } => {
       if ((va & 3) !== 0) return { ok: true };
       if (va >= targetVa && va < targetEnd) return { ok: true };
-      const mapped = inExecCodeRange(va, 4);
+      const alreadyVisited = visitedGapVas.has(va);
+      if (alreadyVisited && (ptrs.length === 0 || (gapPtrVisitCount.get(va) ?? 0) >= 4)) {
+        return { ok: true };
+      }
+      const mappedRes = inExecCodeRange(va, 4, hintRangeIdx);
+      if (mappedRes.ok === false) return mappedRes;
+      const mapped = mappedRes.match;
       if (mapped === null) return { ok: true };
       const secMaps = mapped.shndx !== null ? (mappingBySection.get(mapped.shndx) ?? null) : null;
       if (arm64MappingKindAt(secMaps, va) === "d") {
@@ -1630,22 +1685,21 @@ export function enumerateDirectCallSites(
           message: `reachable AArch64 control flow enters $d data region in unsymbolized gap at ${formatHexVa(va)}`,
         };
       }
-      if (!visitedGapVas.has(va)) {
+      if (!alreadyVisited) {
         if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
         visitedGapVas.add(va);
         if (ptrs.length > 0) gapPtrVisitCount.set(va, 1);
         workSym.push(-1);
         workOff.push(va);
+        workGapRangeIdx.push(mapped.rangeIdx);
         workPtrs.push(ptrs);
-      } else if (ptrs.length > 0) {
-        const cnt = gapPtrVisitCount.get(va) ?? 0;
-        if (cnt < 4) {
-          if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
-          gapPtrVisitCount.set(va, cnt + 1);
-          workSym.push(-1);
-          workOff.push(va);
-          workPtrs.push(ptrs);
-        }
+      } else {
+        if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
+        gapPtrVisitCount.set(va, (gapPtrVisitCount.get(va) ?? 0) + 1);
+        workSym.push(-1);
+        workOff.push(va);
+        workGapRangeIdx.push(mapped.rangeIdx);
+        workPtrs.push(ptrs);
       }
       return { ok: true };
     };
@@ -1677,11 +1731,13 @@ export function enumerateDirectCallSites(
         if (ptrs.length > 0) ptrVis[wordIdx] = 1;
         workSym.push(symIdx);
         workOff.push(off);
+        workGapRangeIdx.push(-1);
         workPtrs.push(ptrs);
       } else if (ptrs.length > 0 && ptrVis[wordIdx]! < 4) {
         ptrVis[wordIdx] = (ptrVis[wordIdx] as number) + 1;
         workSym.push(symIdx);
         workOff.push(off);
+        workGapRangeIdx.push(-1);
         workPtrs.push(ptrs);
       }
       return { ok: true };
@@ -1696,15 +1752,16 @@ export function enumerateDirectCallSites(
     while (head < workSym.length) {
       const symIdx = workSym[head]!;
       const off = workOff[head]!;
+      const gapRangeIdx = workGapRangeIdx[head]!;
       const ptrs = workPtrs[head]!;
       head++;
       if (symIdx < 0) {
-        // Reachable instruction inside an unsymbolized executable gap.
+        // Reachable instruction inside an unsymbolized executable gap (cached section range).
         const pc = off;
         if (pc >= targetVa && pc < targetEnd) continue;
-        const mapped = inExecCodeRange(pc, 4);
-        if (mapped === null) continue;
-        const w = readU32LE(elfBytes, mapped.fileOffset);
+        const er = execCodeRanges[gapRangeIdx];
+        if (er === undefined) continue;
+        const w = readU32LE(elfBytes, er.fileOffset + (pc - er.vaddr));
         const nextPtrs = stepArm64PtrAndRecordData(w, pc, ptrs, markDataRange);
         if (literalAuditWork > MAX_ARM64_LITERAL_AUDIT_WORK) return literalAuditBudgetErr();
         const cls = classifyArm64Word(w, pc);
@@ -1727,7 +1784,11 @@ export function enumerateDirectCallSites(
               );
               if (enq.ok === false) return enq;
             } else {
-              const enq = enqueueGapWord(cls.target, cls.kind === "b" ? nextPtrs : cls.kind === "cond" ? nextPtrs : ptrs);
+              const enq = enqueueGapWord(
+                cls.target,
+                cls.kind === "b" ? nextPtrs : cls.kind === "cond" ? nextPtrs : ptrs,
+                gapRangeIdx,
+              );
               if (enq.ok === false) return enq;
             }
           }
@@ -1740,7 +1801,7 @@ export function enumerateDirectCallSites(
             const enq = enqueueWord(nextSymIdx, nextVa - armExecSyms[nextSymIdx]!.sym.vaddr, nextPtrs);
             if (enq.ok === false) return enq;
           } else {
-            const enq = enqueueGapWord(nextVa, nextPtrs);
+            const enq = enqueueGapWord(nextVa, nextPtrs, gapRangeIdx);
             if (enq.ok === false) return enq;
           }
         }
@@ -1935,6 +1996,7 @@ export function enumerateDirectCallSites(
     // never letting a literal/data read classify an unsymbolized executable gap as data-only).
     armCovered.sort((a, b) => a.start - b.start);
     for (let r = 0; r < execCodeRanges.length; r++) {
+      if (!chargeLiteralAuditWork(1)) return literalAuditBudgetErr();
       const er = execCodeRanges[r]!;
       const erEnd = er.vaddr + er.size;
       const erMaps = er.shndx !== null ? (mappingBySection.get(er.shndx) ?? null) : null;

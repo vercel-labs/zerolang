@@ -2305,3 +2305,211 @@ test("AArch64 unsymbolized executable gap tail-call cannot be hidden by a litera
     assert.equal(rCleanStub.direct_call_sites, 1);
   }
 });
+
+test("AArch64 gap traversal indexes executable sections with binary search + caching and charges section lookups to the fail-closed budget", () => {
+  const encodeArmWord = (word: number): number[] => [
+    word & 0xff,
+    (word >>> 8) & 0xff,
+    (word >>> 16) & 0xff,
+    (word >>> 24) & 0xff,
+  ];
+  const encB = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x14000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const encBl = (fromVa: number, toVa: number): number[] =>
+    encodeArmWord((0x94000000 | ((((toVa - fromVa) / 4) | 0) & 0x03ffffff)) >>> 0);
+  const replBytes = [0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
+
+  const buildManyExecSecArmElf = (
+    codeBytes: readonly number[],
+    symbols: readonly { name: string; off: number; size: number; binding: "local" | "global" }[],
+    execSecs: readonly { off: number; size: number }[],
+  ): Uint8Array => {
+    const baseVa = 0x10000;
+    const codeOff = 0x1000;
+    const codeLen = codeBytes.length;
+    const rwVa = 0x20000;
+    const rwOff = Math.ceil((codeOff + codeLen) / 0x1000) * 0x1000;
+    const rwFilesz = 0x100;
+    const rwMemsz = 0x12000;
+
+    const strtab: number[] = [0];
+    const symNameOffs: number[] = [];
+    for (let i = 0; i < symbols.length; i++) {
+      symNameOffs.push(strtab.length);
+      const n = symbols[i]!.name;
+      for (let j = 0; j < n.length; j++) strtab.push(n.charCodeAt(j));
+      strtab.push(0);
+    }
+    const shstrtab: number[] = [0];
+    const addSh = (s: string): number => {
+      const o = shstrtab.length;
+      for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+      shstrtab.push(0);
+      return o;
+    };
+    const shText = addSh(".text");
+    const shSym = addSh(".symtab");
+    const shStr = addSh(".strtab");
+    const shShstr = addSh(".shstrtab");
+
+    const align16 = (x: number): number => (x + 15) & ~15;
+    let cursor = align16(rwOff + rwFilesz);
+    const symtabOff = cursor;
+    const symtabSize = (1 + symbols.length) * 24;
+    cursor = align16(symtabOff + symtabSize);
+    const strtabOff = cursor;
+    cursor = align16(strtabOff + strtab.length);
+    const shstrtabOff = cursor;
+    cursor = align16(shstrtabOff + shstrtab.length);
+    const shoff = cursor;
+    const shnum = 1 + execSecs.length + 3; // null + execSecs + symtab + strtab + shstrtab
+    const totalSize = shoff + shnum * 64;
+
+    const buf = new Uint8Array(totalSize);
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    w16(buf, 16, 3); // ET_DYN
+    w16(buf, 18, 183); // EM_AARCH64
+    w32(buf, 20, 1);
+    w64(buf, 24, baseVa);
+    w64(buf, 32, 64);
+    w64(buf, 40, shoff);
+    w16(buf, 52, 64);
+    w16(buf, 54, 56);
+    w16(buf, 56, 3);
+    w16(buf, 58, 64);
+    w16(buf, 60, shnum);
+    w16(buf, 62, shnum - 1);
+
+    // PT_LOAD #0 RX
+    w32(buf, 64, 1); w32(buf, 68, 5);
+    w64(buf, 72, codeOff); w64(buf, 80, baseVa); w64(buf, 88, baseVa);
+    w64(buf, 96, codeLen); w64(buf, 104, codeLen); w64(buf, 112, 0x10000);
+    // PT_LOAD #1 RW + .bss
+    w32(buf, 120, 1); w32(buf, 124, 6);
+    w64(buf, 128, rwOff); w64(buf, 136, rwVa); w64(buf, 144, rwVa);
+    w64(buf, 152, rwFilesz); w64(buf, 160, rwMemsz); w64(buf, 168, 0x10000);
+    // PT_GNU_STACK RW (NX)
+    w32(buf, 176, 0x6474e551); w32(buf, 180, 6); w64(buf, 224, 16);
+
+    for (let i = 0; i < codeLen; i++) buf[codeOff + i] = codeBytes[i] as number;
+    for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i] as number;
+    for (let i = 0; i < shstrtab.length; i++) buf[shstrtabOff + i] = shstrtab[i] as number;
+
+    const orderedSyms = [
+      ...symbols.map((s, idx) => ({ s, nameOff: symNameOffs[idx]! })).filter((x) => x.s.binding === "local"),
+      ...symbols.map((s, idx) => ({ s, nameOff: symNameOffs[idx]! })).filter((x) => x.s.binding === "global"),
+    ];
+    let firstGlobal = 1;
+    for (let i = 0; i < orderedSyms.length; i++) {
+      const p = symtabOff + (1 + i) * 24;
+      const item = orderedSyms[i]!;
+      w32(buf, p, item.nameOff);
+      buf[p + 4] = item.s.binding === "local" ? 0x02 : 0x12;
+      w16(buf, p + 6, 1);
+      w64(buf, p + 8, baseVa + item.s.off);
+      w64(buf, p + 16, item.s.size);
+      if (item.s.binding === "local") firstGlobal = 2 + i;
+    }
+
+    const writeSh = (
+      idx: number,
+      name: number,
+      type: number,
+      flags: number,
+      addr: number,
+      off: number,
+      size: number,
+      link: number,
+      info: number,
+      entsize: number,
+    ): void => {
+      const p = shoff + idx * 64;
+      w32(buf, p, name);
+      w32(buf, p + 4, type);
+      w64(buf, p + 8, flags);
+      w64(buf, p + 16, addr);
+      w64(buf, p + 24, off);
+      w64(buf, p + 32, size);
+      w32(buf, p + 40, link);
+      w32(buf, p + 44, info);
+      w64(buf, p + 48, 8);
+      w64(buf, p + 56, entsize);
+    };
+
+    for (let i = 0; i < execSecs.length; i++) {
+      const es = execSecs[i]!;
+      writeSh(1 + i, shText, 1, 6, baseVa + es.off, codeOff + es.off, es.size, 0, 0, 0);
+    }
+    const symIdx = 1 + execSecs.length;
+    writeSh(symIdx, shSym, 2, 0, 0, symtabOff, symtabSize, symIdx + 1, firstGlobal, 24);
+    writeSh(symIdx + 1, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 0);
+    writeSh(symIdx + 2, shShstr, 3, 0, 0, shstrtabOff, shstrtab.length, 0, 0, 0);
+    return buf;
+  };
+
+  // 1. Positive scalability: 2,000 executable sections + a 4,000-instruction reachable unsymbolized gap
+  //    (16,000,000 comparisons if linear; resolves rapidly via sorted binary search + cached section).
+  const code1: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: caller: bl fn_target
+    ...encB(0x1000c, 0x10010),                      // 0x1000c: b 0x10010 (into 4,000-word unsymbolized gap)
+  ];
+  for (let i = 0; i < 3999; i++) {
+    code1.push(...encodeArmWord(0xd503201f)); // nop
+  }
+  code1.push(0xc0, 0x03, 0x5f, 0xd6); // ret at end of 4,000-word gap
+  const padSecsStart = code1.length;
+  const execSecs1: { off: number; size: number }[] = [{ off: 0, size: padSecsStart }];
+  for (let i = 0; i < 1999; i++) {
+    const off = code1.length;
+    code1.push(...encodeArmWord(0xd503201f));
+    execSecs1.push({ off, size: 4 });
+  }
+  const elf1 = buildManyExecSecArmElf(
+    code1,
+    [
+      { name: "fn_target", off: 0, size: 8, binding: "local" },
+      { name: "caller", off: 8, size: 8, binding: "global" },
+    ],
+    execSecs1,
+  );
+  const r1 = checkNativePatch(elf1, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(r1.ok, true, r1.ok ? "" : `${r1.code}: ${r1.message}`);
+  if (r1.ok) {
+    assert.equal(r1.direct_call_sites, 1);
+  }
+
+  // 2. Negative fail-closed budget: 1,500 overlapping 2-byte executable section headers at `gapBOff`
+  //    plus 1,500 distinct symbols starting at `gapBOff` forces > MAX_ARM64_LITERAL_AUDIT_WORK
+  //    metered `inExecCodeRange` comparisons and must fail closed rapidly with `call-site-scan-limit`.
+  const gapBOff = 0x10;
+  const code2: number[] = [
+    0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+    ...encBl(0x10008, 0x10000),                     // 0x10008: caller: bl fn_target
+    0xc0, 0x03, 0x5f, 0xd6,                         // 0x1000c: ret
+  ];
+  for (let k = 0; k < 1500; k++) {
+    code2.push(0xc0, 0x03, 0x5f, 0xd6); // ret words starting at gapBOff
+  }
+  const execSecs2: { off: number; size: number }[] = [{ off: 0, size: gapBOff }];
+  for (let k = 0; k < 1500; k++) {
+    // 2-byte overlapping sections at gapBOff: fail `va + size <= er.vaddr + er.size` for 4-byte+ lookups
+    execSecs2.push({ off: gapBOff, size: 2 });
+  }
+  execSecs2.push({ off: gapBOff, size: 1500 * 4 });
+  const syms2: { name: string; off: number; size: number; binding: "local" | "global" }[] = [
+    { name: "fn_target", off: 0, size: 8, binding: "local" },
+    { name: "caller", off: 8, size: 8, binding: "global" },
+  ];
+  for (let k = 0; k < 1500; k++) {
+    syms2.push({ name: `s_${String(k)}`, off: gapBOff, size: (k + 1) * 4, binding: "local" });
+  }
+
+  const elf2 = buildManyExecSecArmElf(code2, syms2, execSecs2);
+  const r2 = checkNativePatch(elf2, { symbol: "fn_target", replacementBytes: replBytes, placement: "new-segment" });
+  assert.equal(r2.ok, false, "adversarial overlapping executable sections must fail closed on metered section-lookup budget");
+  if (!r2.ok) {
+    assert.equal(r2.code, "call-site-scan-limit", r2.message);
+  }
+});
