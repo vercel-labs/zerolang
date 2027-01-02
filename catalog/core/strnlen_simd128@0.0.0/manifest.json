@@ -52,10 +52,13 @@
       "files": {
         "intent.md": "sha256:0d39252990cf0106f3f21b199dde22d70e1882cac401af60f7429e32f9e73d29",
         "tests/public.json": "sha256:eeb4295d8a122057d0313b888813280801a797da8fe28ffac0cfd3bc50e5cb95",
-        "wasm32/code.hex": "sha256:8dacb7765f64f25b0a869a8e7ab3084e1b7103b5376348a393696736e4eacf3e"
+        "wasm32/code.hex": "sha256:8dacb7765f64f25b0a869a8e7ab3084e1b7103b5376348a393696736e4eacf3e",
+        "wasm32/proof.json": "sha256:a8aa7d913c461a60770031742a4269a82e9eb4fca32270493b5968e75bf0a538",
+        "wasm32/spec.json": "sha256:d5fcaf010d59b7a43839be207de2127fadcbe113817881cb2c053fc91b2d5a50"
       },
-      "bundle_digest": "sha256:6cfb8c329e57ea84615a158b5344f03b98e53a956c5e40d86ef0038bc0d2940e",
-      "tests_digest": "sha256:dc80d28ba6e0faab6c4a74844af97fd7f1bd518b15d16fe3a75d836029b93931"
+      "bundle_digest": "sha256:3a020542904d39de64e769d23ae0a511f93ca23dba55ea3f6dd8e1834a5b0293",
+      "tests_digest": "sha256:dc80d28ba6e0faab6c4a74844af97fd7f1bd518b15d16fe3a75d836029b93931",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+SIMD128, wasm32): mem_unchanged_all, len <= max_len, exact max_len=0 witness, universal bit-exact 3-byte strnlen over all 2^24 byte triples, and SIMD128+scalar 2-loop termination."
     }
   }
 }
