@@ -10,6 +10,8 @@ import { existsSync, statSync } from "node:fs";
 import { AARCH64_ARCH } from "../../arch/descriptor.ts";
 import {
   emptyRun,
+  type GuestDebugPeek,
+  type GuestDebugPeekResult,
   type GuestFault,
   type GuestFixture,
   type GuestHwHit,
@@ -105,6 +107,9 @@ export type EmuLeafOptions = {
   requireNamespaces: boolean;
   breakOffsets?: readonly number[];
   watchpoints?: readonly EmuWatchpoint[];
+  peeks?: readonly GuestDebugPeek[];
+  stackWords?: number;
+  stackBytes?: number;
   verified: boolean;
   coverage?: Arm64CoverageSink | null;
   foreign?: EmuForeignLeafOptions | null;
@@ -436,12 +441,17 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   mem.mapPages(INPUT_BASE + inputMapSize, EMU_PAGE_SIZE, PERM_NONE, false);
   mem.addRegionRecord("input-guard", PERM_NONE, INPUT_BASE + inputMapSize, EMU_PAGE_SIZE, null);
 
+  const stackSize: number =
+    opts.stackBytes !== undefined
+      ? roundPage(Math.max(16384, Math.min(67108864, Math.trunc(opts.stackBytes))))
+      : LEAF_STACK_SIZE;
+  const stackEnd: number = STACK_BASE + stackSize;
   mem.mapPages(STACK_BASE - EMU_PAGE_SIZE, EMU_PAGE_SIZE, PERM_NONE, false);
   mem.addRegionRecord("stack-guard", PERM_NONE, STACK_BASE - EMU_PAGE_SIZE, EMU_PAGE_SIZE, null);
-  if (!mem.mapPages(STACK_BASE, LEAF_STACK_SIZE, PERM_R | PERM_W, true)) {
+  if (!mem.mapPages(STACK_BASE, stackSize, PERM_R | PERM_W, true)) {
     return errorReply("rss-limit-exceeded", "leaf stack exceeds rss limit");
   }
-  mem.addRegionRecord("stack", PERM_R | PERM_W, STACK_BASE, LEAF_STACK_SIZE, null);
+  mem.addRegionRecord("stack", PERM_R | PERM_W, STACK_BASE, stackSize, null);
 
   const hwSlots: GuestHwSlot[] = [];
   const execBreaks: ArmedExecBreak[] = [];
@@ -462,12 +472,12 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   }
 
   const cpu = new Arm64Cpu();
-  let entrySp: number = STACK_BASE + LEAF_STACK_SIZE;
+  let entrySp: number = stackEnd;
   let abi0RetOff: number = -1;
   if (foreign !== null) {
     const prefix = foreign.abiId === "go-internal" || foreign.abiId === "go-abi0" ? 8 : 0;
     const reserve = Math.ceil((prefix + foreign.callerStackBytes) / 16) * 16;
-    entrySp = STACK_BASE + LEAF_STACK_SIZE - reserve;
+    entrySp = stackEnd - reserve;
     if (foreign.abiId === "go-abi0") {
       const writeU64PairSlot = (addr: number, lo: number, hi: number): void => {
         const tmp = new Uint8Array(8);
@@ -568,6 +578,38 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   const trace: TraceStep[] = [];
   const hwHits: GuestHwHit[] = [];
   let hwHitsTruncated: boolean = false;
+  const peekSpecs: readonly GuestDebugPeek[] = opts.peeks ?? [];
+  const stackWordsReq: number = opts.stackWords !== undefined ? Math.max(0, Math.trunc(opts.stackWords)) : 0;
+  const peeksOut: GuestDebugPeekResult[] = [];
+  const stackWordsOut: string[] = [];
+  let peeksCaptured: boolean = false;
+  let stackWordsCaptured: boolean = false;
+  const capturePeeksAndStack = (atReturn: boolean): void => {
+    if (!peeksCaptured && peekSpecs.length > 0) {
+      peeksCaptured = true;
+      for (let i = 0; i < peekSpecs.length; i++) {
+        const p = peekSpecs[i] as GuestDebugPeek;
+        peeksOut.push({
+          addr: formatAddr(p.addr),
+          requested: p.len,
+          bytesHex: mem.peekHex(p.addr, p.len),
+        });
+      }
+    }
+    if (!stackWordsCaptured && stackWordsReq > 0) {
+      stackWordsCaptured = true;
+      const curSp: number = cpu.getRegAddr(31, true);
+      let readSp: number = curSp;
+      let count: number = stackWordsReq;
+      if (atReturn && curSp === stackEnd) {
+        const maxWords: number = Math.floor(stackSize / 8);
+        if (count > maxWords) count = maxWords;
+        readSp = stackEnd - count * 8;
+      }
+      const words: string[] = mem.peekU64Words(readSp, count);
+      for (let i = 0; i < words.length; i++) stackWordsOut.push(words[i] as string);
+    }
+  };
   const stepCap: number = opts.trace
     ? (opts.maxSteps > MAX_TRACE_STEPS ? MAX_TRACE_STEPS : (opts.maxSteps < 0 ? 0 : opts.maxSteps))
     : 0;
@@ -615,6 +657,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   while (true) {
     const pc: number = cpu.getPc();
     if (pc === RETURN_SENTINEL && cpu.lastInsnWasRet) {
+      capturePeeksAndStack(true);
       outcome = "returned";
       ok = true;
       exit = 0;
@@ -641,12 +684,14 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
           } else {
             hwHitsTruncated = true;
           }
+          capturePeeksAndStack(false);
         }
       }
     }
 
     if (opts.trace) {
       if (trace.length >= stepCap) {
+        capturePeeksAndStack(false);
         outcome = "step-limit";
         ok = false;
         exit = 128 + SIGKILL;
@@ -696,6 +741,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
           hwHitsTruncated = true;
         }
       }
+      capturePeeksAndStack(false);
       mem.pendingWatches.length = 0;
     }
 
@@ -761,12 +807,14 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
           break;
         }
         if (sysRes === SYS_RESULT_EXIT) {
+          capturePeeksAndStack(false);
           outcome = "exited";
           ok = true;
           exit = sysEnv.exitCode;
           break;
         }
         if (sysRes === SYS_RESULT_SIGNAL) {
+          capturePeeksAndStack(false);
           const kSig: number = sysEnv.killedSignal ?? SIGKILL;
           outcome = "fault";
           ok = false;
@@ -777,6 +825,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
           break;
         }
         if (sysRes === SYS_RESULT_SECCOMP) {
+          capturePeeksAndStack(false);
           outcome = "seccomp";
           ok = false;
           sig = SIGSYS;
@@ -787,6 +836,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
         }
         continue;
       }
+      capturePeeksAndStack(false);
       outcome = "seccomp";
       ok = false;
       sig = SIGSYS;
@@ -796,6 +846,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
       break;
     }
     if (st === STEP_BRK) {
+      capturePeeksAndStack(false);
       outcome = "trap";
       ok = false;
       sig = SIGTRAP;
@@ -805,6 +856,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
       break;
     }
     if (st === STEP_ILL) {
+      capturePeeksAndStack(false);
       outcome = "fault";
       ok = false;
       sig = SIGILL;
@@ -814,6 +866,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
       break;
     }
     // STEP_FAULT
+    capturePeeksAndStack(false);
     outcome = "fault";
     ok = false;
     sig = cpu.faultSignal;
@@ -836,6 +889,12 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
       x0Hi = hi;
     }
   }
+  if (!peeksCaptured && peekSpecs.length > 0) {
+    for (let i = 0; i < peekSpecs.length; i++) {
+      const p = peekSpecs[i] as GuestDebugPeek;
+      peeksOut.push({ addr: formatAddr(p.addr), requested: p.len, bytesHex: "" });
+    }
+  }
   const limitsEcho: GuestLimitsEcho = {
     timeoutMs: opts.limits.timeoutMs,
     cpuMs: opts.limits.cpuMs,
@@ -844,7 +903,7 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     stderrCap: opts.limits.stderrCap,
     maxCodeBytes: LEAF_MAX_CODE,
     maxInputBytes: LEAF_MAX_INPUT,
-    stackBytes: LEAF_STACK_SIZE,
+    stackBytes: stackSize,
   };
 
   const run: GuestRun = {
@@ -871,6 +930,8 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     hwSlots,
     hwHits,
     hwHitsTruncated,
+    peeks: peeksOut,
+    stackWords: stackWordsOut,
     isolation: {
       seccomp: true,
       namespaces: false,

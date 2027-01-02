@@ -9,8 +9,8 @@ import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REGEX_DIR = join(ROOT, "catalog", "regex");
 
-describe("catalog/regex Z3 proof coverage (46/57 proved across 19 routines)", () => {
-  it("validates all 19 routines with 46 sealed spec entries across x86_64/arm64/wasm32", () => {
+describe("catalog/regex Z3 proof coverage (47/57 proved across 19 routines)", () => {
+  it("validates all 19 routines with 47 sealed spec entries across x86_64/arm64/wasm32", () => {
     const dirs = readdirSync(REGEX_DIR)
       .filter((d) => d.endsWith("@0.0.0"))
       .sort();
@@ -36,7 +36,7 @@ describe("catalog/regex Z3 proof coverage (46/57 proved across 19 routines)", ()
         }
       }
     }
-    assert.equal(totalSpecs, 46);
+    assert.equal(totalSpecs, 47);
   });
 
   it("verifies all 19 routines x 3 arches (57/57) via verifyCatalogBundle", () => {

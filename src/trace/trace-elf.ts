@@ -11,7 +11,7 @@ import { readFileBounded } from "../test/diff.ts";
 import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { type ElfMode } from "../host/guest-exec.ts";
 import {
-  MAX_DEBUG_PEEK_BYTES,
+  parseGuestDebugPeekSpec,
   runGuestDebug,
   type BacktraceResult,
   type GuestDebugBreakpoint,
@@ -444,23 +444,7 @@ export function parseTraceWatchSpec(
 export function parseTracePeekSpec(
   raw: string,
 ): { readonly ok: true; readonly peek: GuestDebugPeek } | { readonly ok: false; readonly code: string; readonly message: string } {
-  const parts = raw.trim().split(":");
-  if (parts.length !== 2) {
-    return { ok: false, code: "usage", message: `peek spec "${raw}" must have form <addr>:<len>` };
-  }
-  const addr = parseUintString(parts[0]!);
-  const len = parseUintString(parts[1]!);
-  if (addr === null || len === null || len < 1) {
-    return { ok: false, code: "usage", message: `invalid address or length in peek spec "${raw}"` };
-  }
-  if (len > MAX_DEBUG_PEEK_BYTES) {
-    return {
-      ok: false,
-      code: "peek-too-large",
-      message: `peek length ${String(len)} exceeds ceiling of ${String(MAX_DEBUG_PEEK_BYTES)} bytes`,
-    };
-  }
-  return { ok: true, peek: { addr, len } };
+  return parseGuestDebugPeekSpec(raw);
 }
 
 export function parsePredictionSpec(

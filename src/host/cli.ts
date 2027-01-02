@@ -50,6 +50,14 @@ import {
   type Watchpoint,
 } from "./guest-exec.ts";
 import {
+  MAX_DEBUG_PEEKS,
+  parseGuestDebugPeekSpec,
+  parseGuestDebugStackBytes,
+  parseGuestDebugStackWords,
+  type GuestDebugPeek,
+  type GuestDebugPeekResult,
+} from "./guest-debug.ts";
+import {
   MAX_FOREIGN_ELF_BYTES,
   buildSymbolSubjectAndProvenance,
   parseForeignElf,
@@ -123,6 +131,7 @@ const EXIT_USAGE: number = 2;
 
 const USAGE: readonly string[] = [
   "  run-leaf   --code FILE | --code-hex HEX  [--target linux-x86_64|linux-aarch64] [--stdin FILE | --stdin-hex HEX]",
+  "              [--stack-bytes N] [--peek ADDR:LEN] [--stack-words N]",
   "              [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
   "  trace-leaf like run-leaf, plus [--max-steps N] and [--predict FILE]",
   "  Both take [--break-offset OFF] and [--watch-addr ADDR:LEN:RW] up to four slots.",
@@ -265,6 +274,12 @@ export type Options = {
   breakOffsets: number[];
   /** Addresses to watch for an access. */
   watchpoints: Watchpoint[];
+  /** Bounded read-only memory peek specs (`--peek <addr:len>`, up to 16, <=256 B each). */
+  peeks: GuestDebugPeek[];
+  /** Number of 64-bit stack words to read from SP (`--stack-words <n>`, 0..64), or null. */
+  stackWords: number | null;
+  /** Guest stack size in bytes (`--stack-bytes <n>`, 16384..67108864), or null for default. */
+  stackBytes: number | null;
   /** Target Linux architecture (`linux-x86_64` or `linux-aarch64`), or empty when unspecified. */
   targetArch: string;
   /** Optional ISA profile ID (`--profile`), or empty when using target default. */
@@ -348,6 +363,10 @@ type Output = {
   hwSlots: GuestHwSlot[];
   hwHits: HitOutput[];
   hwHitsTruncated: boolean;
+  /** Bounded read-only memory peeks (`--peek <addr:len>`), empty when none requested. */
+  peeks: GuestDebugPeekResult[];
+  /** 64-bit stack words read from SP (`--stack-words <n>`), empty when none requested. */
+  stackWords: string[];
   verified: boolean;
   wallUs: number;
   memoryEnforcement?: MemoryEnforcementMode;
@@ -573,6 +592,9 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     requireNamespaces: true,
     breakOffsets: [],
     watchpoints: [],
+    peeks: [],
+    stackWords: null,
+    stackBytes: null,
     targetArch: "",
     profileId: "",
     maxVirtualBytes: 0,
@@ -746,6 +768,21 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     } else if (flag === "--break-offset" || flag === "--watch-addr") {
       const refused: Failure | null = debugFlag(flag, value, options);
       if (refused !== null) return { options: null, error: refused.error, detail: refused.detail };
+    } else if (flag === "--peek") {
+      if (options.peeks.length >= MAX_DEBUG_PEEKS) {
+        return { options: null, error: "usage", detail: "at most " + String(MAX_DEBUG_PEEKS) + " --peek requests are allowed" };
+      }
+      const parsedPeek = parseGuestDebugPeekSpec(value);
+      if (!parsedPeek.ok) return { options: null, error: parsedPeek.code, detail: parsedPeek.message };
+      options.peeks.push(parsedPeek.peek);
+    } else if (flag === "--stack-words") {
+      const parsedSw = parseGuestDebugStackWords(value);
+      if (!parsedSw.ok) return { options: null, error: "usage", detail: parsedSw.message };
+      options.stackWords = parsedSw.stackWords;
+    } else if (flag === "--stack-bytes") {
+      const parsedSb = parseGuestDebugStackBytes(value);
+      if (!parsedSb.ok) return { options: null, error: "usage", detail: parsedSb.message };
+      options.stackBytes = parsedSb.stackBytes;
     } else {
       return { options: null, error: "usage", detail: flag };
     }
@@ -894,20 +931,35 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     if (options.foreign !== null) {
       return { options: null, error: "usage", detail: "--case/--cases cannot be combined with --elf --symbol" };
     }
-    if (options.breakOffsets.length > 0 || options.watchpoints.length > 0 || options.predict !== null) {
-      return { options: null, error: "usage", detail: "--case/--cases cannot be combined with --break-offset, --watch-addr, or --predict" };
+    if (
+      options.breakOffsets.length > 0 ||
+      options.watchpoints.length > 0 ||
+      options.predict !== null ||
+      options.peeks.length > 0 ||
+      options.stackWords !== null
+    ) {
+      return {
+        options: null,
+        error: "usage",
+        detail: "--case/--cases cannot be combined with --break-offset, --watch-addr, --peek, --stack-words, or --predict",
+      };
     }
   }
   const outMode = resolveOutputModeFromFlags(compactFlag, noCompactFlag);
   if (outMode.ok === false) {
     return { options: null, error: "usage", detail: outMode.detail };
   }
-  const hasDebugReport = options.breakOffsets.length > 0 || options.watchpoints.length > 0 || options.predict !== null;
+  const hasDebugReport =
+    options.breakOffsets.length > 0 ||
+    options.watchpoints.length > 0 ||
+    options.predict !== null ||
+    options.peeks.length > 0 ||
+    options.stackWords !== null;
   if (outMode.explicitCompact && hasDebugReport) {
     return {
       options: null,
       error: "usage",
-      detail: "--compact cannot be combined with --break-offset, --watch-addr, or --predict",
+      detail: "--compact cannot be combined with --break-offset, --watch-addr, --peek, --stack-words, or --predict",
     };
   }
   options.explicitCompact = outMode.explicitCompact;
@@ -1006,6 +1058,8 @@ function emit(
     hwSlots: run.hwSlots,
     hwHits: hits,
     hwHitsTruncated: run.hwHitsTruncated,
+    peeks: run.peeks ?? [],
+    stackWords: run.stackWords ?? [],
     verified,
     /* The one field that differs between two runs of the same bytes; opt-in only, so a
      * Node run and a shipped-binary run print identical bytes by default. */
@@ -1048,6 +1102,7 @@ function runLeafBatch(options: Options, code: Uint8Array): number {
       requireNamespaces: options.requireNamespaces,
       breakOffsets: [],
       watchpoints: [],
+      stackBytes: options.stackBytes !== null ? options.stackBytes : undefined,
       targetArch: options.targetArch === "" ? undefined : options.targetArch,
       profileId: options.profileId === "" ? undefined : options.profileId,
       maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
@@ -1158,6 +1213,9 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     requireNamespaces: options.requireNamespaces,
     breakOffsets: options.breakOffsets,
     watchpoints: options.watchpoints,
+    peeks: options.peeks.length > 0 ? options.peeks : undefined,
+    stackWords: options.stackWords !== null ? options.stackWords : undefined,
+    stackBytes: options.stackBytes !== null ? options.stackBytes : undefined,
     targetArch: options.targetArch === "" ? undefined : options.targetArch,
     profileId: options.profileId === "" ? undefined : options.profileId,
     maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,

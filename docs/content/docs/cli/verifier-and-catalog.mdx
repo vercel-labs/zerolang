@@ -890,7 +890,8 @@ an unreadable path, or a `--base` that is not a number is a usage error at exit 
 Read-only disassembly for raw hex bytes, a framed `.hex` source file, a function symbol inside an
 ELF64, PE/COFF, or Mach-O binary, or a WebAssembly module. Every native decode runs through the
 primary decoder and the cross-check decoder and fails closed on any disagreement. It writes no
-bytes.
+bytes. Source `.hex` files use intent section headers rather than per-instruction assembly comments,
+so use `zero disassemble` to inspect the instructions encoded by the bytes.
 
 ### `disassemble` flags
 

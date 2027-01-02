@@ -472,23 +472,9 @@ alone.
 
 A call into another range leaves the leaf, so its source names the address the callee is
 pinned at, which is the caller's `caller_va` plus the displacement the bytes carry. When
-the verifier is given a call context, a call or cross-range tail call annotation is
-accepted when it names that target address or, when the written hex offset does not fall
-inside any placed catalog range, the leaf-relative offset (or ruler-framed offset when
-the source rulers start at a non-zero origin). When a call or cross-range tail call names
-a hex offset that lies inside a placed catalog range `[entry_va, entry_va + code_bytes)`,
-that offset is read strictly as a virtual address in the caller's address space and never
-as a leaf-relative offset. It is accepted only when it equals `caller_va` plus the
-decoded target (which structural verification already requires to be an allowed entry
-offset of that placed range), and any other offset is refused as `branch-target-mismatch`.
-A local jump names an offset inside the leaf, never an address.
-
-`zero verify-leaf`, `zero create` and `zero new` (`--leaf` and `--leaf-file`), `zero write`
-(`--leaf-file` and `--leaf-hex`), and `zero test --project --source` all run this
-source-target check and fail closed with `branch-target-mismatch`, `branch-kind-mismatch`,
-`label-unknown`, or `label-duplicate`. On `zero test --project --source`, the source file's
-bytes must also match the selected range byte for byte, otherwise `source-image-mismatch`
-or `source-length-mismatch`.
+the verifier is given a call context, a call annotation is accepted when it names either
+that address or the offset inside the leaf, and a name that matches neither is
+`branch-target-mismatch`. A jump names an offset inside the leaf, never an address.
 
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
@@ -642,9 +628,8 @@ Rules, all mandatory, for both primitives:
    never relocates, never inserts a trampoline, and never rewrites an edge.
 7. **No entry into range interior.** Nothing outside a range may branch to an offset
    that is not listed in `allowed_edges`. Nothing may fall through into `0xCC` padding.
-8. **Nothing runs until everything verifies.** The static verifier, the source-target
-   annotation check on `--leaf-file` and `--leaf-hex`, and the isolated guest must all
-   pass before publication, and publication is atomic. When `edit` or
+8. **Nothing runs until everything verifies.** The static verifier and the isolated
+   guest must both pass before publication, and publication is atomic. When `edit` or
    `write` modifies an authored range whose contract, placement, verifier version,
    profile, target, and ABI are unchanged from the authenticated base revision, the
    verifier checks only the edited range (while still validating catalog placement pins
@@ -1069,6 +1054,12 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
   the access. `r` arms the read-or-write watchpoint, because the processor has no watchpoint that
   trips on a read alone. In a leaf run an offset is a code offset, and in a whole-program run it
   is an image offset, the same coordinate as `fault.offset` and `--source`.
+- `run-leaf` and `trace-leaf` also accept `--peek <addr:len>` (repeatable up to 16 specs, each at
+  most 256 bytes, failing closed with `peek-too-large` and status 2 past 256 bytes),
+  `--stack-words <n>` (`0..64` 64-bit words), and `--stack-bytes <n>` (`16384..67108864` bytes).
+  Peeks are read-only and never fire watchpoints. They capture at the first hardware stop or fault,
+  or before teardown on clean return. Combining `--peek` or `--stack-words` with `--compact` or
+  `--case`/`--cases` exits 2.
 
 | Field | Meaning |
 | --- | --- |
@@ -1094,6 +1085,8 @@ raises `RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports
 | `hwSlots` | the armed slots in the order they were named: `slot`, `kind` (`execute`, `write`, or `read-write`), `addr`, `len`, the `offset` an execute slot was named by, and `hits` |
 | `hwHits` | every stop a slot took, in order: `slot`, `kind`, `hit`, `rip`, `addr`, `offset`, `dr6`, and `source` (the source JSON of §7 for `offset`, or `null`), or `[]` when there were none |
 | `hwHitsTruncated` | true when a slot stopped more times than `hwHits` names. The count in `hits` is still exact |
+| `peeks` | read-only memory peek results (`addr`, `requested`, `bytesHex`) for `--peek` on `run-leaf` and `trace-leaf`, or `[]` when none were requested |
+| `stackWords` | 64-bit hex stack words captured for `--stack-words` on `run-leaf` and `trace-leaf`, or `[]` when none were requested |
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
 | `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped. In a whole-program run `code` is `0x0` and `regions` names the segments |
 | `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |
@@ -1661,6 +1654,12 @@ refused as `cov-empty-target`.
     `native/app-template-win32.c` (`win32-x86_64`, PE32+), and `native/app-template-macos.m`
     (`darwin-aarch64`, Mach-O 64-bit), sharing the atomic `ZLGPU1` and additive `ZLGPU2`
     validator and deterministic built-in renderer in `native/zl-gpu-v1.h`.
+  - Per-call I/O cap: all three native app templates (`ZL_IO_MAX_BYTES`) and Headless Replay v2
+    (`XPLAT_GUI_V1_LAYOUT.maxIoBytes`, `src/xplat/headless-app.ts`) enforce the same `16 MiB`
+    (`16,777,216` bytes) per-call cap on `host_read` (slot `1`), `host_write` (slot `2`), and
+    `host_audio_write` (slot `41`). Lengths `<= 16 MiB` are accepted without clamping; any length
+    `> 16 MiB` fails closed with `-EINVAL` (`-22`) before guest-buffer validation (`-EFAULT`) after
+    handle validation (`-EBADF`) on `host_read`/`host_write`.
   - Opt-in additive `ZLGPU2` command streams (`"ZLGPU2\0\0"` header, `src/xplat/gpu-v1.ts` and
     `native/zl-gpu-v1.h`) keep `ZLGPU1` (`"ZLGPU1\0\0"`, opcodes `1..11`, fixed `16,777,216`
     pixel-work budget, and `computeGpuV1ExtensionDigest()`) unchanged while adding opcodes

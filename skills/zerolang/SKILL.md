@@ -20,6 +20,7 @@ zero catalog place --project multi (--bundle <dir> | --id <id>) --range callee
 zero slice --file prog.hex (--routine <n> | --label <n> | --lines <a..b> | --range <a..b>) [--raw]
 zero search --file prog.hex (--label <n> | --query <t> | --mnemonic <op> | --bytes <hex> | --reg <r> | --syscall <n>) [--context N] [--raw]
 zero index --file prog.hex [--target <id>] [--limit <n>] [--raw]
+zero disassemble --file prog.hex [--target <id>] [--raw]
 zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex [--scope <spec>] && zero lint [--target <id>] --file leaf.hex [--scope <spec>]
 zero fmt [--target <id>] --file leaf.hex [--check|--fix-sizes]
 zero lint-offsets [--target <id>] --file prog.hex [--scope <spec>]
@@ -37,6 +38,7 @@ zero pack --file prog.hex --out prog [--executable]
 - **Offsets and calls:** use `zero offset propose` before length-changing edits and `zero index` or `zero observe` (alias `zero read`) for byte offsets instead of hand-counting displacements or offsets. `catalog place` prints `offset`, `summary`, `params`, `returns`, and `clobbers` directly (direct x86-64 `call rel32` = `e8 <le32>`, `rel32 = callee_offset - (caller_offset + call_insn_offset + 5)`).
 - **Compact & batched:** coding-agent environments default to compact single-line JSON automatically (override with `ZERO_OUTPUT=compact|full` or `--compact`/`--no-compact`; no need to pass `--compact` on every command). Chain checks in one shell call (`verify-leaf && lint && run-leaf --file leaf.hex --case ...`).
 - **Reading `.hex` (50+ lines) and binaries:** read small leaves directly, and never read a whole 50+ line `.hex` file. Known routine → `zero slice --file f.hex --routine <n> --raw` or `zero index --file f.hex --raw` for the table, unknown → `zero search --file f.hex <filter> --raw`, then `zero slice --lines a..b --raw` or bounded `read_file`. Use `--scope <routine|lines:a..b|0x..0x>` on checks. When inspecting raw bytes or ELF binaries, use `zero disassemble` (bytes → instructions), `zero symbols` (ELF64 functions), `zero infer-contract` (draft contract), and `zero coverage report|show` (coverage).
+- **Comments in `.hex`:** write section headers (`; === ... ===`) that say what a block does, and omit per-instruction assembly comments. Run `zero disassemble` when you need decoded instructions from bytes.
 
 ## Hot-loop replacement
 

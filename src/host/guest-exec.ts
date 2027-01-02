@@ -28,7 +28,19 @@ import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
 import { buildSymbolSubjectAndProvenance, type ResolvedElfSymbol } from "../foreign/elf-symbols.ts";
 import { isGuestExecForeignSignature, type ForeignAbiId, type ForeignSignatureId } from "../foreign/abi.ts";
 import type { ElfSymbolProvenance, ForeignSymbolSubject } from "../foreign/subject.ts";
-import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
+import {
+  emptyRun,
+  MAX_DEBUG_PEEKS,
+  MAX_DEBUG_PEEK_BYTES,
+  MAX_DEBUG_STACK_BYTES,
+  MAX_DEBUG_STACK_WORDS,
+  MIN_DEBUG_STACK_BYTES,
+  parseGuestError,
+  parseGuestRun,
+  type Failure,
+  type GuestDebugPeek,
+  type GuestRun,
+} from "./protocol.ts";
 import {
   guestCompiler,
   guestEnvironment,
@@ -235,6 +247,12 @@ export type GuestRequest = {
   breakOffsets?: readonly number[];
   /** Addresses to watch, in the same four slots as `breakOffsets`. */
   watchpoints?: readonly Watchpoint[];
+  /** Bounded read-only memory peeks (`--peek <addr:len>`, up to 16, <=256 B each). */
+  peeks?: readonly GuestDebugPeek[];
+  /** Number of 64-bit stack words to read from SP (`--stack-words <n>`, 0..64). */
+  stackWords?: number;
+  /** Guest stack size in bytes (`--stack-bytes <n>`, 16384..67108864). */
+  stackBytes?: number;
   /**
    * Lab callers only. A run verifies its bytes first, and this is the one way to skip that,
    * which makes the report say `verified: false` so a reader can tell the two apart.
@@ -733,6 +751,18 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push(guestPath(dumpInputPath(stdinPath)));
   }
   for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
+  if (req.stackBytes !== undefined) {
+    args.push("--stack-bytes", String(Math.trunc(req.stackBytes)));
+  }
+  if (req.peeks !== undefined) {
+    for (let i = 0; i < req.peeks.length; i++) {
+      const p = req.peeks[i] as GuestDebugPeek;
+      args.push("--peek", "0x" + p.addr.toString(16) + ":" + String(p.len));
+    }
+  }
+  if (req.stackWords !== undefined) {
+    args.push("--stack-words", String(Math.trunc(req.stackWords)));
+  }
   return args;
 }
 
@@ -786,6 +816,71 @@ export function runGuest(req: GuestRequest): RunReply {
   const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
   if (refusal.error !== "") {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
+  }
+  if (req.peeks !== undefined) {
+    if (req.peeks.length > MAX_DEBUG_PEEKS) {
+      return {
+        run: emptyRun(),
+        error: "usage",
+        detail: "at most " + String(MAX_DEBUG_PEEKS) + " --peek requests are allowed",
+        verified: false,
+        verification: null,
+      };
+    }
+    for (let i = 0; i < req.peeks.length; i++) {
+      const p = req.peeks[i] as GuestDebugPeek;
+      if (!Number.isSafeInteger(p.addr) || p.addr < 0 || !Number.isSafeInteger(p.len) || p.len < 1) {
+        return {
+          run: emptyRun(),
+          error: "usage",
+          detail: "invalid --peek spec",
+          verified: false,
+          verification: null,
+        };
+      }
+      if (p.len > MAX_DEBUG_PEEK_BYTES) {
+        return {
+          run: emptyRun(),
+          error: "peek-too-large",
+          detail: "peek length " + String(p.len) + " exceeds ceiling of " + String(MAX_DEBUG_PEEK_BYTES) + " bytes",
+          verified: false,
+          verification: null,
+        };
+      }
+    }
+  }
+  if (
+    req.stackWords !== undefined &&
+    (!Number.isSafeInteger(req.stackWords) || req.stackWords < 0 || req.stackWords > MAX_DEBUG_STACK_WORDS)
+  ) {
+    return {
+      run: emptyRun(),
+      error: "usage",
+      detail: "stackWords " + String(req.stackWords) + " must be in [0, " + String(MAX_DEBUG_STACK_WORDS) + "]",
+      verified: false,
+      verification: null,
+    };
+  }
+  if (
+    req.stackBytes !== undefined &&
+    (!Number.isSafeInteger(req.stackBytes) ||
+      req.stackBytes < MIN_DEBUG_STACK_BYTES ||
+      req.stackBytes > MAX_DEBUG_STACK_BYTES)
+  ) {
+    return {
+      run: emptyRun(),
+      error: "usage",
+      detail:
+        "stackBytes " +
+        String(req.stackBytes) +
+        " must be in [" +
+        String(MIN_DEBUG_STACK_BYTES) +
+        ", " +
+        String(MAX_DEBUG_STACK_BYTES) +
+        "]",
+      verified: false,
+      verification: null,
+    };
   }
   const limits: GuestLimits = clampLimits(req.limits);
   /* Verification is the first boundary, and it sits here so that every caller gets it:
@@ -988,6 +1083,9 @@ export function runGuest(req: GuestRequest): RunReply {
       requireNamespaces: req.requireNamespaces,
       breakOffsets: req.breakOffsets,
       watchpoints: req.watchpoints,
+      peeks: req.peeks,
+      stackWords: req.stackWords,
+      stackBytes: req.stackBytes,
       verified: verification !== null,
       coverage: req.coverage ?? null,
       foreign: emuForeign,
