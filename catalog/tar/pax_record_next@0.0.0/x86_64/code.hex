@@ -1,52 +1,52 @@
 ; tar/pax_record_next (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = POSIX.1-2001 PAX record length (5..len), or -1
-0000: 45 31 c0          ; xor r8d, r8d
-0003: 45 31 c9          ; xor r9d, r9d
-0006: 31 d2             ; xor edx, edx
-0008: 49 39 f0          ; loop: cmp r8, rsi
-000b: 73 6b             ; jae fail
-000d: 42 0f b6 04 07    ; movzx eax, byte ptr [rdi + r8]
-0012: 85 d2             ; test edx, edx
-0014: 75 2c             ; jnz body
-0016: 3c 20             ; cmp al, 0x20
-0018: 75 0d             ; jne chk_dig
-001a: 49 8d 48 04       ; lea rcx, [r8 + 4]
-001e: 49 39 c9          ; cmp r9, rcx
-0021: 72 55             ; jb fail
-0023: ff c2             ; inc edx
-0025: eb 4c             ; jmp next
-0027: 83 e8 30          ; chk_dig: sub eax, 0x30
-002a: 3c 09             ; cmp al, 9
-002c: 77 4a             ; ja fail
-002e: 4f 8d 0c 89       ; lea r9, [r9 + r9*4]
-0032: 4e 8d 0c 48       ; lea r9, [rax + r9*2]
-0036: 4d 85 c9          ; test r9, r9
-0039: 74 3d             ; jz fail
-003b: 49 39 f1          ; cmp r9, rsi
-003e: 77 38             ; ja fail
-0040: eb 31             ; jmp next
-0042: 49 8d 48 01       ; body: lea rcx, [r8 + 1]
-0046: 49 39 c9          ; cmp r9, rcx
-0049: 75 0d             ; jne mid
-004b: 83 fa 03          ; cmp edx, 3
-004e: 75 28             ; jne fail
-0050: 3c 0a             ; cmp al, 0x0a
-0052: 75 24             ; jne fail
-0054: 4c 89 c8          ; mov rax, r9
-0057: c3                ; ret
-0058: 83 fa 03          ; mid: cmp edx, 3
-005b: 74 16             ; je next
-005d: 3c 0a             ; cmp al, 0x0a
-005f: 74 17             ; je fail
-0061: 3c 3d             ; cmp al, 0x3d
-0063: 75 09             ; jne set2
-0065: 83 fa 01          ; cmp edx, 1
-0068: 74 0e             ; je fail
-006a: ff c2             ; inc edx
-006c: eb 05             ; jmp next
-006e: ba 02 00 00 00    ; set2: mov edx, 2
-0073: 49 ff c0          ; next: inc r8
-0076: eb 90             ; jmp loop
-0078: 31 c0             ; fail: xor eax, eax
-007a: 48 ff c8          ; dec rax
-007d: c3                ; ret
+0000: 45 31 c0
+0003: 45 31 c9
+0006: 31 d2
+0008: 49 39 f0
+000b: 73 6b
+000d: 42 0f b6 04 07
+0012: 85 d2
+0014: 75 2c
+0016: 3c 20
+0018: 75 0d
+001a: 49 8d 48 04
+001e: 49 39 c9
+0021: 72 55
+0023: ff c2
+0025: eb 4c
+0027: 83 e8 30
+002a: 3c 09
+002c: 77 4a
+002e: 4f 8d 0c 89
+0032: 4e 8d 0c 48
+0036: 4d 85 c9
+0039: 74 3d
+003b: 49 39 f1
+003e: 77 38
+0040: eb 31
+0042: 49 8d 48 01
+0046: 49 39 c9
+0049: 75 0d
+004b: 83 fa 03
+004e: 75 28
+0050: 3c 0a
+0052: 75 24
+0054: 4c 89 c8
+0057: c3
+0058: 83 fa 03
+005b: 74 16
+005d: 3c 0a
+005f: 74 17
+0061: 3c 3d
+0063: 75 09
+0065: 83 fa 01
+0068: 74 0e
+006a: ff c2
+006c: eb 05
+006e: ba 02 00 00 00
+0073: 49 ff c0
+0076: eb 90
+0078: 31 c0
+007a: 48 ff c8
+007d: c3

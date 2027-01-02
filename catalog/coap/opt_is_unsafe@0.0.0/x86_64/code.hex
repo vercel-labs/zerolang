@@ -1,6 +1,6 @@
 ; coap/opt_is_unsafe (linux-x86_64, zerolang-leaf-v1)
 ; rdi = num (u32) -> rax = 1 if RFC 7252 §5.4.2 CoAP option is unsafe-to-forward ((num >> 1) & 1), else 0
-0000: 89 f8    ; mov eax, edi
-0002: d1 e8    ; shr eax, 1
-0004: 83 e0 01 ; and eax, 1
-0007: c3       ; ret
+0000: 89 f8
+0002: d1 e8
+0004: 83 e0 01
+0007: c3

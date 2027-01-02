@@ -1,13 +1,13 @@
 ; hash/fnv1a_64 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 64-bit FNV-1a hash
-0000: 48 b8 25 23 22 84 e4 9c f2 cb ; movabs rax, 0xcbf29ce484222325
-000a: 48 ba b3 01 00 00 00 01 00 00 ; movabs rdx, 0x100000001b3
-0014: 31 c9                         ; xor ecx, ecx
-0016: 48 39 f1                      ; loop: cmp rcx, rsi
-0019: 73 11                         ; jae done
-001b: 44 0f b6 04 0f                ; movzx r8d, byte ptr [rdi + rcx]
-0020: 4c 31 c0                      ; xor rax, r8
-0023: 48 0f af c2                   ; imul rax, rdx
-0027: 48 ff c1                      ; inc rcx
-002a: eb ea                         ; jmp loop
-002c: c3                            ; done: ret
+0000: 48 b8 25 23 22 84 e4 9c f2 cb
+000a: 48 ba b3 01 00 00 00 01 00 00
+0014: 31 c9
+0016: 48 39 f1
+0019: 73 11
+001b: 44 0f b6 04 0f
+0020: 4c 31 c0
+0023: 48 0f af c2
+0027: 48 ff c1
+002a: eb ea
+002c: c3

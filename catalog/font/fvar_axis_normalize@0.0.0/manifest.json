@@ -107,9 +107,9 @@
       "files": {
         "intent.md": "sha256:a33156d34769862b8c94af1d916cfc50c8004699d1a6f063634ca5cbc1fde352",
         "tests/public.json": "sha256:f3623b4eb876cf99c739643497dd0d530c1ccae5911acb1a5bce94fa3f6820ac",
-        "x86_64/code.hex": "sha256:3898421f25d5fe5326adf50decb025d8cbd85c6761ebb44947f17c87b03b0c3a"
+        "x86_64/code.hex": "sha256:abc1706e6fe82e66455722931d7c066d36c18743a75dee862af3e4e0af30e806"
       },
-      "bundle_digest": "sha256:3c79d2e2dcebe49423a161e056acc8845b6e46c7bb1b37c22a214f7f4b662aed",
+      "bundle_digest": "sha256:b1e4307aebbbba162d544774b49e33f0f86ac3137eb453d8c745a94db638bba4",
       "tests_digest": "sha256:dce3e6d105107a154207e4e29f0aef2ccaa681a6643b5d40d2517dc166ce4b3d"
     },
     "arm64": {
@@ -228,12 +228,12 @@
         "code_bytes": 104
       },
       "files": {
-        "arm64/code.hex": "sha256:ccfa4c5fc141535f1686cd024db42435ece486b5a9a2891fc87a6e572c674acd",
+        "arm64/code.hex": "sha256:351d61d7daf21e6eb114979581d8aae6cd9656d544c0bd42050d25c6b59b8400",
         "arm64/spec.json": "sha256:fa7d98c6243400f2250113e77742f54a0643470f42977226d851dc9165cf51ea",
         "intent.md": "sha256:a33156d34769862b8c94af1d916cfc50c8004699d1a6f063634ca5cbc1fde352",
         "tests/public.json": "sha256:f3623b4eb876cf99c739643497dd0d530c1ccae5911acb1a5bce94fa3f6820ac"
       },
-      "bundle_digest": "sha256:d00bec10c53edea190d3cdb314bafe930bcf5f8118eff6c7dbd5aac7b966045a",
+      "bundle_digest": "sha256:94c5d2dc79302c49303a6bddef0257e51cbc64273a9762250ffb406ff1a13d43",
       "tests_digest": "sha256:dce3e6d105107a154207e4e29f0aef2ccaa681a6643b5d40d2517dc166ce4b3d"
     },
     "wasm32": {
@@ -292,11 +292,11 @@
       },
       "files": {
         "intent.md": "sha256:a33156d34769862b8c94af1d916cfc50c8004699d1a6f063634ca5cbc1fde352",
-        "wasm32/code.hex": "sha256:9e43fe7953e45290a521d3bf6f075bef4ef3aa509f2df66759d10e8e00168ed3",
+        "wasm32/code.hex": "sha256:5a5cfa2fe8f1f62da6d7838f72faae2e30867af0978f4329bfc6a12455564047",
         "wasm32/spec.json": "sha256:92ebbd4d6676293f638a3ff319c99e7cb8adff213591cea64e8e09ded870f9d2",
         "wasm32/tests/public.json": "sha256:298d38462033b2398bfc0db912b6dbcee5f549ed6ef0bdf05bbbff0e7bd3ebd9"
       },
-      "bundle_digest": "sha256:67ae9d88afcaacd67657ad923a3af7ae42246aa8c7d26958677b14538056e00c",
+      "bundle_digest": "sha256:8be36fe70532af46b6e6927804875d4c4d0af6bb60615500cc9f00b4e369b6aa",
       "tests_digest": "sha256:0c311ea3a41f48ee00b87dcf3b012dd0bec2e15e36d654eae5db7e1d5fa6de7b",
       "proof_notes": "Proved live in Z3 5.4.1 (BV, wasm32): mem_unchanged_all, universal axis order validation (mn>df||df>mx -> -32769), default identity (v==df -> 0), upper/lower clamping (+16384/-16384), and exact positive/negative F2DOT14 normalization witnesses (5461, -8192; 0 loops)."
     }

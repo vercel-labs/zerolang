@@ -1,27 +1,27 @@
-0000: 07 00 80 d2                ; mov x7, #0                ; retries = 0
-0004: 28 00 a0 d2                ; movz x8, #1, lsl #16             ; limit
-0008: c4 ff 9f d2                ; movz x4, #0xfffe
-000c: e4 ff af f2                ; movk x4, #0x7fff, lsl #16 ; MAX_CNT = 0x7ffffffe
-0010: 03 fc 5f c8                ; retry: ldaxr x3, [x0]     ; load-acquire exclusive
-0014: 7f 00 04 eb                ; cmp x3, x4                ; c <= MAX_CNT?
-0018: 08 02 00 54                ; b.hi err
-001c: c2 00 00 b5                ; cbnz x2, do_done          ; is_done != 0?
-0020: 85 00 03 cb                ; sub x5, x4, x3            ; avail = MAX_CNT - c
-0024: 3f 00 05 eb                ; cmp x1, x5                ; delta <= avail?
-0028: 88 01 00 54                ; b.hi err
-002c: 65 00 01 8b                ; add x5, x3, x1            ; desired = c + delta
-0030: 04 00 00 14                ; b do_sc
-0034: 7f 00 01 eb                ; do_done: cmp x3, x1       ; c >= delta?
-0038: 03 01 00 54                ; b.lo err
-003c: 65 00 01 cb                ; sub x5, x3, x1            ; desired = c - delta
-0040: 05 fc 06 c8                ; do_sc: stlxr w6, x5, [x0] ; store-release exclusive
-0044: 06 01 00 34                ; cbz w6, ok
-0048: 3f 20 03 d5                ; yield
-004c: e7 04 00 91                ; add x7, x7, #1
-0050: ff 00 08 eb                ; cmp x7, x8
-0054: e3 fd ff 54                ; b.lo retry
-0058: e0 ff 9f d2                ; err: movz x0, #0xffff
-005c: e0 ff af f2                ; movk x0, #0x7fff, lsl #16 ; 0x7fffffff
-0060: c0 03 5f d6                ; ret
-0064: e0 03 05 aa                ; ok: mov x0, x5
-0068: c0 03 5f d6                ; ret
+0000: 07 00 80 d2
+0004: 28 00 a0 d2
+0008: c4 ff 9f d2
+000c: e4 ff af f2
+0010: 03 fc 5f c8
+0014: 7f 00 04 eb
+0018: 08 02 00 54
+001c: c2 00 00 b5
+0020: 85 00 03 cb
+0024: 3f 00 05 eb
+0028: 88 01 00 54
+002c: 65 00 01 8b
+0030: 04 00 00 14
+0034: 7f 00 01 eb
+0038: 03 01 00 54
+003c: 65 00 01 cb
+0040: 05 fc 06 c8
+0044: 06 01 00 34
+0048: 3f 20 03 d5
+004c: e7 04 00 91
+0050: ff 00 08 eb
+0054: e3 fd ff 54
+0058: e0 ff 9f d2
+005c: e0 ff af f2
+0060: c0 03 5f d6
+0064: e0 03 05 aa
+0068: c0 03 5f d6

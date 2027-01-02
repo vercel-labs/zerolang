@@ -1,13 +1,13 @@
 ; sh/is_var_start (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if POSIX §3.235 variable start char ([A-Za-z_]), else 0
-0000: 83 ff 5f       ; cmp edi, 0x5f
-0003: 74 10          ; je ret1 (0015)
-0005: 89 f8          ; mov eax, edi
-0007: 83 c8 20       ; or eax, 0x20
-000a: 83 e8 61       ; sub eax, 0x61
-000d: 83 f8 19       ; cmp eax, 25
-0010: 76 03          ; jbe ret1 (0015)
-0012: 31 c0          ; xor eax, eax
-0014: c3             ; ret
-0015: b8 01 00 00 00 ; ret1: mov eax, 1
-001a: c3             ; ret
+0000: 83 ff 5f
+0003: 74 10
+0005: 89 f8
+0007: 83 c8 20
+000a: 83 e8 61
+000d: 83 f8 19
+0010: 76 03
+0012: 31 c0
+0014: c3
+0015: b8 01 00 00 00
+001a: c3

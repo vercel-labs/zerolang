@@ -1,27 +1,27 @@
 ; html/escape_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = exact HTML5 escaped byte length
-0000: 31 c0          ; xor eax, eax
-0002: 31 c9          ; xor ecx, ecx
-0004: 48 39 f1       ; loop: cmp rcx, rsi
-0007: 73 37          ; jae done (0x40)
-0009: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
-000d: 83 fa 22       ; cmp edx, 34
-0010: 75 06          ; jne chk_amp (0x18)
-0012: 48 83 c0 06    ; add rax, 6
-0016: eb 23          ; jmp next (0x3b)
-0018: 83 fa 26       ; chk_amp: cmp edx, 38
-001b: 74 05          ; je add5 (0x22)
-001d: 83 fa 27       ; cmp edx, 39
-0020: 75 06          ; jne chk_lt (0x28)
-0022: 48 83 c0 05    ; add5: add rax, 5
-0026: eb 13          ; jmp next (0x3b)
-0028: 83 fa 3c       ; chk_lt: cmp edx, 60
-002b: 74 05          ; je add4 (0x32)
-002d: 83 fa 3e       ; cmp edx, 62
-0030: 75 06          ; jne add1 (0x38)
-0032: 48 83 c0 04    ; add4: add rax, 4
-0036: eb 03          ; jmp next (0x3b)
-0038: 48 ff c0       ; add1: inc rax
-003b: 48 ff c1       ; next: inc rcx
-003e: eb c4          ; jmp loop (0x04)
-0040: c3             ; done: ret
+0000: 31 c0
+0002: 31 c9
+0004: 48 39 f1
+0007: 73 37
+0009: 0f b6 14 0f
+000d: 83 fa 22
+0010: 75 06
+0012: 48 83 c0 06
+0016: eb 23
+0018: 83 fa 26
+001b: 74 05
+001d: 83 fa 27
+0020: 75 06
+0022: 48 83 c0 05
+0026: eb 13
+0028: 83 fa 3c
+002b: 74 05
+002d: 83 fa 3e
+0030: 75 06
+0032: 48 83 c0 04
+0036: eb 03
+0038: 48 ff c0
+003b: 48 ff c1
+003e: eb c4
+0040: c3

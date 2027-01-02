@@ -1,12 +1,12 @@
 ; ssh/kex_msg_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = m (0..255) -> rax = 1 if m in {20, 21} or 30 <= m <= 49, else 0
-0000: 8d 4f ec       ; lea ecx, [rdi - 20]
-0003: 83 f9 01       ; cmp ecx, 1
-0006: 76 0c          ; jbe ret1
-0008: 8d 4f e2       ; lea ecx, [rdi - 30]
-000b: 31 c0          ; xor eax, eax
-000d: 83 f9 13       ; cmp ecx, 19
-0010: 0f 96 c0       ; setbe al
-0013: c3             ; ret
-0014: b8 01 00 00 00 ; ret1: mov eax, 1
-0019: c3             ; ret
+0000: 8d 4f ec
+0003: 83 f9 01
+0006: 76 0c
+0008: 8d 4f e2
+000b: 31 c0
+000d: 83 f9 13
+0010: 0f 96 c0
+0013: c3
+0014: b8 01 00 00 00
+0019: c3

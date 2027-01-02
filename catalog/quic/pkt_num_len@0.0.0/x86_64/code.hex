@@ -1,6 +1,6 @@
 ; quic/pkt_num_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = RFC 9000 packet number byte length ((b0 & 3) + 1: 1..4)
-0000: 89 f8    ; mov eax, edi
-0002: 83 e0 03 ; and eax, 3
-0005: 83 c0 01 ; add eax, 1
-0008: c3       ; ret
+0000: 89 f8
+0002: 83 e0 03
+0005: 83 c0 01
+0008: c3

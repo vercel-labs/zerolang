@@ -1,115 +1,115 @@
 ; xml/classify_node (linux-x86_64, zerolang-func-v2)
 ; rdi = buf, rsi = len -> rax = node kind (-1..7)
-0000: 48 85 f6             ; test rsi, rsi
-0003: 75 03                ; jne non_empty
-0005: 31 c0                ; xor eax, eax
-0007: c3                   ; ret
-0008: 0f b6 0f             ; non_empty: movzx ecx, byte ptr [rdi]
-000b: 83 f9 3c             ; cmp ecx, 0x3c
-000e: 74 06                ; je is_lt
-0010: b8 07 00 00 00       ; mov eax, 7
-0015: c3                   ; ret
-0016: 48 83 fe 02          ; is_lt: cmp rsi, 2
-001a: 0f 82 37 01 00 00    ; jb fail
-0020: 0f b6 4f 01          ; movzx ecx, byte ptr [rdi + 1]
-0024: 83 f9 2f             ; cmp ecx, 0x2f
-0027: 74 2b                ; je chk_end
-0029: 83 f9 3f             ; cmp ecx, 0x3f
-002c: 74 55                ; je chk_pi
-002e: 83 f9 21             ; cmp ecx, 0x21
-0031: 74 7f                ; je chk_bang
-0033: 89 ca                ; mov edx, ecx
-0035: 83 ca 20             ; or edx, 0x20
-0038: 83 ea 61             ; sub edx, 0x61
-003b: 83 fa 19             ; cmp edx, 25
-003e: 76 0e                ; jbe ret_open
-0040: 83 f9 3a             ; cmp ecx, 0x3a
-0043: 74 09                ; je ret_open
-0045: 83 f9 5f             ; cmp ecx, 0x5f
-0048: 0f 85 09 01 00 00    ; jne fail
-004e: b8 01 00 00 00       ; ret_open: mov eax, 1
-0053: c3                   ; ret
-0054: 48 83 fe 03          ; chk_end: cmp rsi, 3
-0058: 0f 82 f9 00 00 00    ; jb fail
-005e: 0f b6 4f 02          ; movzx ecx, byte ptr [rdi + 2]
-0062: 89 ca                ; mov edx, ecx
-0064: 83 ca 20             ; or edx, 0x20
-0067: 83 ea 61             ; sub edx, 0x61
-006a: 83 fa 19             ; cmp edx, 25
-006d: 76 0e                ; jbe ret_close
-006f: 83 f9 3a             ; cmp ecx, 0x3a
-0072: 74 09                ; je ret_close
-0074: 83 f9 5f             ; cmp ecx, 0x5f
-0077: 0f 85 da 00 00 00    ; jne fail
-007d: b8 02 00 00 00       ; ret_close: mov eax, 2
-0082: c3                   ; ret
-0083: 48 83 fe 03          ; chk_pi: cmp rsi, 3
-0087: 0f 82 ca 00 00 00    ; jb fail
-008d: 0f b6 4f 02          ; movzx ecx, byte ptr [rdi + 2]
-0091: 89 ca                ; mov edx, ecx
-0093: 83 ca 20             ; or edx, 0x20
-0096: 83 ea 61             ; sub edx, 0x61
-0099: 83 fa 19             ; cmp edx, 25
-009c: 76 0e                ; jbe ret_pi
-009e: 83 f9 3a             ; cmp ecx, 0x3a
-00a1: 74 09                ; je ret_pi
-00a3: 83 f9 5f             ; cmp ecx, 0x5f
-00a6: 0f 85 ab 00 00 00    ; jne fail
-00ac: b8 05 00 00 00       ; ret_pi: mov eax, 5
-00b1: c3                   ; ret
-00b2: 48 83 fe 04          ; chk_bang: cmp rsi, 4
-00b6: 0f 82 9b 00 00 00    ; jb fail
-00bc: 0f b6 4f 02          ; movzx ecx, byte ptr [rdi + 2]
-00c0: 83 f9 2d             ; cmp ecx, 0x2d
-00c3: 75 10                ; jne chk_cdata
-00c5: 80 7f 03 2d          ; cmp byte ptr [rdi + 3], 0x2d
-00c9: 0f 85 88 00 00 00    ; jne fail
-00cf: b8 03 00 00 00       ; mov eax, 3
-00d4: c3                   ; ret
-00d5: 83 f9 5b             ; chk_cdata: cmp ecx, 0x5b
-00d8: 75 30                ; jne chk_doc
-00da: 48 83 fe 09          ; cmp rsi, 9
-00de: 72 77                ; jb fail
-00e0: 80 7f 03 43          ; cmp byte ptr [rdi + 3], 0x43
-00e4: 75 71                ; jne fail
-00e6: 80 7f 04 44          ; cmp byte ptr [rdi + 4], 0x44
-00ea: 75 6b                ; jne fail
-00ec: 80 7f 05 41          ; cmp byte ptr [rdi + 5], 0x41
-00f0: 75 65                ; jne fail
-00f2: 80 7f 06 54          ; cmp byte ptr [rdi + 6], 0x54
-00f6: 75 5f                ; jne fail
-00f8: 80 7f 07 41          ; cmp byte ptr [rdi + 7], 0x41
-00fc: 75 59                ; jne fail
-00fe: 80 7f 08 5b          ; cmp byte ptr [rdi + 8], 0x5b
-0102: 75 53                ; jne fail
-0104: b8 04 00 00 00       ; mov eax, 4
-0109: c3                   ; ret
-010a: 83 f9 44             ; chk_doc: cmp ecx, 0x44
-010d: 75 48                ; jne fail
-010f: 48 83 fe 0a          ; cmp rsi, 10
-0113: 72 42                ; jb fail
-0115: 80 7f 03 4f          ; cmp byte ptr [rdi + 3], 0x4f
-0119: 75 3c                ; jne fail
-011b: 80 7f 04 43          ; cmp byte ptr [rdi + 4], 0x43
-011f: 75 36                ; jne fail
-0121: 80 7f 05 54          ; cmp byte ptr [rdi + 5], 0x54
-0125: 75 30                ; jne fail
-0127: 80 7f 06 59          ; cmp byte ptr [rdi + 6], 0x59
-012b: 75 2a                ; jne fail
-012d: 80 7f 07 50          ; cmp byte ptr [rdi + 7], 0x50
-0131: 75 24                ; jne fail
-0133: 80 7f 08 45          ; cmp byte ptr [rdi + 8], 0x45
-0137: 75 1e                ; jne fail
-0139: 0f b6 4f 09          ; movzx ecx, byte ptr [rdi + 9]
-013d: 83 f9 20             ; cmp ecx, 0x20
-0140: 74 0f                ; je ret_doc
-0142: 83 f9 09             ; cmp ecx, 0x09
-0145: 74 0a                ; je ret_doc
-0147: 83 f9 0a             ; cmp ecx, 0x0a
-014a: 74 05                ; je ret_doc
-014c: 83 f9 0d             ; cmp ecx, 0x0d
-014f: 75 06                ; jne fail
-0151: b8 06 00 00 00       ; ret_doc: mov eax, 6
-0156: c3                   ; ret
-0157: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-015e: c3                   ; ret
+0000: 48 85 f6
+0003: 75 03
+0005: 31 c0
+0007: c3
+0008: 0f b6 0f
+000b: 83 f9 3c
+000e: 74 06
+0010: b8 07 00 00 00
+0015: c3
+0016: 48 83 fe 02
+001a: 0f 82 37 01 00 00
+0020: 0f b6 4f 01
+0024: 83 f9 2f
+0027: 74 2b
+0029: 83 f9 3f
+002c: 74 55
+002e: 83 f9 21
+0031: 74 7f
+0033: 89 ca
+0035: 83 ca 20
+0038: 83 ea 61
+003b: 83 fa 19
+003e: 76 0e
+0040: 83 f9 3a
+0043: 74 09
+0045: 83 f9 5f
+0048: 0f 85 09 01 00 00
+004e: b8 01 00 00 00
+0053: c3
+0054: 48 83 fe 03
+0058: 0f 82 f9 00 00 00
+005e: 0f b6 4f 02
+0062: 89 ca
+0064: 83 ca 20
+0067: 83 ea 61
+006a: 83 fa 19
+006d: 76 0e
+006f: 83 f9 3a
+0072: 74 09
+0074: 83 f9 5f
+0077: 0f 85 da 00 00 00
+007d: b8 02 00 00 00
+0082: c3
+0083: 48 83 fe 03
+0087: 0f 82 ca 00 00 00
+008d: 0f b6 4f 02
+0091: 89 ca
+0093: 83 ca 20
+0096: 83 ea 61
+0099: 83 fa 19
+009c: 76 0e
+009e: 83 f9 3a
+00a1: 74 09
+00a3: 83 f9 5f
+00a6: 0f 85 ab 00 00 00
+00ac: b8 05 00 00 00
+00b1: c3
+00b2: 48 83 fe 04
+00b6: 0f 82 9b 00 00 00
+00bc: 0f b6 4f 02
+00c0: 83 f9 2d
+00c3: 75 10
+00c5: 80 7f 03 2d
+00c9: 0f 85 88 00 00 00
+00cf: b8 03 00 00 00
+00d4: c3
+00d5: 83 f9 5b
+00d8: 75 30
+00da: 48 83 fe 09
+00de: 72 77
+00e0: 80 7f 03 43
+00e4: 75 71
+00e6: 80 7f 04 44
+00ea: 75 6b
+00ec: 80 7f 05 41
+00f0: 75 65
+00f2: 80 7f 06 54
+00f6: 75 5f
+00f8: 80 7f 07 41
+00fc: 75 59
+00fe: 80 7f 08 5b
+0102: 75 53
+0104: b8 04 00 00 00
+0109: c3
+010a: 83 f9 44
+010d: 75 48
+010f: 48 83 fe 0a
+0113: 72 42
+0115: 80 7f 03 4f
+0119: 75 3c
+011b: 80 7f 04 43
+011f: 75 36
+0121: 80 7f 05 54
+0125: 75 30
+0127: 80 7f 06 59
+012b: 75 2a
+012d: 80 7f 07 50
+0131: 75 24
+0133: 80 7f 08 45
+0137: 75 1e
+0139: 0f b6 4f 09
+013d: 83 f9 20
+0140: 74 0f
+0142: 83 f9 09
+0145: 74 0a
+0147: 83 f9 0a
+014a: 74 05
+014c: 83 f9 0d
+014f: 75 06
+0151: b8 06 00 00 00
+0156: c3
+0157: 48 c7 c0 ff ff ff ff
+015e: c3

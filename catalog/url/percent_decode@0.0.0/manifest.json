@@ -126,11 +126,11 @@
       "files": {
         "intent.md": "sha256:689616783181ab4f2af60e82570d1a620cc0cb24b7dc409c0bf9d7ddba08796a",
         "tests/public.json": "sha256:aedb308b17bd2fa18e908e8d91e452879344e605560ddb08cf41b2a9f641d2a5",
-        "x86_64/code.hex": "sha256:af0225ac48481674082096a16d62dc94f387fc3c650985bbc4bf1356522943a0",
+        "x86_64/code.hex": "sha256:0b7f6c671b1c1ee723819514800b744835bcf0c80d519915ccdaa86c45b3d611",
         "x86_64/proof.json": "sha256:ee4c84c1bfa1a8f81b90187fa9afcc82b31f3824e41c29b952b45dcb8d2bd971",
         "x86_64/spec.json": "sha256:459c017038aaa35d91fd8d2404a20b0e71e74fd335ba81ac028394ea67d52229"
       },
-      "bundle_digest": "sha256:be7dd039a0edb723f587859977ea3381117cb028bf7675867678221444b64304",
+      "bundle_digest": "sha256:7672d9b9ec7556092efab65074b0bae3231eff88f620ff08250d4f471789d9b6",
       "tests_digest": "sha256:f296312f4807b869ca4a670e80cc1c1a31914d19a111c5eafba6d9bb183e7a3b",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): bit-exact RFC 3986 %XX decoding (empty->0, malformed/truncated '%'->-1, 1-byte plain & 3-byte '%HH' exact witnesses, dst[0] soundness, written<=len, frame_outside)."
     },
@@ -269,13 +269,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:d0a83ada281b21dec6cf776277c77883d9cd7ef655d02a612d360f822b915b37",
+        "arm64/code.hex": "sha256:e4009a068c3b45d033abc4f90882749c3986b035aaac3ef37ae5adeed4749977",
         "arm64/proof.json": "sha256:91b980c7ceb28912d30a4a1df82ffadeb1365ba7cf91c12ff3d0cc80682abeb7",
         "arm64/spec.json": "sha256:459c017038aaa35d91fd8d2404a20b0e71e74fd335ba81ac028394ea67d52229",
         "intent.md": "sha256:689616783181ab4f2af60e82570d1a620cc0cb24b7dc409c0bf9d7ddba08796a",
         "tests/public.json": "sha256:aedb308b17bd2fa18e908e8d91e452879344e605560ddb08cf41b2a9f641d2a5"
       },
-      "bundle_digest": "sha256:251409f49e810b1187c7a060c456fc13908e99c4f3e21daea387cff02b45307d",
+      "bundle_digest": "sha256:cb49e1adf67c353f5f1bf5e01af39f037dd747b5062461842944dfe95a8e22af",
       "tests_digest": "sha256:f296312f4807b869ca4a670e80cc1c1a31914d19a111c5eafba6d9bb183e7a3b",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): bit-exact RFC 3986 %XX decoding (empty->0, malformed/truncated '%'->-1, 1-byte plain & 3-byte '%HH' exact witnesses, dst[0] soundness, written<=len, frame_outside)."
     },
@@ -330,12 +330,12 @@
       },
       "files": {
         "intent.md": "sha256:689616783181ab4f2af60e82570d1a620cc0cb24b7dc409c0bf9d7ddba08796a",
-        "wasm32/code.hex": "sha256:8fd28dcf088fb04b29a3a73ce38f58c96d119f5fd900ef8166a3823c5bf877d7",
+        "wasm32/code.hex": "sha256:ee97be567d447589dc3254a29b823b5d93827f26a34ca0c9711598a0d32bd4c9",
         "wasm32/proof.json": "sha256:8389972538fd85b94cbc2c2f0f5316e396ce4a793d0b9781fb83fa5c10100921",
         "wasm32/spec.json": "sha256:e81a5ae4d75e5f1356d0b2c03b0ac9fc6aeb6e11c452301630433be433cd897d",
         "wasm32/tests/public.json": "sha256:eb38bb043dff29a0126315ca8cc98129063d10d76509f07ab07a3c0c29b77e53"
       },
-      "bundle_digest": "sha256:16adf776e3a4c215d1d8abaf88f6d72c8761c0bc9da924685ae0b42b28f339f8",
+      "bundle_digest": "sha256:393545f1fc15b6b1928703298356edeaf5d91ff546d311a74beff518720386b6",
       "tests_digest": "sha256:acf81884e920692fa0c26d54ca38bbdf7854ba39260b1db0b490666f2e7e6600",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): bit-exact RFC 3986 %XX decoding (OOB -1 + mem_unchanged_all, empty->0, malformed/truncated '%'->-1, 1-byte plain & 3-byte '%HH' witnesses, dst[0] soundness, frame_outside)."
     }

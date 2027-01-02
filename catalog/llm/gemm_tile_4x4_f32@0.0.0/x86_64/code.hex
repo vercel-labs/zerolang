@@ -1,30 +1,30 @@
-0000: 48 83 f9 00    ; k_loop: cmp rcx, 0
-0004: 76 5e          ; jbe done
-0006: 0f 10 26       ; movups xmm4, [rsi]
-0009: 0f 10 2f       ; movups xmm5, [rdi]
-000c: 0f 10 02       ; movups xmm0, [rdx]
-000f: 66 0f 70 f5 00 ; pshufd xmm6, xmm5, 0x00
-0014: 0f 59 f4       ; mulps xmm6, xmm4
-0017: 0f 58 c6       ; addps xmm0, xmm6
-001a: 0f 11 02       ; movups [rdx], xmm0
-001d: 0f 10 4a 10    ; movups xmm1, [rdx + 16]
-0021: 66 0f 70 f5 55 ; pshufd xmm6, xmm5, 0x55
-0026: 0f 59 f4       ; mulps xmm6, xmm4
-0029: 0f 58 ce       ; addps xmm1, xmm6
-002c: 0f 11 4a 10    ; movups [rdx + 16], xmm1
-0030: 0f 10 52 20    ; movups xmm2, [rdx + 32]
-0034: 66 0f 70 f5 aa ; pshufd xmm6, xmm5, 0xaa
-0039: 0f 59 f4       ; mulps xmm6, xmm4
-003c: 0f 58 d6       ; addps xmm2, xmm6
-003f: 0f 11 52 20    ; movups [rdx + 32], xmm2
-0043: 0f 10 5a 30    ; movups xmm3, [rdx + 48]
-0047: 66 0f 70 f5 ff ; pshufd xmm6, xmm5, 0xff
-004c: 0f 59 f4       ; mulps xmm6, xmm4
-004f: 0f 58 de       ; addps xmm3, xmm6
-0052: 0f 11 5a 30    ; movups [rdx + 48], xmm3
-0056: 48 83 c7 10    ; add rdi, 16
-005a: 48 83 c6 10    ; add rsi, 16
-005e: 48 83 e9 01    ; sub rcx, 1
-0062: eb 9c          ; jmp k_loop
-0064: 31 c0          ; done: xor eax, eax
-0066: c3             ; ret
+0000: 48 83 f9 00
+0004: 76 5e
+0006: 0f 10 26
+0009: 0f 10 2f
+000c: 0f 10 02
+000f: 66 0f 70 f5 00
+0014: 0f 59 f4
+0017: 0f 58 c6
+001a: 0f 11 02
+001d: 0f 10 4a 10
+0021: 66 0f 70 f5 55
+0026: 0f 59 f4
+0029: 0f 58 ce
+002c: 0f 11 4a 10
+0030: 0f 10 52 20
+0034: 66 0f 70 f5 aa
+0039: 0f 59 f4
+003c: 0f 58 d6
+003f: 0f 11 52 20
+0043: 0f 10 5a 30
+0047: 66 0f 70 f5 ff
+004c: 0f 59 f4
+004f: 0f 58 de
+0052: 0f 11 5a 30
+0056: 48 83 c7 10
+005a: 48 83 c6 10
+005e: 48 83 e9 01
+0062: eb 9c
+0064: 31 c0
+0066: c3

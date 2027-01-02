@@ -1,45 +1,45 @@
-0000: 48 85 c9          ; test rcx, rcx
-0003: 0f 84 9f 00 00 00 ; je done
-0009: f3 0f 10 07       ; movss xmm0, [rdi]
-000d: f3 0f 10 4f 04    ; movss xmm1, [rdi + 4]
-0012: f3 0f 10 16       ; movss xmm2, [rsi]
-0016: f3 0f 10 5e 04    ; movss xmm3, [rsi + 4]
-001b: 0f 28 e0          ; movaps xmm4, xmm0
-001e: f3 0f 59 e2       ; mulss xmm4, xmm2
-0022: 0f 28 e9          ; movaps xmm5, xmm1
-0025: f3 0f 59 eb       ; mulss xmm5, xmm3
-0029: f3 0f 5c e5       ; subss xmm4, xmm5
-002d: f3 0f 59 c3       ; mulss xmm0, xmm3
-0031: f3 0f 59 ca       ; mulss xmm1, xmm2
-0035: f3 0f 58 c1       ; addss xmm0, xmm1
-0039: f3 0f 11 22       ; before_st0: movss [rdx], xmm4
-003d: f3 0f 11 42 04    ; movss [rdx + 4], xmm0
-0042: 48 83 f9 01       ; cmp rcx, 1
-0046: 74 60             ; je done
-0048: 48 83 c7 08       ; add rdi, 8
-004c: 48 83 c6 08       ; add rsi, 8
-0050: 48 83 c2 08       ; add rdx, 8
-0054: 48 83 e9 01       ; sub rcx, 1
-0058: 48 85 c9          ; tail_loop: test rcx, rcx
-005b: 74 4b             ; je done
-005d: f3 0f 10 07       ; movss xmm0, [rdi]
-0061: f3 0f 10 4f 04    ; movss xmm1, [rdi + 4]
-0066: f3 0f 10 16       ; movss xmm2, [rsi]
-006a: f3 0f 10 5e 04    ; movss xmm3, [rsi + 4]
-006f: 0f 28 e0          ; movaps xmm4, xmm0
-0072: f3 0f 59 e2       ; mulss xmm4, xmm2
-0076: 0f 28 e9          ; movaps xmm5, xmm1
-0079: f3 0f 59 eb       ; mulss xmm5, xmm3
-007d: f3 0f 5c e5       ; subss xmm4, xmm5
-0081: f3 0f 59 c3       ; mulss xmm0, xmm3
-0085: f3 0f 59 ca       ; mulss xmm1, xmm2
-0089: f3 0f 58 c1       ; addss xmm0, xmm1
-008d: f3 0f 11 22       ; tail_st: movss [rdx], xmm4
-0091: f3 0f 11 42 04    ; movss [rdx + 4], xmm0
-0096: 48 83 c7 08       ; add rdi, 8
-009a: 48 83 c6 08       ; add rsi, 8
-009e: 48 83 c2 08       ; add rdx, 8
-00a2: 48 83 e9 01       ; sub rcx, 1
-00a6: eb b0             ; jmp tail_loop
-00a8: 31 c0             ; done: xor eax, eax
-00aa: c3                ; ret
+0000: 48 85 c9
+0003: 0f 84 9f 00 00 00
+0009: f3 0f 10 07
+000d: f3 0f 10 4f 04
+0012: f3 0f 10 16
+0016: f3 0f 10 5e 04
+001b: 0f 28 e0
+001e: f3 0f 59 e2
+0022: 0f 28 e9
+0025: f3 0f 59 eb
+0029: f3 0f 5c e5
+002d: f3 0f 59 c3
+0031: f3 0f 59 ca
+0035: f3 0f 58 c1
+0039: f3 0f 11 22
+003d: f3 0f 11 42 04
+0042: 48 83 f9 01
+0046: 74 60
+0048: 48 83 c7 08
+004c: 48 83 c6 08
+0050: 48 83 c2 08
+0054: 48 83 e9 01
+0058: 48 85 c9
+005b: 74 4b
+005d: f3 0f 10 07
+0061: f3 0f 10 4f 04
+0066: f3 0f 10 16
+006a: f3 0f 10 5e 04
+006f: 0f 28 e0
+0072: f3 0f 59 e2
+0076: 0f 28 e9
+0079: f3 0f 59 eb
+007d: f3 0f 5c e5
+0081: f3 0f 59 c3
+0085: f3 0f 59 ca
+0089: f3 0f 58 c1
+008d: f3 0f 11 22
+0091: f3 0f 11 42 04
+0096: 48 83 c7 08
+009a: 48 83 c6 08
+009e: 48 83 c2 08
+00a2: 48 83 e9 01
+00a6: eb b0
+00a8: 31 c0
+00aa: c3

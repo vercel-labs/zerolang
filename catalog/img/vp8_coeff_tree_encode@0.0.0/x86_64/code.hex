@@ -1,374 +1,374 @@
-0000: 53                            ; push rbx
-0001: 55                            ; push rbp
-0002: 41 54                         ; push r12
-0004: 41 55                         ; push r13
-0006: 41 56                         ; push r14
-0008: 41 57                         ; push r15
-000a: 48 83 ec 60                   ; sub rsp, 96 ; [0]=st [8]=probs [16]=qcoef [24]=bt [32]=ctx [40]=phase [48]=last_nz_p1 [56]=mag [64]=sign [72]=diff [80]=ci [88]=rem
-000e: 48 89 14 24                   ; mov qword [rsp], rdx
-0012: 48 89 4c 24 08                ; mov qword [rsp+8], rcx
-0017: 4c 89 4c 24 10                ; mov qword [rsp+16], r9
-001c: 48 81 fe 00 00 10 00          ; cmp rsi, 1048576 ; out_cap <= 1 MiB
-0023: 0f 87 a1 06 00 00             ; ja ret_err ; -> 0x6ca
-0029: 41 8b 00                      ; mov eax, dword [r8] ; bt <= 3
-002c: 83 f8 03                      ; cmp eax, 3
-002f: 0f 87 95 06 00 00             ; ja ret_err ; -> 0x6ca
-0035: 48 89 44 24 18                ; mov qword [rsp+24], rax ; bt
-003a: 41 8b 58 04                   ; mov ebx, dword [r8+4] ; k = first_coeff <= 1
-003e: 48 83 fb 01                   ; cmp rbx, 1
-0042: 0f 87 82 06 00 00             ; ja ret_err ; -> 0x6ca
-0048: 41 8b 40 08                   ; mov eax, dword [r8+8] ; ctx <= 2
-004c: 83 f8 02                      ; cmp eax, 2
-004f: 0f 87 75 06 00 00             ; ja ret_err ; -> 0x6ca
-0055: 48 89 44 24 20                ; mov qword [rsp+32], rax ; ctx
-005a: 44 8b 22                      ; mov r12d, dword [rdx] ; byte_pos
-005d: 44 8b 6a 04                   ; mov r13d, dword [rdx+4] ; bottom
-0061: 44 8b 72 08                   ; mov r14d, dword [rdx+8] ; range
-0065: 44 8b 7a 0c                   ; mov r15d, dword [rdx+12] ; bit_count
-0069: 4d 85 f6                      ; test r14, r14 ; range == 0 -> auto-init
-006c: 0f 85 17 00 00 00             ; jnz val_st ; -> 0x089
-0072: 45 31 e4                      ; xor r12d, r12d
-0075: 45 31 ed                      ; xor r13d, r13d
-0078: 41 be ff 00 00 00             ; mov r14d, 255
-007e: 41 bf 18 00 00 00             ; mov r15d, 24
-0084: e9 36 00 00 00                ; jmp prescan ; -> 0x0bf
-0089: 49 81 fe 80 00 00 00          ; val_st: cmp r14, 128
-0090: 0f 82 34 06 00 00             ; jb ret_err ; -> 0x6ca
-0096: 49 81 fe ff 00 00 00          ; cmp r14, 255
-009d: 0f 87 27 06 00 00             ; ja ret_err ; -> 0x6ca
-00a3: 4d 85 ff                      ; test r15, r15 ; bit_count in 1..24
-00a6: 0f 84 1e 06 00 00             ; jz ret_err ; -> 0x6ca
-00ac: 49 83 ff 18                   ; cmp r15, 24
-00b0: 0f 87 14 06 00 00             ; ja ret_err ; -> 0x6ca
-00b6: 49 39 f4                      ; cmp r12, rsi ; byte_pos <= out_cap
-00b9: 0f 87 0b 06 00 00             ; ja ret_err ; -> 0x6ca
-00bf: 45 31 d2                      ; prescan: xor r10d, r10d ; last_nz_p1 = 0
-00c2: 48 89 dd                      ; mov rbp, rbx ; sk = first_coeff..15
-00c5: 48 83 fd 10                   ; ps_lp: cmp rbp, 16
-00c9: 0f 83 49 00 00 00             ; jae ps_dn ; -> 0x118
-00cf: 48 b8 10 84 25 63 c9 ad b7 fe ; mov rax, 0xfeb7adc963258410 ; ZIGZAG
-00d9: 48 89 e9                      ; mov rcx, rbp
-00dc: 48 c1 e1 02                   ; shl rcx, 2
-00e0: 48 d3 e8                      ; shr rax, cl
-00e3: 83 e0 0f                      ; and eax, 15 ; zz_idx
-00e6: 49 0f bf 04 41                ; movsx rax, word [r9+rax*2]
-00eb: 48 85 c0                      ; test rax, rax
-00ee: 0f 8d 03 00 00 00             ; jge ps_pos ; -> 0x0f7
-00f4: 48 f7 d8                      ; neg rax
-00f7: 48 3d 42 08 00 00             ; ps_pos: cmp rax, 2114 ; CAT6 max
-00fd: 0f 87 c7 05 00 00             ; ja ret_err ; -> 0x6ca
-0103: 48 85 c0                      ; test rax, rax
-0106: 0f 84 04 00 00 00             ; jz ps_nx ; -> 0x110
-010c: 4c 8d 55 01                   ; lea r10, [rbp+1] ; last_nz_p1 = sk + 1
-0110: 48 ff c5                      ; ps_nx: inc rbp
-0113: e9 ad ff ff ff                ; jmp ps_lp ; -> 0x0c5
-0118: 4c 89 54 24 30                ; ps_dn: mov qword [rsp+48], r10 ; last_nz_p1
-011d: 31 c0                         ; xor eax, eax
-011f: 48 89 44 24 28                ; mov qword [rsp+40], rax ; phase = 0
-0124: 48 89 44 24 38                ; mov qword [rsp+56], rax ; mag = 0
-0129: 48 89 44 24 40                ; mov qword [rsp+64], rax ; sign = 0
-012e: 48 89 44 24 48                ; mov qword [rsp+72], rax ; diff = 0
-0133: 48 89 44 24 50                ; mov qword [rsp+80], rax ; ci = 0
-0138: 48 89 44 24 58                ; mov qword [rsp+88], rax ; rem = 0
-013d: 31 ed                         ; xor ebp, ebp ; iter = 0
-013f: 48 83 fb 10                   ; main_lp: cmp rbx, 16 ; completion FIRST
-0143: 0f 83 4c 05 00 00             ; jae done ; -> 0x695
-0149: 48 81 fd 80 01 00 00          ; cmp rbp, 384 ; cap SECOND
-0150: 0f 83 74 05 00 00             ; jae ret_err ; -> 0x6ca
-0156: 4c 8b 44 24 28                ; mov r8, qword [rsp+40] ; r8 = phase
-015b: 49 83 f8 09                   ; cmp r8, 9
-015f: 0f 86 2a 00 00 00             ; jbe prob_tree ; -> 0x18f
-0165: 49 83 f8 0c                   ; cmp r8, 12
-0169: 0f 84 15 00 00 00             ; je prob_tree10 ; -> 0x184
-016f: 49 83 f8 0a                   ; cmp r8, 10
-0173: 0f 84 68 00 00 00             ; je prob_cat ; -> 0x1e1
-0179: 41 b9 80 00 00 00             ; mov r9d, 128 ; phase == 11 (sign)
-017f: e9 be 00 00 00                ; jmp have_prob ; -> 0x242
-0184: 41 ba 0a 00 00 00             ; prob_tree10: mov r10d, 10
-018a: e9 03 00 00 00                ; jmp prob_tree_idx ; -> 0x192
-018f: 4d 89 c2                      ; prob_tree: mov r10, r8 ; node = phase (0..9)
-0192: 48 b8 10 32 46 65 66 66 66 76 ; prob_tree_idx: mov rax, 0x7666666665463210 ; BANDS
-019c: 48 89 d9                      ; mov rcx, rbx
-019f: 48 c1 e1 02                   ; shl rcx, 2
-01a3: 48 d3 e8                      ; shr rax, cl
-01a6: 83 e0 07                      ; and eax, 7 ; band
-01a9: 48 8b 54 24 18                ; mov rdx, qword [rsp+24] ; bt
-01ae: 48 c1 e2 03                   ; shl rdx, 3
-01b2: 48 01 c2                      ; add rdx, rax
-01b5: 48 6b d2 03                   ; imul rdx, rdx, 3
-01b9: 48 03 54 24 20                ; add rdx, qword [rsp+32] ; + ctx
-01be: 48 6b d2 0b                   ; imul rdx, rdx, 11
-01c2: 4c 01 d2                      ; add rdx, r10 ; + node
-01c5: 48 81 fa 20 04 00 00          ; cmp rdx, 1056
-01cc: 0f 83 f8 04 00 00             ; jae ret_err ; -> 0x6ca
-01d2: 48 8b 4c 24 08                ; mov rcx, qword [rsp+8] ; probs
-01d7: 44 0f b6 0c 11                ; movzx r9d, byte [rcx+rdx] ; r9 = prob
-01dc: e9 61 00 00 00                ; jmp have_prob ; -> 0x242
-01e1: 48 8b 54 24 50                ; prob_cat: mov rdx, qword [rsp+80] ; ci (0..25)
-01e6: 48 89 d1                      ; mov rcx, rdx
-01e9: 48 c1 e9 03                   ; shr rcx, 3
-01ed: 48 b8 9f a5 91 ad 94 8c b0 9b ; mov rax, 0x9bb08c94ad91a59f ; CP_W0
-01f7: 48 85 c9                      ; test rcx, rcx
-01fa: 0f 84 2d 00 00 00             ; jz cp_ext ; -> 0x22d
-0200: 48 b8 8c 87 b4 9d 8d 86 82 fe ; mov rax, 0xfe82868d9db4878c ; CP_W1
-020a: 48 83 f9 01                   ; cmp rcx, 1
-020e: 0f 84 19 00 00 00             ; jz cp_ext ; -> 0x22d
-0214: 48 b8 fe f3 e6 c4 b1 99 8c 85 ; mov rax, 0x858c99b1c4e6f3fe ; CP_W2
-021e: 48 83 f9 02                   ; cmp rcx, 2
-0222: 0f 84 05 00 00 00             ; jz cp_ext ; -> 0x22d
-0228: b8 82 81 00 00                ; mov eax, 0x8182 ; CP_W3
-022d: 48 89 d1                      ; cp_ext: mov rcx, rdx
-0230: 83 e1 07                      ; and ecx, 7
-0233: 48 c1 e1 03                   ; shl rcx, 3
-0237: 48 d3 e8                      ; shr rax, cl
-023a: 25 ff 00 00 00                ; and eax, 255
-023f: 49 89 c1                      ; mov r9, rax ; r9 = prob
-0242: 4d 85 c9                      ; have_prob: test r9, r9 ; prob == 0 -> -1
-0245: 0f 84 7f 04 00 00             ; jz ret_err ; -> 0x6ca
-024b: 45 31 db                      ; xor r11d, r11d ; stop = 0
-024e: 4d 85 c0                      ; test r8, r8 ; === phase 0 (EOB) ===
-0251: 0f 85 2d 00 00 00             ; jnz ph1 ; -> 0x284
-0257: 48 3b 5c 24 30                ; cmp rbx, qword [rsp+48] ; k >= last_nz_p1?
-025c: 0f 82 0e 00 00 00             ; jb ph0_not_eob ; -> 0x270
-0262: 45 31 d2                      ; xor r10d, r10d ; bit = 0 (EOB)
-0265: 41 bb 01 00 00 00             ; mov r11d, 1 ; stop = 1
-026b: e9 3a 03 00 00                ; jmp emit_bool ; -> 0x5aa
-0270: 41 ba 01 00 00 00             ; ph0_not_eob: mov r10d, 1 ; bit = 1
-0276: 48 c7 44 24 28 01 00 00 00    ; mov qword [rsp+40], 1 ; phase = 1
-027f: e9 26 03 00 00                ; jmp emit_bool ; -> 0x5aa
-0284: 49 83 f8 01                   ; ph1: cmp r8, 1 ; === phase 1 (ZERO) ===
-0288: 0f 85 78 00 00 00             ; jne ph2 ; -> 0x306
-028e: 48 b8 10 84 25 63 c9 ad b7 fe ; mov rax, 0xfeb7adc963258410 ; ZIGZAG
-0298: 48 89 d9                      ; mov rcx, rbx
-029b: 48 c1 e1 02                   ; shl rcx, 2
-029f: 48 d3 e8                      ; shr rax, cl
-02a2: 83 e0 0f                      ; and eax, 15
-02a5: 48 8b 54 24 10                ; mov rdx, qword [rsp+16] ; qcoef_in
-02aa: 48 0f bf 04 42                ; movsx rax, word [rdx+rax*2]
-02af: 31 c9                         ; xor ecx, ecx ; sign = 0
-02b1: 48 85 c0                      ; test rax, rax
-02b4: 0f 8d 08 00 00 00             ; jge ph1_pos ; -> 0x2c2
-02ba: 48 f7 d8                      ; neg rax
-02bd: b9 01 00 00 00                ; mov ecx, 1
-02c2: 48 89 44 24 38                ; ph1_pos: mov qword [rsp+56], rax ; mag
-02c7: 48 89 4c 24 40                ; mov qword [rsp+64], rcx ; sign
-02cc: 48 85 c0                      ; test rax, rax
-02cf: 0f 85 1d 00 00 00             ; jnz ph1_nz ; -> 0x2f2
-02d5: 45 31 d2                      ; xor r10d, r10d ; bit = 0 (ZERO)
-02d8: 48 c7 44 24 20 00 00 00 00    ; mov qword [rsp+32], 0 ; ctx = 0
-02e1: 48 ff c3                      ; inc rbx ; k++
-02e4: 48 c7 44 24 28 01 00 00 00    ; mov qword [rsp+40], 1 ; phase = 1 (skip EOB)
-02ed: e9 b8 02 00 00                ; jmp emit_bool ; -> 0x5aa
-02f2: 41 ba 01 00 00 00             ; ph1_nz: mov r10d, 1 ; bit = 1
-02f8: 48 c7 44 24 28 02 00 00 00    ; mov qword [rsp+40], 2 ; phase = 2
-0301: e9 a4 02 00 00                ; jmp emit_bool ; -> 0x5aa
-0306: 48 8b 44 24 38                ; ph2: mov rax, qword [rsp+56] ; rax = mag
-030b: 49 83 f8 02                   ; cmp r8, 2 ; === phase 2 (ONE) ===
-030f: 0f 85 2f 00 00 00             ; jne ph3 ; -> 0x344
-0315: 48 83 f8 01                   ; cmp rax, 1
-0319: 0f 85 11 00 00 00             ; jne ph2_gt1 ; -> 0x330
-031f: 45 31 d2                      ; xor r10d, r10d ; bit = 0
-0322: 48 c7 44 24 28 0b 00 00 00    ; mov qword [rsp+40], 11 ; sign
-032b: e9 7a 02 00 00                ; jmp emit_bool ; -> 0x5aa
-0330: 41 ba 01 00 00 00             ; ph2_gt1: mov r10d, 1
-0336: 48 c7 44 24 28 03 00 00 00    ; mov qword [rsp+40], 3
-033f: e9 66 02 00 00                ; jmp emit_bool ; -> 0x5aa
-0344: 49 83 f8 03                   ; ph3: cmp r8, 3 ; === phase 3 (<=4 vs >=5) ===
-0348: 0f 85 2f 00 00 00             ; jne ph4 ; -> 0x37d
-034e: 48 83 f8 04                   ; cmp rax, 4
-0352: 0f 87 11 00 00 00             ; ja ph3_hi ; -> 0x369
-0358: 45 31 d2                      ; xor r10d, r10d
-035b: 48 c7 44 24 28 04 00 00 00    ; mov qword [rsp+40], 4
-0364: e9 41 02 00 00                ; jmp emit_bool ; -> 0x5aa
-0369: 41 ba 01 00 00 00             ; ph3_hi: mov r10d, 1
-036f: 48 c7 44 24 28 06 00 00 00    ; mov qword [rsp+40], 6
-0378: e9 2d 02 00 00                ; jmp emit_bool ; -> 0x5aa
-037d: 49 83 f8 04                   ; ph4: cmp r8, 4 ; === phase 4 (2 vs 3/4) ===
-0381: 0f 85 2f 00 00 00             ; jne ph5 ; -> 0x3b6
-0387: 48 83 f8 02                   ; cmp rax, 2
-038b: 0f 85 11 00 00 00             ; jne ph4_34 ; -> 0x3a2
-0391: 45 31 d2                      ; xor r10d, r10d
-0394: 48 c7 44 24 28 0b 00 00 00    ; mov qword [rsp+40], 11
-039d: e9 08 02 00 00                ; jmp emit_bool ; -> 0x5aa
-03a2: 41 ba 01 00 00 00             ; ph4_34: mov r10d, 1
-03a8: 48 c7 44 24 28 05 00 00 00    ; mov qword [rsp+40], 5
-03b1: e9 f4 01 00 00                ; jmp emit_bool ; -> 0x5aa
-03b6: 49 83 f8 05                   ; ph5: cmp r8, 5 ; === phase 5 (3 vs 4) ===
-03ba: 0f 85 21 00 00 00             ; jne ph6 ; -> 0x3e1
-03c0: 45 31 d2                      ; xor r10d, r10d
-03c3: 48 83 f8 04                   ; cmp rax, 4
-03c7: 0f 85 06 00 00 00             ; jne ph5_st ; -> 0x3d3
-03cd: 41 ba 01 00 00 00             ; mov r10d, 1
-03d3: 48 c7 44 24 28 0b 00 00 00    ; ph5_st: mov qword [rsp+40], 11
-03dc: e9 c9 01 00 00                ; jmp emit_bool ; -> 0x5aa
-03e1: 49 83 f8 06                   ; ph6: cmp r8, 6 ; === phase 6 (<=10 vs >=11) ===
-03e5: 0f 85 2f 00 00 00             ; jne ph7 ; -> 0x41a
-03eb: 48 83 f8 0a                   ; cmp rax, 10
-03ef: 0f 87 11 00 00 00             ; ja ph6_hi ; -> 0x406
-03f5: 45 31 d2                      ; xor r10d, r10d
-03f8: 48 c7 44 24 28 07 00 00 00    ; mov qword [rsp+40], 7
-0401: e9 a4 01 00 00                ; jmp emit_bool ; -> 0x5aa
-0406: 41 ba 01 00 00 00             ; ph6_hi: mov r10d, 1
-040c: 48 c7 44 24 28 08 00 00 00    ; mov qword [rsp+40], 8
-0415: e9 90 01 00 00                ; jmp emit_bool ; -> 0x5aa
-041a: 49 83 f8 07                   ; ph7: cmp r8, 7 ; === phase 7 (CAT1 vs CAT2) ===
-041e: 0f 85 36 00 00 00             ; jne ph8 ; -> 0x45a
-0424: 48 83 f8 06                   ; cmp rax, 6
-0428: 0f 87 13 00 00 00             ; ja ph7_c2 ; -> 0x441
-042e: 45 31 d2                      ; xor r10d, r10d ; bit = 0 (CAT1)
-0431: 48 83 e8 05                   ; sub rax, 5
-0435: 31 c9                         ; xor ecx, ecx ; ci = 0
-0437: ba 01 00 00 00                ; mov edx, 1 ; rem = 1
-043c: e9 d3 00 00 00                ; jmp set_cat ; -> 0x514
-0441: 41 ba 01 00 00 00             ; ph7_c2: mov r10d, 1 ; bit = 1 (CAT2)
-0447: 48 83 e8 07                   ; sub rax, 7
-044b: b9 01 00 00 00                ; mov ecx, 1 ; ci = 1
-0450: ba 02 00 00 00                ; mov edx, 2 ; rem = 2
-0455: e9 ba 00 00 00                ; jmp set_cat ; -> 0x514
-045a: 49 83 f8 08                   ; ph8: cmp r8, 8 ; === phase 8 (<=34 vs >=35) ===
-045e: 0f 85 2f 00 00 00             ; jne ph9 ; -> 0x493
-0464: 48 83 f8 22                   ; cmp rax, 34
-0468: 0f 87 11 00 00 00             ; ja ph8_hi ; -> 0x47f
-046e: 45 31 d2                      ; xor r10d, r10d
-0471: 48 c7 44 24 28 09 00 00 00    ; mov qword [rsp+40], 9
-047a: e9 2b 01 00 00                ; jmp emit_bool ; -> 0x5aa
-047f: 41 ba 01 00 00 00             ; ph8_hi: mov r10d, 1
-0485: 48 c7 44 24 28 0c 00 00 00    ; mov qword [rsp+40], 12
-048e: e9 17 01 00 00                ; jmp emit_bool ; -> 0x5aa
-0493: 49 83 f8 09                   ; ph9: cmp r8, 9 ; === phase 9 (CAT3 vs CAT4) ===
-0497: 0f 85 39 00 00 00             ; jne ph12 ; -> 0x4d6
-049d: 48 83 f8 12                   ; cmp rax, 18
-04a1: 0f 87 16 00 00 00             ; ja ph9_c4 ; -> 0x4bd
-04a7: 45 31 d2                      ; xor r10d, r10d ; bit = 0 (CAT3)
-04aa: 48 83 e8 0b                   ; sub rax, 11
-04ae: b9 03 00 00 00                ; mov ecx, 3 ; ci = 3
-04b3: ba 03 00 00 00                ; mov edx, 3 ; rem = 3
-04b8: e9 57 00 00 00                ; jmp set_cat ; -> 0x514
-04bd: 41 ba 01 00 00 00             ; ph9_c4: mov r10d, 1 ; bit = 1 (CAT4)
-04c3: 48 83 e8 13                   ; sub rax, 19
-04c7: b9 06 00 00 00                ; mov ecx, 6 ; ci = 6
-04cc: ba 04 00 00 00                ; mov edx, 4 ; rem = 4
-04d1: e9 3e 00 00 00                ; jmp set_cat ; -> 0x514
-04d6: 49 83 f8 0c                   ; ph12: cmp r8, 12 ; === phase 12 (CAT5 vs CAT6) ===
-04da: 0f 85 51 00 00 00             ; jne ph10 ; -> 0x531
-04e0: 48 83 f8 42                   ; cmp rax, 66
-04e4: 0f 87 16 00 00 00             ; ja ph12_c6 ; -> 0x500
-04ea: 45 31 d2                      ; xor r10d, r10d ; bit = 0 (CAT5)
-04ed: 48 83 e8 23                   ; sub rax, 35
-04f1: b9 0a 00 00 00                ; mov ecx, 10 ; ci = 10
-04f6: ba 05 00 00 00                ; mov edx, 5 ; rem = 5
-04fb: e9 14 00 00 00                ; jmp set_cat ; -> 0x514
-0500: 41 ba 01 00 00 00             ; ph12_c6: mov r10d, 1 ; bit = 1 (CAT6)
-0506: 48 83 e8 43                   ; sub rax, 67
-050a: b9 0f 00 00 00                ; mov ecx, 15 ; ci = 15
-050f: ba 0b 00 00 00                ; mov edx, 11 ; rem = 11
-0514: 48 89 44 24 48                ; set_cat: mov qword [rsp+72], rax ; diff
-0519: 48 89 4c 24 50                ; mov qword [rsp+80], rcx ; ci
-051e: 48 89 54 24 58                ; mov qword [rsp+88], rdx ; rem
-0523: 48 c7 44 24 28 0a 00 00 00    ; mov qword [rsp+40], 10 ; phase = 10
-052c: e9 79 00 00 00                ; jmp emit_bool ; -> 0x5aa
-0531: 49 83 f8 0a                   ; ph10: cmp r8, 10 ; === phase 10 (CAT extra bit) ===
-0535: 0f 85 3d 00 00 00             ; jne ph11 ; -> 0x578
-053b: 48 8b 4c 24 58                ; mov rcx, qword [rsp+88] ; rem
-0540: 48 ff c9                      ; dec rcx ; rem - 1
-0543: 48 89 4c 24 58                ; mov qword [rsp+88], rcx
-0548: 4c 8b 54 24 48                ; mov r10, qword [rsp+72] ; diff
-054d: 49 d3 ea                      ; shr r10, cl
-0550: 41 83 e2 01                   ; and r10d, 1 ; bit = (diff >> (rem-1)) & 1
-0554: 48 8b 44 24 50                ; mov rax, qword [rsp+80] ; ci++
-0559: 48 ff c0                      ; inc rax
-055c: 48 89 44 24 50                ; mov qword [rsp+80], rax
-0561: 48 85 c9                      ; test rcx, rcx ; rem == 0?
-0564: 0f 85 40 00 00 00             ; jnz emit_bool ; -> 0x5aa
-056a: 48 c7 44 24 28 0b 00 00 00    ; mov qword [rsp+40], 11 ; sign
-0573: e9 32 00 00 00                ; jmp emit_bool ; -> 0x5aa
-0578: 4c 8b 54 24 40                ; ph11: mov r10, qword [rsp+64] ; === phase 11 (sign) ===
-057d: 48 83 f8 01                   ; cmp rax, 1 ; mag == 1 ? ctx=1 : ctx=2
-0581: 0f 84 0e 00 00 00             ; je ph11_one ; -> 0x595
-0587: 48 c7 44 24 20 02 00 00 00    ; mov qword [rsp+32], 2
-0590: e9 09 00 00 00                ; jmp ph11_nx ; -> 0x59e
-0595: 48 c7 44 24 20 01 00 00 00    ; ph11_one: mov qword [rsp+32], 1
-059e: 48 ff c3                      ; ph11_nx: inc rbx ; k++
-05a1: 48 c7 44 24 28 00 00 00 00    ; mov qword [rsp+40], 0 ; phase = 0
-05aa: 49 8d 46 ff                   ; emit_bool: lea rax, [r14-1] ; split = 1 + (((rng-1)*prob)>>8)
-05ae: 49 0f af c1                   ; imul rax, r9
-05b2: 48 c1 e8 08                   ; shr rax, 8
-05b6: 48 ff c0                      ; inc rax ; rax = split
-05b9: 4d 85 d2                      ; test r10, r10 ; bit != 0?
-05bc: 0f 84 0b 00 00 00             ; jz eb_zero ; -> 0x5cd
-05c2: 41 01 c5                      ; add r13d, eax ; bottom = (bottom + split) & 0xffffffff
-05c5: 49 29 c6                      ; sub r14, rax ; rng -= split
-05c8: e9 03 00 00 00                ; jmp eb_rn ; -> 0x5d0
-05cd: 49 89 c6                      ; eb_zero: mov r14, rax ; rng = split
-05d0: 45 31 c0                      ; eb_rn: xor r8d, r8d ; r = 0..7
-05d3: 49 81 fe 80 00 00 00          ; rn_lp: cmp r14, 128
-05da: 0f 83 a4 00 00 00             ; jae rn_dn ; -> 0x684
-05e0: 49 83 f8 08                   ; cmp r8, 8
-05e4: 0f 83 e0 00 00 00             ; jae ret_err ; -> 0x6ca
-05ea: 49 d1 e6                      ; shl r14, 1
-05ed: 41 f7 c5 00 00 00 80          ; test r13d, 0x80000000 ; carry?
-05f4: 0f 84 4d 00 00 00             ; jz no_cy ; -> 0x647
-05fa: 31 c9                         ; xor ecx, ecx ; c = 0..pos-1
-05fc: 4c 39 e1                      ; cy_lp: cmp rcx, r12
-05ff: 0f 83 42 00 00 00             ; jae no_cy ; -> 0x647
-0605: 48 81 f9 00 00 10 00          ; cmp rcx, 1048576
-060c: 0f 83 b8 00 00 00             ; jae ret_err ; -> 0x6ca
-0612: 4c 89 e0                      ; mov rax, r12 ; idx = pos - c - 1
-0615: 48 29 c8                      ; sub rax, rcx
-0618: 48 ff c8                      ; dec rax
-061b: 89 c0                         ; mov eax, eax
-061d: 48 39 f0                      ; cmp rax, rsi
-0620: 0f 83 a4 00 00 00             ; jae ret_err ; -> 0x6ca
-0626: 0f b6 14 07                   ; movzx edx, byte [rdi+rax]
-062a: 81 fa ff 00 00 00             ; cmp edx, 255
-0630: 0f 85 0c 00 00 00             ; jne cy_inc ; -> 0x642
-0636: c6 04 07 00                   ; mov byte [rdi+rax], 0
-063a: 48 ff c1                      ; inc rcx
-063d: e9 ba ff ff ff                ; jmp cy_lp ; -> 0x5fc
-0642: ff c2                         ; cy_inc: inc edx
-0644: 88 14 07                      ; mov byte [rdi+rax], dl
-0647: 41 d1 e5                      ; no_cy: shl r13d, 1
-064a: 49 ff cf                      ; dec r15
-064d: 4d 85 ff                      ; test r15, r15
-0650: 0f 85 26 00 00 00             ; jnz rn_nx ; -> 0x67c
-0656: 45 89 e4                      ; mov r12d, r12d
-0659: 49 39 f4                      ; cmp r12, rsi
-065c: 0f 83 68 00 00 00             ; jae ret_err ; -> 0x6ca
-0662: 44 89 e8                      ; mov eax, r13d
-0665: c1 e8 18                      ; shr eax, 24
-0668: 42 88 04 27                   ; mov byte [rdi+r12], al
-066c: 49 ff c4                      ; inc r12
-066f: 41 81 e5 ff ff ff 00          ; and r13d, 0x00ffffff
-0676: 41 bf 08 00 00 00             ; mov r15d, 8
-067c: 49 ff c0                      ; rn_nx: inc r8
-067f: e9 4f ff ff ff                ; jmp rn_lp ; -> 0x5d3
-0684: 4d 85 db                      ; rn_dn: test r11, r11 ; stop?
-0687: 0f 85 08 00 00 00             ; jnz done ; -> 0x695
-068d: 48 ff c5                      ; inc rbp
-0690: e9 aa fa ff ff                ; jmp main_lp ; -> 0x13f
-0695: 48 8b 14 24                   ; done: mov rdx, qword [rsp]
-0699: 44 89 22                      ; mov dword [rdx], r12d
-069c: 44 89 6a 04                   ; mov dword [rdx+4], r13d
-06a0: 44 89 72 08                   ; mov dword [rdx+8], r14d
-06a4: 44 89 7a 0c                   ; mov dword [rdx+12], r15d
-06a8: 31 c0                         ; xor eax, eax ; return last_nz_p1 != 0
-06aa: 48 83 7c 24 30 00             ; cmp qword [rsp+48], 0
-06b0: 0f 84 05 00 00 00             ; jz done_ret ; -> 0x6bb
-06b6: b8 01 00 00 00                ; mov eax, 1
-06bb: 48 83 c4 60                   ; done_ret: add rsp, 96
-06bf: 41 5f                         ; pop r15
-06c1: 41 5e                         ; pop r14
-06c3: 41 5d                         ; pop r13
-06c5: 41 5c                         ; pop r12
-06c7: 5d                            ; pop rbp
-06c8: 5b                            ; pop rbx
-06c9: c3                            ; ret
-06ca: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-06d1: 48 83 c4 60                   ; add rsp, 96
-06d5: 41 5f                         ; pop r15
-06d7: 41 5e                         ; pop r14
-06d9: 41 5d                         ; pop r13
-06db: 41 5c                         ; pop r12
-06dd: 5d                            ; pop rbp
-06de: 5b                            ; pop rbx
-06df: c3                            ; ret
+0000: 53
+0001: 55
+0002: 41 54
+0004: 41 55
+0006: 41 56
+0008: 41 57
+000a: 48 83 ec 60
+000e: 48 89 14 24
+0012: 48 89 4c 24 08
+0017: 4c 89 4c 24 10
+001c: 48 81 fe 00 00 10 00
+0023: 0f 87 a1 06 00 00
+0029: 41 8b 00
+002c: 83 f8 03
+002f: 0f 87 95 06 00 00
+0035: 48 89 44 24 18
+003a: 41 8b 58 04
+003e: 48 83 fb 01
+0042: 0f 87 82 06 00 00
+0048: 41 8b 40 08
+004c: 83 f8 02
+004f: 0f 87 75 06 00 00
+0055: 48 89 44 24 20
+005a: 44 8b 22
+005d: 44 8b 6a 04
+0061: 44 8b 72 08
+0065: 44 8b 7a 0c
+0069: 4d 85 f6
+006c: 0f 85 17 00 00 00
+0072: 45 31 e4
+0075: 45 31 ed
+0078: 41 be ff 00 00 00
+007e: 41 bf 18 00 00 00
+0084: e9 36 00 00 00
+0089: 49 81 fe 80 00 00 00
+0090: 0f 82 34 06 00 00
+0096: 49 81 fe ff 00 00 00
+009d: 0f 87 27 06 00 00
+00a3: 4d 85 ff
+00a6: 0f 84 1e 06 00 00
+00ac: 49 83 ff 18
+00b0: 0f 87 14 06 00 00
+00b6: 49 39 f4
+00b9: 0f 87 0b 06 00 00
+00bf: 45 31 d2
+00c2: 48 89 dd
+00c5: 48 83 fd 10
+00c9: 0f 83 49 00 00 00
+00cf: 48 b8 10 84 25 63 c9 ad b7 fe
+00d9: 48 89 e9
+00dc: 48 c1 e1 02
+00e0: 48 d3 e8
+00e3: 83 e0 0f
+00e6: 49 0f bf 04 41
+00eb: 48 85 c0
+00ee: 0f 8d 03 00 00 00
+00f4: 48 f7 d8
+00f7: 48 3d 42 08 00 00
+00fd: 0f 87 c7 05 00 00
+0103: 48 85 c0
+0106: 0f 84 04 00 00 00
+010c: 4c 8d 55 01
+0110: 48 ff c5
+0113: e9 ad ff ff ff
+0118: 4c 89 54 24 30
+011d: 31 c0
+011f: 48 89 44 24 28
+0124: 48 89 44 24 38
+0129: 48 89 44 24 40
+012e: 48 89 44 24 48
+0133: 48 89 44 24 50
+0138: 48 89 44 24 58
+013d: 31 ed
+013f: 48 83 fb 10
+0143: 0f 83 4c 05 00 00
+0149: 48 81 fd 80 01 00 00
+0150: 0f 83 74 05 00 00
+0156: 4c 8b 44 24 28
+015b: 49 83 f8 09
+015f: 0f 86 2a 00 00 00
+0165: 49 83 f8 0c
+0169: 0f 84 15 00 00 00
+016f: 49 83 f8 0a
+0173: 0f 84 68 00 00 00
+0179: 41 b9 80 00 00 00
+017f: e9 be 00 00 00
+0184: 41 ba 0a 00 00 00
+018a: e9 03 00 00 00
+018f: 4d 89 c2
+0192: 48 b8 10 32 46 65 66 66 66 76
+019c: 48 89 d9
+019f: 48 c1 e1 02
+01a3: 48 d3 e8
+01a6: 83 e0 07
+01a9: 48 8b 54 24 18
+01ae: 48 c1 e2 03
+01b2: 48 01 c2
+01b5: 48 6b d2 03
+01b9: 48 03 54 24 20
+01be: 48 6b d2 0b
+01c2: 4c 01 d2
+01c5: 48 81 fa 20 04 00 00
+01cc: 0f 83 f8 04 00 00
+01d2: 48 8b 4c 24 08
+01d7: 44 0f b6 0c 11
+01dc: e9 61 00 00 00
+01e1: 48 8b 54 24 50
+01e6: 48 89 d1
+01e9: 48 c1 e9 03
+01ed: 48 b8 9f a5 91 ad 94 8c b0 9b
+01f7: 48 85 c9
+01fa: 0f 84 2d 00 00 00
+0200: 48 b8 8c 87 b4 9d 8d 86 82 fe
+020a: 48 83 f9 01
+020e: 0f 84 19 00 00 00
+0214: 48 b8 fe f3 e6 c4 b1 99 8c 85
+021e: 48 83 f9 02
+0222: 0f 84 05 00 00 00
+0228: b8 82 81 00 00
+022d: 48 89 d1
+0230: 83 e1 07
+0233: 48 c1 e1 03
+0237: 48 d3 e8
+023a: 25 ff 00 00 00
+023f: 49 89 c1
+0242: 4d 85 c9
+0245: 0f 84 7f 04 00 00
+024b: 45 31 db
+024e: 4d 85 c0
+0251: 0f 85 2d 00 00 00
+0257: 48 3b 5c 24 30
+025c: 0f 82 0e 00 00 00
+0262: 45 31 d2
+0265: 41 bb 01 00 00 00
+026b: e9 3a 03 00 00
+0270: 41 ba 01 00 00 00
+0276: 48 c7 44 24 28 01 00 00 00
+027f: e9 26 03 00 00
+0284: 49 83 f8 01
+0288: 0f 85 78 00 00 00
+028e: 48 b8 10 84 25 63 c9 ad b7 fe
+0298: 48 89 d9
+029b: 48 c1 e1 02
+029f: 48 d3 e8
+02a2: 83 e0 0f
+02a5: 48 8b 54 24 10
+02aa: 48 0f bf 04 42
+02af: 31 c9
+02b1: 48 85 c0
+02b4: 0f 8d 08 00 00 00
+02ba: 48 f7 d8
+02bd: b9 01 00 00 00
+02c2: 48 89 44 24 38
+02c7: 48 89 4c 24 40
+02cc: 48 85 c0
+02cf: 0f 85 1d 00 00 00
+02d5: 45 31 d2
+02d8: 48 c7 44 24 20 00 00 00 00
+02e1: 48 ff c3
+02e4: 48 c7 44 24 28 01 00 00 00
+02ed: e9 b8 02 00 00
+02f2: 41 ba 01 00 00 00
+02f8: 48 c7 44 24 28 02 00 00 00
+0301: e9 a4 02 00 00
+0306: 48 8b 44 24 38
+030b: 49 83 f8 02
+030f: 0f 85 2f 00 00 00
+0315: 48 83 f8 01
+0319: 0f 85 11 00 00 00
+031f: 45 31 d2
+0322: 48 c7 44 24 28 0b 00 00 00
+032b: e9 7a 02 00 00
+0330: 41 ba 01 00 00 00
+0336: 48 c7 44 24 28 03 00 00 00
+033f: e9 66 02 00 00
+0344: 49 83 f8 03
+0348: 0f 85 2f 00 00 00
+034e: 48 83 f8 04
+0352: 0f 87 11 00 00 00
+0358: 45 31 d2
+035b: 48 c7 44 24 28 04 00 00 00
+0364: e9 41 02 00 00
+0369: 41 ba 01 00 00 00
+036f: 48 c7 44 24 28 06 00 00 00
+0378: e9 2d 02 00 00
+037d: 49 83 f8 04
+0381: 0f 85 2f 00 00 00
+0387: 48 83 f8 02
+038b: 0f 85 11 00 00 00
+0391: 45 31 d2
+0394: 48 c7 44 24 28 0b 00 00 00
+039d: e9 08 02 00 00
+03a2: 41 ba 01 00 00 00
+03a8: 48 c7 44 24 28 05 00 00 00
+03b1: e9 f4 01 00 00
+03b6: 49 83 f8 05
+03ba: 0f 85 21 00 00 00
+03c0: 45 31 d2
+03c3: 48 83 f8 04
+03c7: 0f 85 06 00 00 00
+03cd: 41 ba 01 00 00 00
+03d3: 48 c7 44 24 28 0b 00 00 00
+03dc: e9 c9 01 00 00
+03e1: 49 83 f8 06
+03e5: 0f 85 2f 00 00 00
+03eb: 48 83 f8 0a
+03ef: 0f 87 11 00 00 00
+03f5: 45 31 d2
+03f8: 48 c7 44 24 28 07 00 00 00
+0401: e9 a4 01 00 00
+0406: 41 ba 01 00 00 00
+040c: 48 c7 44 24 28 08 00 00 00
+0415: e9 90 01 00 00
+041a: 49 83 f8 07
+041e: 0f 85 36 00 00 00
+0424: 48 83 f8 06
+0428: 0f 87 13 00 00 00
+042e: 45 31 d2
+0431: 48 83 e8 05
+0435: 31 c9
+0437: ba 01 00 00 00
+043c: e9 d3 00 00 00
+0441: 41 ba 01 00 00 00
+0447: 48 83 e8 07
+044b: b9 01 00 00 00
+0450: ba 02 00 00 00
+0455: e9 ba 00 00 00
+045a: 49 83 f8 08
+045e: 0f 85 2f 00 00 00
+0464: 48 83 f8 22
+0468: 0f 87 11 00 00 00
+046e: 45 31 d2
+0471: 48 c7 44 24 28 09 00 00 00
+047a: e9 2b 01 00 00
+047f: 41 ba 01 00 00 00
+0485: 48 c7 44 24 28 0c 00 00 00
+048e: e9 17 01 00 00
+0493: 49 83 f8 09
+0497: 0f 85 39 00 00 00
+049d: 48 83 f8 12
+04a1: 0f 87 16 00 00 00
+04a7: 45 31 d2
+04aa: 48 83 e8 0b
+04ae: b9 03 00 00 00
+04b3: ba 03 00 00 00
+04b8: e9 57 00 00 00
+04bd: 41 ba 01 00 00 00
+04c3: 48 83 e8 13
+04c7: b9 06 00 00 00
+04cc: ba 04 00 00 00
+04d1: e9 3e 00 00 00
+04d6: 49 83 f8 0c
+04da: 0f 85 51 00 00 00
+04e0: 48 83 f8 42
+04e4: 0f 87 16 00 00 00
+04ea: 45 31 d2
+04ed: 48 83 e8 23
+04f1: b9 0a 00 00 00
+04f6: ba 05 00 00 00
+04fb: e9 14 00 00 00
+0500: 41 ba 01 00 00 00
+0506: 48 83 e8 43
+050a: b9 0f 00 00 00
+050f: ba 0b 00 00 00
+0514: 48 89 44 24 48
+0519: 48 89 4c 24 50
+051e: 48 89 54 24 58
+0523: 48 c7 44 24 28 0a 00 00 00
+052c: e9 79 00 00 00
+0531: 49 83 f8 0a
+0535: 0f 85 3d 00 00 00
+053b: 48 8b 4c 24 58
+0540: 48 ff c9
+0543: 48 89 4c 24 58
+0548: 4c 8b 54 24 48
+054d: 49 d3 ea
+0550: 41 83 e2 01
+0554: 48 8b 44 24 50
+0559: 48 ff c0
+055c: 48 89 44 24 50
+0561: 48 85 c9
+0564: 0f 85 40 00 00 00
+056a: 48 c7 44 24 28 0b 00 00 00
+0573: e9 32 00 00 00
+0578: 4c 8b 54 24 40
+057d: 48 83 f8 01
+0581: 0f 84 0e 00 00 00
+0587: 48 c7 44 24 20 02 00 00 00
+0590: e9 09 00 00 00
+0595: 48 c7 44 24 20 01 00 00 00
+059e: 48 ff c3
+05a1: 48 c7 44 24 28 00 00 00 00
+05aa: 49 8d 46 ff
+05ae: 49 0f af c1
+05b2: 48 c1 e8 08
+05b6: 48 ff c0
+05b9: 4d 85 d2
+05bc: 0f 84 0b 00 00 00
+05c2: 41 01 c5
+05c5: 49 29 c6
+05c8: e9 03 00 00 00
+05cd: 49 89 c6
+05d0: 45 31 c0
+05d3: 49 81 fe 80 00 00 00
+05da: 0f 83 a4 00 00 00
+05e0: 49 83 f8 08
+05e4: 0f 83 e0 00 00 00
+05ea: 49 d1 e6
+05ed: 41 f7 c5 00 00 00 80
+05f4: 0f 84 4d 00 00 00
+05fa: 31 c9
+05fc: 4c 39 e1
+05ff: 0f 83 42 00 00 00
+0605: 48 81 f9 00 00 10 00
+060c: 0f 83 b8 00 00 00
+0612: 4c 89 e0
+0615: 48 29 c8
+0618: 48 ff c8
+061b: 89 c0
+061d: 48 39 f0
+0620: 0f 83 a4 00 00 00
+0626: 0f b6 14 07
+062a: 81 fa ff 00 00 00
+0630: 0f 85 0c 00 00 00
+0636: c6 04 07 00
+063a: 48 ff c1
+063d: e9 ba ff ff ff
+0642: ff c2
+0644: 88 14 07
+0647: 41 d1 e5
+064a: 49 ff cf
+064d: 4d 85 ff
+0650: 0f 85 26 00 00 00
+0656: 45 89 e4
+0659: 49 39 f4
+065c: 0f 83 68 00 00 00
+0662: 44 89 e8
+0665: c1 e8 18
+0668: 42 88 04 27
+066c: 49 ff c4
+066f: 41 81 e5 ff ff ff 00
+0676: 41 bf 08 00 00 00
+067c: 49 ff c0
+067f: e9 4f ff ff ff
+0684: 4d 85 db
+0687: 0f 85 08 00 00 00
+068d: 48 ff c5
+0690: e9 aa fa ff ff
+0695: 48 8b 14 24
+0699: 44 89 22
+069c: 44 89 6a 04
+06a0: 44 89 72 08
+06a4: 44 89 7a 0c
+06a8: 31 c0
+06aa: 48 83 7c 24 30 00
+06b0: 0f 84 05 00 00 00
+06b6: b8 01 00 00 00
+06bb: 48 83 c4 60
+06bf: 41 5f
+06c1: 41 5e
+06c3: 41 5d
+06c5: 41 5c
+06c7: 5d
+06c8: 5b
+06c9: c3
+06ca: 48 c7 c0 ff ff ff ff
+06d1: 48 83 c4 60
+06d5: 41 5f
+06d7: 41 5e
+06d9: 41 5d
+06db: 41 5c
+06dd: 5d
+06de: 5b
+06df: c3

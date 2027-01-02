@@ -1,6 +1,6 @@
 ; varint-arm64/zigzag_encode_i32 (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = v (u32 bit pattern of i32) -> x0 = ZigZag32 encoded u32 ((v << 1) ^ (v >>s 31))
-0000: 01 7c 1f 13  ; asr w1, w0, #31
-0004: 02 00 00 0b  ; add w2, w0, w0
-0008: 40 00 01 4a  ; eor w0, w2, w1
-000c: c0 03 5f d6  ; ret
+0000: 01 7c 1f 13
+0004: 02 00 00 0b
+0008: 40 00 01 4a
+000c: c0 03 5f d6

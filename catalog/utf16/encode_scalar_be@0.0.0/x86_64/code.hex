@@ -1,36 +1,36 @@
 ; utf16/encode_scalar_be (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst, rsi = cap, rdx = cp (u32) -> rax = bytes written (2 or 4) or -1
-0000: 81 fa ff ff 10 00 ; cmp edx, 0x10ffff
-0006: 77 64             ; ja fail
-0008: 8d 82 00 28 ff ff ; lea eax, [rdx - 0xd800]
-000e: 3d ff 07 00 00    ; cmp eax, 0x07ff
-0013: 76 57             ; jbe fail
-0015: 81 fa ff ff 00 00 ; cmp edx, 0xffff
-001b: 77 16             ; ja supp
-001d: 48 83 fe 02       ; cmp rsi, 2
-0021: 72 49             ; jb fail
-0023: 89 d0             ; mov eax, edx
-0025: c1 e8 08          ; shr eax, 8
-0028: 88 07             ; mov byte ptr [rdi], al
-002a: 88 57 01          ; mov byte ptr [rdi + 1], dl
-002d: b8 02 00 00 00    ; mov eax, 2
-0032: c3                ; ret
-0033: 48 83 fe 04       ; supp: cmp rsi, 4
-0037: 72 33             ; jb fail
-0039: 8d 82 00 00 ff ff ; lea eax, [rdx - 0x10000]
-003f: 89 c1             ; mov ecx, eax
-0041: c1 e8 0a          ; shr eax, 10
-0044: 05 00 d8 00 00    ; add eax, 0xd800
-0049: 88 47 01          ; mov byte ptr [rdi + 1], al
-004c: c1 e8 08          ; shr eax, 8
-004f: 88 07             ; mov byte ptr [rdi], al
-0051: 81 e1 ff 03 00 00 ; and ecx, 0x3ff
-0057: 81 c1 00 dc 00 00 ; add ecx, 0xdc00
-005d: 88 4f 03          ; mov byte ptr [rdi + 3], cl
-0060: c1 e9 08          ; shr ecx, 8
-0063: 88 4f 02          ; mov byte ptr [rdi + 2], cl
-0066: b8 04 00 00 00    ; mov eax, 4
-006b: c3                ; ret
-006c: 31 c0             ; fail: xor eax, eax
-006e: 48 ff c8          ; dec rax
-0071: c3                ; ret
+0000: 81 fa ff ff 10 00
+0006: 77 64
+0008: 8d 82 00 28 ff ff
+000e: 3d ff 07 00 00
+0013: 76 57
+0015: 81 fa ff ff 00 00
+001b: 77 16
+001d: 48 83 fe 02
+0021: 72 49
+0023: 89 d0
+0025: c1 e8 08
+0028: 88 07
+002a: 88 57 01
+002d: b8 02 00 00 00
+0032: c3
+0033: 48 83 fe 04
+0037: 72 33
+0039: 8d 82 00 00 ff ff
+003f: 89 c1
+0041: c1 e8 0a
+0044: 05 00 d8 00 00
+0049: 88 47 01
+004c: c1 e8 08
+004f: 88 07
+0051: 81 e1 ff 03 00 00
+0057: 81 c1 00 dc 00 00
+005d: 88 4f 03
+0060: c1 e9 08
+0063: 88 4f 02
+0066: b8 04 00 00 00
+006b: c3
+006c: 31 c0
+006e: 48 ff c8
+0071: c3

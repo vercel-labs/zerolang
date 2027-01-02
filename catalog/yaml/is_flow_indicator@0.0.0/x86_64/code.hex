@@ -1,15 +1,15 @@
 ; yaml/is_flow_indicator (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b (u8) -> rax = 1 if ','/'['/']'/'{'/'}', else 0
-0000: 31 c0          ; xor eax, eax
-0002: 40 80 ff 2c    ; cmp dil, 0x2c
-0006: 74 18          ; je yes
-0008: 40 80 ff 5b    ; cmp dil, 0x5b
-000c: 74 12          ; je yes
-000e: 40 80 ff 5d    ; cmp dil, 0x5d
-0012: 74 0c          ; je yes
-0014: 40 80 ff 7b    ; cmp dil, 0x7b
-0018: 74 06          ; je yes
-001a: 40 80 ff 7d    ; cmp dil, 0x7d
-001e: 75 02          ; jne done
-0020: ff c0          ; yes: inc eax
-0022: c3             ; done: ret
+0000: 31 c0
+0002: 40 80 ff 2c
+0006: 74 18
+0008: 40 80 ff 5b
+000c: 74 12
+000e: 40 80 ff 5d
+0012: 74 0c
+0014: 40 80 ff 7b
+0018: 74 06
+001a: 40 80 ff 7d
+001e: 75 02
+0020: ff c0
+0022: c3

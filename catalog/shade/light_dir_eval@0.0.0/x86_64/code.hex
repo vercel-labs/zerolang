@@ -1,25 +1,25 @@
-0000: f3 0f 10 06                      ; movss xmm0,DWORD PTR [rsi]
-0004: f3 0f 59 46 10                   ; mulss xmm0,DWORD PTR [rsi+0x10]
-0009: f3 0f 10 4e 04                   ; movss xmm1,DWORD PTR [rsi+0x4]
-000e: f3 0f 59 4e 14                   ; mulss xmm1,DWORD PTR [rsi+0x14]
-0013: f3 0f 58 c1                      ; addss xmm0,xmm1
-0017: f3 0f 10 4e 08                   ; movss xmm1,DWORD PTR [rsi+0x8]
-001c: f3 0f 59 4e 18                   ; mulss xmm1,DWORD PTR [rsi+0x18]
-0021: f3 0f 58 c1                      ; addss xmm0,xmm1
-0025: 0f 57 c9                         ; xorps xmm1,xmm1
-0028: f3 0f 5f c1                      ; maxss xmm0,xmm1
-002c: 0f 28 c8                         ; movaps xmm1,xmm0
-002f: f3 0f 59 4e 1c                   ; mulss xmm1,DWORD PTR [rsi+0x1c]
-0034: f3 0f 59 4e 2c                   ; mulss xmm1,DWORD PTR [rsi+0x2c]
-0039: f3 0f 10 56 20                   ; movss xmm2,DWORD PTR [rsi+0x20]
-003e: f3 0f 59 d1                      ; mulss xmm2,xmm1
-0042: f3 0f 11 17                      ; movss DWORD PTR [rdi],xmm2
-0046: f3 0f 10 56 24                   ; movss xmm2,DWORD PTR [rsi+0x24]
-004b: f3 0f 59 d1                      ; mulss xmm2,xmm1
-004f: f3 0f 11 57 04                   ; movss DWORD PTR [rdi+0x4],xmm2
-0054: f3 0f 10 56 28                   ; movss xmm2,DWORD PTR [rsi+0x28]
-0059: f3 0f 59 d1                      ; mulss xmm2,xmm1
-005d: f3 0f 11 57 08                   ; movss DWORD PTR [rdi+0x8],xmm2
-0062: f3 0f 11 47 0c                   ; movss DWORD PTR [rdi+0xc],xmm0
-0067: 48 89 f8                         ; mov rax,rdi
-006a: c3                               ; ret
+0000: f3 0f 10 06
+0004: f3 0f 59 46 10
+0009: f3 0f 10 4e 04
+000e: f3 0f 59 4e 14
+0013: f3 0f 58 c1
+0017: f3 0f 10 4e 08
+001c: f3 0f 59 4e 18
+0021: f3 0f 58 c1
+0025: 0f 57 c9
+0028: f3 0f 5f c1
+002c: 0f 28 c8
+002f: f3 0f 59 4e 1c
+0034: f3 0f 59 4e 2c
+0039: f3 0f 10 56 20
+003e: f3 0f 59 d1
+0042: f3 0f 11 17
+0046: f3 0f 10 56 24
+004b: f3 0f 59 d1
+004f: f3 0f 11 57 04
+0054: f3 0f 10 56 28
+0059: f3 0f 59 d1
+005d: f3 0f 11 57 08
+0062: f3 0f 11 47 0c
+0067: 48 89 f8
+006a: c3

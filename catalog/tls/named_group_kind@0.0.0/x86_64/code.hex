@@ -1,23 +1,23 @@
 ; tls/named_group_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = group (0..65535) -> rax = 1..7 class, else 0
-0000: 8d 47 e9          ; lea eax, [rdi - 23]
-0003: 83 f8 02          ; cmp eax, 2
-0006: 77 03             ; ja chk_x
-0008: ff c0             ; inc eax
-000a: c3                ; ret
-000b: 8d 47 e3          ; chk_x: lea eax, [rdi - 29]
-000e: 83 f8 01          ; cmp eax, 1
-0011: 77 04             ; ja chk_ff
-0013: 83 c0 04          ; add eax, 4
-0016: c3                ; ret
-0017: 8d 87 00 ff ff ff ; chk_ff: lea eax, [rdi - 256]
-001d: 83 f8 04          ; cmp eax, 4
-0020: 77 06             ; ja chk_pq
-0022: b8 06 00 00 00    ; mov eax, 6
-0027: c3                ; ret
-0028: 81 ff ec 11 00 00 ; chk_pq: cmp edi, 0x11ec
-002e: 75 06             ; jne ret0
-0030: b8 07 00 00 00    ; mov eax, 7
-0035: c3                ; ret
-0036: 31 c0             ; ret0: xor eax, eax
-0038: c3                ; ret
+0000: 8d 47 e9
+0003: 83 f8 02
+0006: 77 03
+0008: ff c0
+000a: c3
+000b: 8d 47 e3
+000e: 83 f8 01
+0011: 77 04
+0013: 83 c0 04
+0016: c3
+0017: 8d 87 00 ff ff ff
+001d: 83 f8 04
+0020: 77 06
+0022: b8 06 00 00 00
+0027: c3
+0028: 81 ff ec 11 00 00
+002e: 75 06
+0030: b8 07 00 00 00
+0035: c3
+0036: 31 c0
+0038: c3

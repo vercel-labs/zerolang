@@ -11,5 +11,5 @@
 002a: 01                                           ; 1 body
 002b: 17                                           ; body size (23)
 002c: 00                                           ; 0 locals
-002d: 20 02 45 04 40 41 01 0f 0b                   ; if prefix_len == 0: return 1
-0036: 20 00 20 01 73 41 20 20 02 6b 76 45 0b       ; return ((addr ^ net) >>u (32 - prefix_len)) == 0; end
+002d: 20 02 45 04 40 41 01 0f 0b
+0036: 20 00 20 01 73 41 20 20 02 6b 76 45 0b

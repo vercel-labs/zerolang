@@ -1,27 +1,27 @@
 ; varint/u64_leb128_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = v (u64) -> rax = exact unsigned LEB128 byte length (1..10)
-0000: b8 01 00 00 00 ; mov eax, 1
-0005: 48 89 fa       ; mov rdx, rdi
-0008: 48 c1 ea 23    ; shr rdx, 35
-000c: 48 85 d2       ; test rdx, rdx
-000f: 74 06          ; je chk21
-0011: 48 89 d7       ; mov rdi, rdx
-0014: 83 c0 05       ; add eax, 5
-0017: 48 89 fa       ; chk21: mov rdx, rdi
-001a: 48 c1 ea 15    ; shr rdx, 21
-001e: 48 85 d2       ; test rdx, rdx
-0021: 74 08          ; je chk14
-0023: 48 89 d7       ; mov rdi, rdx
-0026: 83 c0 03       ; add eax, 3
-0029: eb 12          ; jmp chk7
-002b: 48 89 fa       ; chk14: mov rdx, rdi
-002e: 48 c1 ea 0e    ; shr rdx, 14
-0032: 48 85 d2       ; test rdx, rdx
-0035: 74 06          ; je chk7
-0037: 48 89 d7       ; mov rdi, rdx
-003a: 83 c0 02       ; add eax, 2
-003d: 48 c1 ef 07    ; chk7: shr rdi, 7
-0041: 48 85 ff       ; test rdi, rdi
-0044: 74 03          ; je done
-0046: 83 c0 01       ; add eax, 1
-0049: c3             ; done: ret
+0000: b8 01 00 00 00
+0005: 48 89 fa
+0008: 48 c1 ea 23
+000c: 48 85 d2
+000f: 74 06
+0011: 48 89 d7
+0014: 83 c0 05
+0017: 48 89 fa
+001a: 48 c1 ea 15
+001e: 48 85 d2
+0021: 74 08
+0023: 48 89 d7
+0026: 83 c0 03
+0029: eb 12
+002b: 48 89 fa
+002e: 48 c1 ea 0e
+0032: 48 85 d2
+0035: 74 06
+0037: 48 89 d7
+003a: 83 c0 02
+003d: 48 c1 ef 07
+0041: 48 85 ff
+0044: 74 03
+0046: 83 c0 01
+0049: c3

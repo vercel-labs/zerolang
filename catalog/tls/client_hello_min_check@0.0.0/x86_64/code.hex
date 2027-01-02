@@ -1,41 +1,41 @@
 ; tls/client_hello_min_check (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = extensions offset (40..len) on valid ClientHello prefix, else -1
-0000: 48 83 fe 29       ; cmp rsi, 41
-0004: 72 62             ; jb fail
-0006: 0f b6 07          ; movzx eax, byte ptr [rdi]
-0009: 3c 03             ; cmp al, 3
-000b: 75 5b             ; jne fail
-000d: 0f b6 47 01       ; movzx eax, byte ptr [rdi + 1]
-0011: 3c 03             ; cmp al, 3
-0013: 75 53             ; jne fail
-0015: 0f b6 47 22       ; movzx eax, byte ptr [rdi + 34] (sid_len)
-0019: 83 f8 20          ; cmp eax, 32
-001c: 77 4a             ; ja fail
-001e: 48 8d 48 23       ; lea rcx, [rax + 35] (pos)
-0022: 48 8d 56 fc       ; lea rdx, [rsi - 4]
-0026: 48 39 d1          ; cmp rcx, rdx
-0029: 77 3d             ; ja fail
-002b: 0f b6 04 0f       ; movzx eax, byte ptr [rdi + rcx]
-002f: c1 e0 08          ; shl eax, 8
-0032: 0f b6 54 0f 01    ; movzx edx, byte ptr [rdi + rcx + 1]
-0037: 09 d0             ; or eax, edx (cs_len)
-0039: 83 f8 02          ; cmp eax, 2
-003c: 72 2a             ; jb fail
-003e: a8 01             ; test al, 1
-0040: 75 26             ; jnz fail
-0042: 48 8d 4c 01 02    ; lea rcx, [rcx + rax + 2]
-0047: 48 8d 56 fe       ; lea rdx, [rsi - 2]
-004b: 48 39 d1          ; cmp rcx, rdx
-004e: 77 18             ; ja fail
-0050: 48 39 f1          ; cmp rcx, rsi
-0053: 73 13             ; jae fail
-0055: 0f b6 04 0f       ; movzx eax, byte ptr [rdi + rcx] (cm_len)
-0059: 85 c0             ; test eax, eax
-005b: 74 0b             ; jz fail
-005d: 48 8d 44 01 01    ; lea rax, [rcx + rax + 1]
-0062: 48 39 f0          ; cmp rax, rsi
-0065: 77 01             ; ja fail
-0067: c3                ; ret
-0068: 31 c0             ; fail: xor eax, eax
-006a: 48 ff c8          ; dec rax
-006d: c3                ; ret
+0000: 48 83 fe 29
+0004: 72 62
+0006: 0f b6 07
+0009: 3c 03
+000b: 75 5b
+000d: 0f b6 47 01
+0011: 3c 03
+0013: 75 53
+0015: 0f b6 47 22
+0019: 83 f8 20
+001c: 77 4a
+001e: 48 8d 48 23
+0022: 48 8d 56 fc
+0026: 48 39 d1
+0029: 77 3d
+002b: 0f b6 04 0f
+002f: c1 e0 08
+0032: 0f b6 54 0f 01
+0037: 09 d0
+0039: 83 f8 02
+003c: 72 2a
+003e: a8 01
+0040: 75 26
+0042: 48 8d 4c 01 02
+0047: 48 8d 56 fe
+004b: 48 39 d1
+004e: 77 18
+0050: 48 39 f1
+0053: 73 13
+0055: 0f b6 04 0f
+0059: 85 c0
+005b: 74 0b
+005d: 48 8d 44 01 01
+0062: 48 39 f0
+0065: 77 01
+0067: c3
+0068: 31 c0
+006a: 48 ff c8
+006d: c3

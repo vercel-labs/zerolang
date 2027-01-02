@@ -128,10 +128,10 @@
         "intent.md": "sha256:0501b93845101e9ff84e6415ed693b5720afeecc442b3cea3dff3d211501f440",
         "spec.json": "sha256:c583e114840c0b4d416605ce26ccbf44ee0c6e69f07ce0dc6c4a61a791d868d9",
         "tests/public.json": "sha256:d5e636fac612bcda02edcad8aec48ff02daa4d78573b7272bccf79ff1760c69f",
-        "x86_64/code.hex": "sha256:5641b841ded5c78d8e88d870d76e4ebeee07a88e7aa42084528380941a4b460e",
+        "x86_64/code.hex": "sha256:282dbb9a08d23e57b982e158c721e2c8abe85534e5145226087355e43430c7d3",
         "x86_64/proof.json": "sha256:de36e91190afc31cd35bda8f6b13d1c8ba4d6758941648546c6e7f147115a767"
       },
-      "bundle_digest": "sha256:7164992b21c76564e38040fb9392d25e1de683291e227791c8fcdc1cbb224188",
+      "bundle_digest": "sha256:f6980c7759c972fec553568ea9d6b550b4623d48bb39c794865ae8cd147f9d63",
       "tests_digest": "sha256:c4b2ab0e2b5b6b7ce9d9f2af04457d37119b28bee01b7018ecf7c0ae0b01ec3a",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): exact RFC 4648 §5 Base64URL decoded length, len%4==1 and invalid-char and nonzero-trailing-bits rejection, bit-exact first 4-char -> 3-byte block dst[0..3) from src[0..4), and frame_outside(dst, 0, len)."
     },
@@ -271,13 +271,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:83640d7bf81aff0748e5129ac7fe5c0c1b512b3e60d191ad2e241c5d854aa2a7",
+        "arm64/code.hex": "sha256:ebd33a9fe02db79c36374e620026defa78368abe078587b8a785a243aa195b56",
         "arm64/proof.json": "sha256:809d99157c63304b854ee523c4dd76fe14f378eda988c901fbfb65cd24a83450",
         "intent.md": "sha256:0501b93845101e9ff84e6415ed693b5720afeecc442b3cea3dff3d211501f440",
         "spec.json": "sha256:c583e114840c0b4d416605ce26ccbf44ee0c6e69f07ce0dc6c4a61a791d868d9",
         "tests/public.json": "sha256:d5e636fac612bcda02edcad8aec48ff02daa4d78573b7272bccf79ff1760c69f"
       },
-      "bundle_digest": "sha256:89daeb4bb761e2ae2902f3944402da888dbb4da5332bb7ece59cc7168a4061ee",
+      "bundle_digest": "sha256:aff14607eef706087740db7a078a7c977bf48c5a9899e273591a51e8d4c97097",
       "tests_digest": "sha256:c4b2ab0e2b5b6b7ce9d9f2af04457d37119b28bee01b7018ecf7c0ae0b01ec3a",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): exact RFC 4648 §5 Base64URL decoded length, len%4==1 and invalid-char and nonzero-trailing-bits rejection, bit-exact first 4-char -> 3-byte block dst[0..3) from src[0..4), and frame_outside(dst, 0, len)."
     },
@@ -332,12 +332,12 @@
       },
       "files": {
         "intent.md": "sha256:0501b93845101e9ff84e6415ed693b5720afeecc442b3cea3dff3d211501f440",
-        "wasm32/code.hex": "sha256:7f8a5f0995bc429a02079957026da56321cd04a13558412c697a05ba26d30193",
+        "wasm32/code.hex": "sha256:84dc2b327c0ab2e030f17dc5b5edb49d26dd077870d8899830a0a790a735fe1f",
         "wasm32/proof.json": "sha256:1a547ae51d3fc69a744886131b0f275750373083811e3086bc558ed6e3e30748",
         "wasm32/spec.json": "sha256:571fea4cff92c1f218db79e6b60ad3b32da4a7353c093585b340d034698c628c",
         "wasm32/tests/public.json": "sha256:bd17a7e9476e38b2bb26ec4d61f16b1e78575c438cad288ed2145f0442ee8b48"
       },
-      "bundle_digest": "sha256:f146a23760cbefc66723a2233b64c5eaa97217fc5d5e5c1f69ca689d5e0f8c67",
+      "bundle_digest": "sha256:fe76c742f2debc34000b7c0a0305e38ce67f5cb80610203f6714cc1d3d631915",
       "tests_digest": "sha256:3a283521a78556e7676a7a692d01494c3a578aab4b86d8e923c586ff3b977c05"
     }
   }

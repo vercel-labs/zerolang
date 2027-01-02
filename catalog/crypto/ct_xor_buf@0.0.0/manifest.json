@@ -319,12 +319,12 @@
       },
       "files": {
         "intent.md": "sha256:12623f50723793eda37180e21f7f6ba41c57a396a73ce110746167a3e4d1ee31",
-        "wasm32/code.hex": "sha256:fddfd1dee9c2f16bc95c5807e228372ab542c5b065f9b97c854c4475d96a680e",
+        "wasm32/code.hex": "sha256:2be1ca03c78051f723fd324e1222357a535693baf0f08c991a4fb41761fff9ef",
         "wasm32/proof.json": "sha256:e53e03641d3a164e211542911ad00ce33b30bef36ba423eaac52f9c7ea19d9dd",
         "wasm32/spec.json": "sha256:187649d613d7f88112cd9282aa970d68513ced2975a2685c0c1c1f8ade9b6594",
         "wasm32/tests/public.json": "sha256:5071c81f0a062f6d229fc2506574e2bcdd141f0754e87d4a55502452ad94bcaa"
       },
-      "bundle_digest": "sha256:6afb0d82ab024a06a26f22ec5e3cef898137ccf3e29bf5e67fd13c8213ce7ba9",
+      "bundle_digest": "sha256:f590ac0b72e6f5be72e78dd5736cbeb182e131778c8d3bb4e39958679e8e6df0",
       "tests_digest": "sha256:cfa84b82bdf03aa104ed6ef5755778ea91cda659505a4d2cb7f1a06f706ee65c",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): exact written == len (or 0 with mem_unchanged_all on OOB/empty), bit-exact XOR on dst[0], dst[1], dst[len-1] for disjoint buffers, and frame_outside(dst, 0, len)."
     }

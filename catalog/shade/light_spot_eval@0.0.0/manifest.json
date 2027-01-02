@@ -125,9 +125,9 @@
       "files": {
         "intent.md": "sha256:f085498756e4b036376e6cb1f678f48dd49add236c90d71e71d0eb48e63c741e",
         "tests/public.json": "sha256:eb0b1f53a287c9d0d84d03cc4d423390d9b22161caee57851928c97805758e3a",
-        "x86_64/code.hex": "sha256:c32997502623ed7e347e57526bf12718bb49a156182ce58d9c7a1366af5b31d3"
+        "x86_64/code.hex": "sha256:a9deb17721e20d47eb59ac8f2448ef90acb81b791793ff5d550cc12b1c4ba37b"
       },
-      "bundle_digest": "sha256:d0131e7f5a8fab5c06746f957b5f91192e33e84e7408bbfaf8229eaba8f529be",
+      "bundle_digest": "sha256:5b4d94e3872871a8c3db62b788daf3544c766e6b5ac17aba55d13bb9a2b1e814",
       "tests_digest": "sha256:46ff01d7863ebf99e7ad1dcd1cf45f74a9f5c8d5746a8be151d2fddd0be3dcca"
     },
     "arm64": {
@@ -280,11 +280,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:e67012fe023c1c8ee685db8ba3a82839b86e1714b2ffbe8a5f90025dc913d52a",
+        "arm64/code.hex": "sha256:15b91998032965c5908df5d874e017d416ad7fe3bab499d9430fc92578af4392",
         "intent.md": "sha256:f085498756e4b036376e6cb1f678f48dd49add236c90d71e71d0eb48e63c741e",
         "tests/public.json": "sha256:eb0b1f53a287c9d0d84d03cc4d423390d9b22161caee57851928c97805758e3a"
       },
-      "bundle_digest": "sha256:a461d20c41d4448d959f5389f05a96241d7287d5ad6f36c45f22c33f262e56c2",
+      "bundle_digest": "sha256:92444ac7e5eae7ba40c805cd4a089649b988ebc90b69d9610215621643385aa1",
       "tests_digest": "sha256:46ff01d7863ebf99e7ad1dcd1cf45f74a9f5c8d5746a8be151d2fddd0be3dcca"
     },
     "wasm32": {
@@ -334,13 +334,11 @@
       },
       "files": {
         "intent.md": "sha256:f085498756e4b036376e6cb1f678f48dd49add236c90d71e71d0eb48e63c741e",
-        "wasm32/code.hex": "sha256:25ceabb582c8f39a297d49f7f20cb5a5a9dcda1c77c8c4bec493986ebac513b3",
-        "wasm32/spec.json": "sha256:8c8a94d2b241775e72c4e137ed45fcff3adca6462ecf7fe5a185c9ce9f0a4fa3",
+        "wasm32/code.hex": "sha256:52e49c02544b2dbb9477ff6f6697cdd4e1b74106949be2f1b8a777e371ff90dc",
         "wasm32/tests/public.json": "sha256:2bbde16452c06260e912783ececfde2e83a650722765d294a94f89a83606566d"
       },
-      "bundle_digest": "sha256:aff07c3125709e7184199f12709ec9e54c51d221e21951540179bd0087ad78be",
-      "tests_digest": "sha256:a54f2464b6a4040733b0dffaa9375308cd0ba564962cb20bccf9452cfde9b294",
-      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 128-bit IEEE-754 f32 spot-light evaluation witnesses via load_u64 (on-axis inside cone with spot_scale=1.0 -> nonzero [2.0, 1.0, 0.5, 2.0] & back-facing outside cone -> [0, 0, 0, 0]; 0 loops)."
+      "bundle_digest": "sha256:53856db0f27c6a879f39849794c9049d7c79a50d48dd19d36d0e66fe744a7f47",
+      "tests_digest": "sha256:a54f2464b6a4040733b0dffaa9375308cd0ba564962cb20bccf9452cfde9b294"
     }
   }
 }

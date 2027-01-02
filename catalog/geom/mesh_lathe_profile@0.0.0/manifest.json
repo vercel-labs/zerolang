@@ -199,7 +199,7 @@
           {
             "id": "geom/mesh_loft_rings",
             "version": "0.0.0",
-            "bundle_digest": "sha256:b873ca52c912306688adeeed27824bcb771e35e5460734586712bfcd9adee745"
+            "bundle_digest": "sha256:120cb87be10fba0e547e6249ca4898f958e695999d23519176c00bae719ddad2"
           }
         ]
       },
@@ -207,9 +207,9 @@
       "files": {
         "intent.md": "sha256:f498bb9b40ca66d2daa794a4ef6659967bdd5ec81a60f5cf58e18c908adf77e5",
         "tests/public.json": "sha256:6013aed932ab6562ceaf055d3b80936a9c0bd501a43c58097390f6746cfd26a6",
-        "x86_64/code.hex": "sha256:add41b67f7b9a971760af7d09c3030f03106fd64e36a5d2c22154ae808a8dd7b"
+        "x86_64/code.hex": "sha256:1eeed4a200e63f51d1170bf49e763cfdad1252c4686e7aa2806c8395d6bc06cf"
       },
-      "bundle_digest": "sha256:744bd8547245dcb081e2ba9ecde513e356dab671af143182673ceb12947dd68a",
+      "bundle_digest": "sha256:5876bf4853e15aa308126a3c18bb0c4c90b997810424d48571f17c11b560fc85",
       "tests_digest": "sha256:582e86e18a5a522404d2127ae5d811b2fef68e697cafcc2c81fc4f0679668899"
     },
     "arm64": {
@@ -438,17 +438,17 @@
           {
             "id": "geom-arm64/mesh_loft_rings",
             "version": "0.0.0",
-            "bundle_digest": "sha256:a35b7f534f0a1b6277cbb534f13427518ef896c3a03323f958e007967d8084b8"
+            "bundle_digest": "sha256:407b3fa152f004b03cde5b3761965613a0baeb01a5121c961328ad56a70c9ad2"
           }
         ]
       },
       "proof_notes": "Verified arm64 implementation of geom/mesh_lathe_profile@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:d24dbc1635908ef6f28f15c89e388ea38109e1753b3bb133fdd56862e4fe7b9d",
+        "arm64/code.hex": "sha256:734ec0d94a554540ee208d92f4bee7d599caac9df175329d17cacf17075bd2ea",
         "intent.md": "sha256:f498bb9b40ca66d2daa794a4ef6659967bdd5ec81a60f5cf58e18c908adf77e5",
         "tests/public.json": "sha256:6013aed932ab6562ceaf055d3b80936a9c0bd501a43c58097390f6746cfd26a6"
       },
-      "bundle_digest": "sha256:54ef37f93a0c7e4fc78d8cbf7c22d0717494ed7065b9b80b665e688d6b629397",
+      "bundle_digest": "sha256:f0c4e1a922e06f5c79dedf4f3566bd1183cc9b5b4286ae70fdd6e46d639a47be",
       "tests_digest": "sha256:582e86e18a5a522404d2127ae5d811b2fef68e697cafcc2c81fc4f0679668899"
     },
     "wasm32": {
@@ -522,17 +522,17 @@
           {
             "id": "geom-wasm/mesh_loft_rings",
             "version": "0.0.0",
-            "bundle_digest": "sha256:2bcc2abb5ac22f9f7fba0f0846568e92526642c585fba9aa7c02feb2c000b2f7"
+            "bundle_digest": "sha256:3b2e40da53b86cfd3847ab49e0066bd8002d31aba351ba9422e0197d30635628"
           }
         ]
       },
       "proof_notes": "Verified wasm32 implementation of geom/mesh_lathe_profile@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "intent.md": "sha256:f498bb9b40ca66d2daa794a4ef6659967bdd5ec81a60f5cf58e18c908adf77e5",
-        "wasm32/code.hex": "sha256:b53d4fc824a3729e09bda57675a45e260febf2c70c96b1475603c6496850a1b9",
+        "wasm32/code.hex": "sha256:96708fbbdaa3cb626f785ea5571bb7c7b8973f13b87b320c45b8dfa42fa08879",
         "wasm32/tests/public.json": "sha256:2ef0ac2052b4201192088f208801793c05ead7833a534cde589abbbf2fc9d34f"
       },
-      "bundle_digest": "sha256:9c1ed3ae24b89bac85ed1c3f87652152fbd4665ba7bbe057d2cb9d4b2cceb2ea",
+      "bundle_digest": "sha256:0ac6a4ab158d93f22a22aaf833709193234c9846ecaff3327a40a70d5a4a1647",
       "tests_digest": "sha256:49ee26d63fc9d7a29c3b0a6ae43962543035402f2d31acf47344c22db757a7df"
     }
   }

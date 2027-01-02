@@ -14,4 +14,4 @@
 003c: 01                                                          ; 1 body
 003d: 0a                                                          ; body size (10)
 003e: 00                                                          ; 0 locals
-003f: 20 00 41 01 6b 41 01 4d 0b                                  ; return (lvl - 1) <=u 1; end
+003f: 20 00 41 01 6b 41 01 4d 0b

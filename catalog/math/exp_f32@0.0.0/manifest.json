@@ -90,9 +90,9 @@
       "files": {
         "intent.md": "sha256:8d7466732d1d091ba68a9697f07eda96f9966eccd48a7378b50d6b24be207bb4",
         "tests/public.json": "sha256:55b48a4bfaa346e938bce942b1f1dba81ec4ce9525bef432924148fbec961a55",
-        "x86_64/code.hex": "sha256:2f0e7e2e6b34fa1cb145a1c4e68cdfffcfe6bd16e2c31369d6f2c26d05ba912d"
+        "x86_64/code.hex": "sha256:25e611416812f2ef3360e77bd9b9ad65bb8bdb3d9600869e50df4c511da2b1f0"
       },
-      "bundle_digest": "sha256:b768a43b897936092441a6b7dd02693b407af1e7841d4f042e3049112ba6a184",
+      "bundle_digest": "sha256:01362689f090f85469b24562c88e72c0235dda8712a7d2b3c7021d0b469edada",
       "tests_digest": "sha256:a40e191451c9d4e9f7c359570d35cb27b4671f6985f1341cbb627f7ece86d75e"
     },
     "wasm32": {
@@ -136,11 +136,11 @@
       },
       "files": {
         "intent.md": "sha256:8d7466732d1d091ba68a9697f07eda96f9966eccd48a7378b50d6b24be207bb4",
-        "wasm32/code.hex": "sha256:c9a692d04a64dbdf98a660f6d20f39b89ccb1da6ac6307b4331603129a2384a2",
+        "wasm32/code.hex": "sha256:09406ff934d85097b8be325706592b719020a8d9414d7e204d6babcd83c4676d",
         "wasm32/spec.json": "sha256:a48056330f15c990115deaa7bb727f349d8c67562062f18afbf9e4bd8588283e",
         "wasm32/tests/public.json": "sha256:a734500c7f2c12fa3bd8651d635d62fd31e987906a37c1958e33c05c115c919d"
       },
-      "bundle_digest": "sha256:8e89e9f5a55c4f3ebdfea34dc670ed3db6dd7c1a7d622c5710912fa5eb8ef5a7",
+      "bundle_digest": "sha256:c138837709a1a7a5ae34dafa34cfdeb393f8167473bb59e65e1b7bf3f7337119",
       "tests_digest": "sha256:bc499edb69204e54cf2c0415af10b500de2f0a0263cfbe5c808f61e0b8fe156a",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): mem_unchanged_all and IEEE-754 f32 exponential witnesses (exp(0)=1, exp(1)=2.7182817, exp(-1)=0.36787945, exp(-100)=0 underflow flush; 0 loops)."
     }

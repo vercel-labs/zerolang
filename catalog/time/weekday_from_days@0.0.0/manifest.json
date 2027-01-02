@@ -80,11 +80,11 @@
       "files": {
         "intent.md": "sha256:aeae149a9cda6917188e46f440113cf5915745b343b0e8348dd16dc4c4d52df6",
         "tests/public.json": "sha256:1f03813ff1b25274654eccadc82518607713c3bcd783912a767bbea8dcb444af",
-        "x86_64/code.hex": "sha256:07e414ab7368806b3620df1bca1cfab3954c99359e409a0b58911f4b5d43c9cd",
+        "x86_64/code.hex": "sha256:d2768141d558b1f98c49e3cdc278e0ab8542a750d02f409008e6c679508a91b9",
         "x86_64/proof.json": "sha256:96a84fc7dce2bbf852aab6ff6d8183b8ba672666c7e0833857401e3ca3580529",
         "x86_64/spec.json": "sha256:290c15a23e4da7642c4e05d9535c2a91de56c9a7c3b4eabec68d897fd75b3ee2"
       },
-      "bundle_digest": "sha256:e0fb9f19a48d824c045bda5fd58b7ce3959c491730d93cc7dcf9578d43007b47",
+      "bundle_digest": "sha256:65dec0f28909f2220bf0ea928a9fd53988ac31d2ddc4b8340ae960b0d95c7472",
       "tests_digest": "sha256:2b916c80bcb7bc63d8b171390be2059775eb7c45395d30f0550744d8d0fa50aa"
     },
     "arm64": {
@@ -176,13 +176,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:07cce3851825362cbd010b30f9a23505ce17260159867f434f7740285597d928",
+        "arm64/code.hex": "sha256:c3a9bc3215961500a51f4ad65de87395932d3da4f5ca82fcb74fac8ac919590a",
         "arm64/proof.json": "sha256:5cc12f94f126db901b8b3d2493e83454fdfabc726d77aeef11ace6daba4ef8f4",
         "arm64/spec.json": "sha256:290c15a23e4da7642c4e05d9535c2a91de56c9a7c3b4eabec68d897fd75b3ee2",
         "intent.md": "sha256:aeae149a9cda6917188e46f440113cf5915745b343b0e8348dd16dc4c4d52df6",
         "tests/public.json": "sha256:1f03813ff1b25274654eccadc82518607713c3bcd783912a767bbea8dcb444af"
       },
-      "bundle_digest": "sha256:6bdd1b6d9db95dacbb4dccce47ef6e4073bb2b428f6e8d9610f2c26978a320d7",
+      "bundle_digest": "sha256:9badc60b7359b73c37f41f736062f18e96cb61b8859311fbb249ed333fe4c802",
       "tests_digest": "sha256:2b916c80bcb7bc63d8b171390be2059775eb7c45395d30f0550744d8d0fa50aa"
     },
     "wasm32": {
@@ -225,11 +225,11 @@
       },
       "files": {
         "intent.md": "sha256:aeae149a9cda6917188e46f440113cf5915745b343b0e8348dd16dc4c4d52df6",
-        "wasm32/code.hex": "sha256:61f3c76e2043af84e5535b8c66516d496a17b92703af0a553f527a7d67e91c94",
+        "wasm32/code.hex": "sha256:05556a27fe1c7c52ac2e2696deb7043b9f1b7c096514ffc8812a08d8c0e3aaf0",
         "wasm32/spec.json": "sha256:8435506cfe8436973902565971e175a9f756f0b741bd3b08eaad78b8c0ff36c8",
         "wasm32/tests/public.json": "sha256:aa04e97b8c4525c73538b2e1e7e2dcba90ea62fce8a5cc1399fb0c68fd9bde53"
       },
-      "bundle_digest": "sha256:20f03b2bfc0239b2a766f23444b62e675a1022760fbe9289eed16d5708ce9817",
+      "bundle_digest": "sha256:ca26991e010a56c887c14f82295580441074b7dafdacb2fab5bec3e4f2334412",
       "tests_digest": "sha256:c879d388d08f783dc61f8010abab9f708be8cdaca33dfcb979c6cd18cb51a27b",
       "proof_notes": "Proved live in Z3 5.4.1 (BV, wasm32): mem_unchanged_all, universal range weekday in 0..6 for all 64-bit signed day offsets, and exact epoch/pre-epoch witnesses (0->4 Thu, 3->0 Sun, -1->3 Wed; 0 loops)."
     }

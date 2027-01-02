@@ -14,4 +14,4 @@
 0034: 01                                           ; 1 body
 0035: 0a                                           ; body size (10)
 0036: 00                                           ; 0 locals
-0037: 20 00 41 03 74 20 01 72 0b                   ; return (field_num << 3) | wire_type; end
+0037: 20 00 41 03 74 20 01 72 0b

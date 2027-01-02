@@ -1,12 +1,12 @@
 ; git-arm64/pack_obj_type_valid (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = t (0..255) -> x0 = 1 if valid Git packfile object type (1=commit, 2=tree, 3=blob, 4=tag, 6=OFS_DELTA, 7=REF_DELTA), else 0
-0000: 1f 00 00 71  ; cmp w0, #0
-0004: e0 00 00 54  ; b.eq ret0
-0008: 1f 1c 00 71  ; cmp w0, #7
-000c: a8 00 00 54  ; b.hi ret0
-0010: 1f 14 00 71  ; cmp w0, #5
-0014: 60 00 00 54  ; b.eq ret0
-0018: 20 00 80 d2  ; movz x0, #1
-001c: c0 03 5f d6  ; ret
-0020: 00 00 80 d2  ; ret0: movz x0, #0
-0024: c0 03 5f d6  ; ret
+0000: 1f 00 00 71
+0004: e0 00 00 54
+0008: 1f 1c 00 71
+000c: a8 00 00 54
+0010: 1f 14 00 71
+0014: 60 00 00 54
+0018: 20 00 80 d2
+001c: c0 03 5f d6
+0020: 00 00 80 d2
+0024: c0 03 5f d6

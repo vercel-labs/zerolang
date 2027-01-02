@@ -1,31 +1,31 @@
 ; toml/int_oct_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if valid TOML v1.0.0 octal int (0o[0-7](_?[0-7])*), else 0
-0000: 48 83 fe 03    ; cmp rsi, 3
-0004: 72 45          ; jb fail
-0006: 80 3f 30       ; cmp byte ptr [rdi], 0x30
-0009: 75 40          ; jne fail
-000b: 80 7f 01 6f    ; cmp byte ptr [rdi + 1], 0x6f
-000f: 75 3a          ; jne fail
-0011: b9 02 00 00 00 ; mov ecx, 2
-0016: ba 01 00 00 00 ; mov edx, 1
-001b: 48 39 f1       ; loop: cmp rcx, rsi
-001e: 73 21          ; jae end
-0020: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0024: 3c 5f          ; cmp al, 0x5f
-0026: 75 0b          ; jne chk_o
-0028: 85 d2          ; test edx, edx
-002a: 75 1f          ; jnz fail
-002c: ba 01 00 00 00 ; mov edx, 1
-0031: eb 09          ; jmp next
-0033: 83 e8 30       ; chk_o: sub eax, 0x30
-0036: 3c 07          ; cmp al, 7
-0038: 77 11          ; ja fail
-003a: 31 d2          ; xor edx, edx
-003c: 48 ff c1       ; next: inc rcx
-003f: eb da          ; jmp loop
-0041: 85 d2          ; end: test edx, edx
-0043: 75 06          ; jnz fail
-0045: b8 01 00 00 00 ; mov eax, 1
-004a: c3             ; ret
-004b: 31 c0          ; fail: xor eax, eax
-004d: c3             ; ret
+0000: 48 83 fe 03
+0004: 72 45
+0006: 80 3f 30
+0009: 75 40
+000b: 80 7f 01 6f
+000f: 75 3a
+0011: b9 02 00 00 00
+0016: ba 01 00 00 00
+001b: 48 39 f1
+001e: 73 21
+0020: 0f b6 04 0f
+0024: 3c 5f
+0026: 75 0b
+0028: 85 d2
+002a: 75 1f
+002c: ba 01 00 00 00
+0031: eb 09
+0033: 83 e8 30
+0036: 3c 07
+0038: 77 11
+003a: 31 d2
+003c: 48 ff c1
+003f: eb da
+0041: 85 d2
+0043: 75 06
+0045: b8 01 00 00 00
+004a: c3
+004b: 31 c0
+004d: c3

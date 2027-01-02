@@ -1,20 +1,20 @@
 ; pb/varint_len_u32 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = byte length (1..5) of complete 32-bit Protobuf varint (5th byte <= 0x0f), or 0
-0000: 31 c9       ; xor ecx, ecx
-0002: 48 39 f1    ; loop: cmp rcx, rsi
-0005: 73 22       ; jae ret0
-0007: 48 83 f9 05 ; cmp rcx, 5
-000b: 73 1c       ; jae ret0
-000d: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
-0011: 3c 7f       ; cmp al, 0x7f
-0013: 76 05       ; jbe term
-0015: 48 ff c1    ; inc rcx
-0018: eb e8       ; jmp loop
-001a: 48 83 f9 04 ; term: cmp rcx, 4
-001e: 75 04       ; jne ok
-0020: 3c 0f       ; cmp al, 0x0f
-0022: 77 05       ; ja ret0
-0024: 48 8d 41 01 ; ok: lea rax, [rcx + 1]
-0028: c3          ; ret
-0029: 31 c0       ; ret0: xor eax, eax
-002b: c3          ; ret
+0000: 31 c9
+0002: 48 39 f1
+0005: 73 22
+0007: 48 83 f9 05
+000b: 73 1c
+000d: 0f b6 04 0f
+0011: 3c 7f
+0013: 76 05
+0015: 48 ff c1
+0018: eb e8
+001a: 48 83 f9 04
+001e: 75 04
+0020: 3c 0f
+0022: 77 05
+0024: 48 8d 41 01
+0028: c3
+0029: 31 c0
+002b: c3

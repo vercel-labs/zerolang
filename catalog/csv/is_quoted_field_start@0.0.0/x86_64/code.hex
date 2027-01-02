@@ -1,10 +1,10 @@
 ; csv/is_quoted_field_start (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 1 and buf[0] == '"', else 0
-0000: 48 85 f6       ; test rsi, rsi
-0003: 74 0b          ; jz ret0 (0010)
-0005: 80 3f 22       ; cmp byte ptr [rdi], 0x22
-0008: 75 06          ; jne ret0 (0010)
-000a: b8 01 00 00 00 ; mov eax, 1
-000f: c3             ; ret
-0010: 31 c0          ; ret0: xor eax, eax
-0012: c3             ; ret
+0000: 48 85 f6
+0003: 74 0b
+0005: 80 3f 22
+0008: 75 06
+000a: b8 01 00 00 00
+000f: c3
+0010: 31 c0
+0012: c3

@@ -1,91 +1,91 @@
-0000: 53                              ; push rbx
-0001: 48 85 f6                        ; test rsi, rsi                 ; n_lights == 0?
-0004: 0f 84 88 01 00 00               ; jz ret_zero                   ; -> 0x0192
-000a: 48 85 c9                        ; test rcx, rcx                 ; gw == 0?
-000d: 0f 84 7f 01 00 00               ; jz ret_zero                   ; -> 0x0192
-0013: 4d 85 c0                        ; test r8, r8                   ; gh == 0?
-0016: 0f 84 76 01 00 00               ; jz ret_zero                   ; -> 0x0192
-001c: 48 81 fe 00 01 00 00            ; cmp rsi, 256
-0023: 0f 87 69 01 00 00               ; ja ret_zero                   ; -> 0x0192
-0029: 48 81 f9 00 01 00 00            ; cmp rcx, 256
-0030: 0f 87 5c 01 00 00               ; ja ret_zero                   ; -> 0x0192
-0036: 49 81 f8 00 01 00 00            ; cmp r8, 256
-003d: 0f 87 4f 01 00 00               ; ja ret_zero                   ; -> 0x0192
-0043: 45 0f 57 c0                     ; xorps xmm8, xmm8              ; 0.0f
-0047: b8 00 00 80 3f                  ; mov eax, 0x3f800000           ; 1.0f
-004c: 66 44 0f 6e c8                  ; movd xmm9, eax
-0051: b8 00 00 00 3f                  ; mov eax, 0x3f000000           ; 0.5f
-0056: 66 44 0f 6e d0                  ; movd xmm10, eax
-005b: b8 17 b7 d1 38                  ; mov eax, 0x38d1b717           ; 1e-4f
-0060: 66 44 0f 6e d8                  ; movd xmm11, eax
-0065: 45 31 c9                        ; xor r9d, r9d                  ; gy = 0
-0068: 4d 39 c1                        ; yloop: cmp r9, r8
-006b: 0f 83 1c 01 00 00               ; jae done_all                  ; -> 0x018d
-0071: f3 49 0f 2a c1                  ; cvtsi2ss xmm0, r9             ; f32(gy)
-0076: f3 41 0f 58 c2                  ; addss xmm0, xmm10             ; cell_y = gy + 0.5
-007b: 45 31 d2                        ; xor r10d, r10d                ; gx = 0
-007e: 49 39 ca                        ; xloop: cmp r10, rcx
-0081: 0f 83 fe 00 00 00               ; jae ynext                     ; -> 0x0185
-0087: f3 49 0f 2a ca                  ; cvtsi2ss xmm1, r10            ; f32(gx)
-008c: f3 41 0f 58 ca                  ; addss xmm1, xmm10             ; cell_x = gx + 0.5
-0091: 4d 89 cb                        ; mov r11, r9
-0094: 4c 0f af d9                     ; imul r11, rcx                 ; gy * gw
-0098: 4d 01 d3                        ; add r11, r10                  ; cell_idx
-009b: 4d 01 db                        ; add r11, r11                  ; 2 * cell_idx (scaled *8 -> *16!)
-009e: f3 42 0f 10 24 da               ; movss xmm4, [rdx+r11*8]       ; acc_r
-00a4: f3 42 0f 10 6c da 04            ; movss xmm5, [rdx+r11*8+4]     ; acc_g
-00ab: f3 42 0f 10 74 da 08            ; movss xmm6, [rdx+r11*8+8]     ; acc_b
-00b2: f3 42 0f 10 7c da 0c            ; movss xmm7, [rdx+r11*8+12]    ; acc_a
-00b9: 48 89 f8                        ; mov rax, rdi                  ; lp = lights
-00bc: 48 89 f3                        ; mov rbx, rsi                  ; rem = n_lights
-00bf: 48 85 db                        ; lloop: test rbx, rbx
-00c2: 0f 84 9a 00 00 00               ; jz ldone                      ; -> 0x0162
-00c8: 0f 28 d1                        ; movaps xmm2, xmm1             ; cell_x
-00cb: f3 0f 5c 10                     ; subss xmm2, [rax]             ; cell_x - lx
-00cf: 0f 28 d8                        ; movaps xmm3, xmm0             ; cell_y
-00d2: f3 0f 5c 58 04                  ; subss xmm3, [rax+4]           ; cell_y - ly
-00d7: f3 0f 59 d2                     ; mulss xmm2, xmm2
-00db: f3 0f 59 db                     ; mulss xmm3, xmm3
-00df: f3 0f 58 d3                     ; addss xmm2, xmm3              ; d2 in xmm2
-00e3: f3 0f 10 58 14                  ; movss xmm3, [rax+20]          ; radius
-00e8: f3 0f 59 db                     ; mulss xmm3, xmm3              ; r^2
-00ec: f3 41 0f 5f db                  ; maxss xmm3, xmm11             ; max(r^2, 1e-4)
-00f1: 44 0f 28 e2                     ; movaps xmm12, xmm2            ; d2
-00f5: f3 44 0f 5e e3                  ; divss xmm12, xmm3             ; d2 / r^2
-00fa: 41 0f 28 d9                     ; movaps xmm3, xmm9             ; 1.0
-00fe: f3 41 0f 5c dc                  ; subss xmm3, xmm12             ; 1 - d2/r^2
-0103: f3 41 0f 5f d8                  ; maxss xmm3, xmm8              ; win >= 0
-0108: f3 0f 59 db                     ; mulss xmm3, xmm3              ; win^2
-010c: f3 44 0f 10 60 18               ; movss xmm12, [rax+24]         ; falloff_k
-0112: f3 45 0f 5f e0                  ; maxss xmm12, xmm8             ; k >= 0
-0117: f3 44 0f 59 e2                  ; mulss xmm12, xmm2             ; k * d2
-011c: f3 45 0f 58 e1                  ; addss xmm12, xmm9             ; 1 + k*d2
-0121: f3 0f 59 58 1c                  ; mulss xmm3, [rax+28]          ; intensity * win^2
-0126: f3 41 0f 5e dc                  ; divss xmm3, xmm12             ; att in xmm3
-012b: f3 0f 10 50 08                  ; movss xmm2, [rax+8]           ; lr
-0130: f3 0f 59 d3                     ; mulss xmm2, xmm3
-0134: f3 0f 58 e2                     ; addss xmm4, xmm2              ; acc_r
-0138: f3 0f 10 50 0c                  ; movss xmm2, [rax+12]          ; lg
-013d: f3 0f 59 d3                     ; mulss xmm2, xmm3
-0141: f3 0f 58 ea                     ; addss xmm5, xmm2              ; acc_g
-0145: f3 0f 10 50 10                  ; movss xmm2, [rax+16]          ; lb
-014a: f3 0f 59 d3                     ; mulss xmm2, xmm3
-014e: f3 0f 58 f2                     ; addss xmm6, xmm2              ; acc_b
-0152: f3 0f 58 fb                     ; addss xmm7, xmm3              ; acc_a
-0156: 48 83 c0 20                     ; add rax, 32                   ; lp += 32
-015a: 48 ff cb                        ; dec rbx
-015d: e9 5d ff ff ff                  ; jmp lloop                     ; -> 0x00bf
-0162: f3 42 0f 11 24 da               ; ldone: movss [rdx+r11*8], xmm4
-0168: f3 42 0f 11 6c da 04            ; movss [rdx+r11*8+4], xmm5
-016f: f3 42 0f 11 74 da 08            ; movss [rdx+r11*8+8], xmm6
-0176: f3 42 0f 11 7c da 0c            ; movss [rdx+r11*8+12], xmm7
-017d: 49 ff c2                        ; inc r10
-0180: e9 f9 fe ff ff                  ; jmp xloop                     ; -> 0x007e
-0185: 49 ff c1                        ; ynext: inc r9
-0188: e9 db fe ff ff                  ; jmp yloop                     ; -> 0x0068
-018d: 48 89 f0                        ; done_all: mov rax, rsi        ; return n_lights
-0190: 5b                              ; pop rbx
-0191: c3                              ; ret
-0192: 31 c0                           ; ret_zero: xor eax, eax
-0194: 5b                              ; pop rbx
-0195: c3                              ; ret
+0000: 53
+0001: 48 85 f6
+0004: 0f 84 88 01 00 00
+000a: 48 85 c9
+000d: 0f 84 7f 01 00 00
+0013: 4d 85 c0
+0016: 0f 84 76 01 00 00
+001c: 48 81 fe 00 01 00 00
+0023: 0f 87 69 01 00 00
+0029: 48 81 f9 00 01 00 00
+0030: 0f 87 5c 01 00 00
+0036: 49 81 f8 00 01 00 00
+003d: 0f 87 4f 01 00 00
+0043: 45 0f 57 c0
+0047: b8 00 00 80 3f
+004c: 66 44 0f 6e c8
+0051: b8 00 00 00 3f
+0056: 66 44 0f 6e d0
+005b: b8 17 b7 d1 38
+0060: 66 44 0f 6e d8
+0065: 45 31 c9
+0068: 4d 39 c1
+006b: 0f 83 1c 01 00 00
+0071: f3 49 0f 2a c1
+0076: f3 41 0f 58 c2
+007b: 45 31 d2
+007e: 49 39 ca
+0081: 0f 83 fe 00 00 00
+0087: f3 49 0f 2a ca
+008c: f3 41 0f 58 ca
+0091: 4d 89 cb
+0094: 4c 0f af d9
+0098: 4d 01 d3
+009b: 4d 01 db
+009e: f3 42 0f 10 24 da
+00a4: f3 42 0f 10 6c da 04
+00ab: f3 42 0f 10 74 da 08
+00b2: f3 42 0f 10 7c da 0c
+00b9: 48 89 f8
+00bc: 48 89 f3
+00bf: 48 85 db
+00c2: 0f 84 9a 00 00 00
+00c8: 0f 28 d1
+00cb: f3 0f 5c 10
+00cf: 0f 28 d8
+00d2: f3 0f 5c 58 04
+00d7: f3 0f 59 d2
+00db: f3 0f 59 db
+00df: f3 0f 58 d3
+00e3: f3 0f 10 58 14
+00e8: f3 0f 59 db
+00ec: f3 41 0f 5f db
+00f1: 44 0f 28 e2
+00f5: f3 44 0f 5e e3
+00fa: 41 0f 28 d9
+00fe: f3 41 0f 5c dc
+0103: f3 41 0f 5f d8
+0108: f3 0f 59 db
+010c: f3 44 0f 10 60 18
+0112: f3 45 0f 5f e0
+0117: f3 44 0f 59 e2
+011c: f3 45 0f 58 e1
+0121: f3 0f 59 58 1c
+0126: f3 41 0f 5e dc
+012b: f3 0f 10 50 08
+0130: f3 0f 59 d3
+0134: f3 0f 58 e2
+0138: f3 0f 10 50 0c
+013d: f3 0f 59 d3
+0141: f3 0f 58 ea
+0145: f3 0f 10 50 10
+014a: f3 0f 59 d3
+014e: f3 0f 58 f2
+0152: f3 0f 58 fb
+0156: 48 83 c0 20
+015a: 48 ff cb
+015d: e9 5d ff ff ff
+0162: f3 42 0f 11 24 da
+0168: f3 42 0f 11 6c da 04
+016f: f3 42 0f 11 74 da 08
+0176: f3 42 0f 11 7c da 0c
+017d: 49 ff c2
+0180: e9 f9 fe ff ff
+0185: 49 ff c1
+0188: e9 db fe ff ff
+018d: 48 89 f0
+0190: 5b
+0191: c3
+0192: 31 c0
+0194: 5b
+0195: c3

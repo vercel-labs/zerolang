@@ -1,11 +1,11 @@
 ; pgwire/is_startup_v3 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 8 and buf[4..8] == 00 03 00 00 (PostgreSQL v3.0 StartupMessage), else 0
-0000: 48 83 fe 08    ; cmp rsi, 8
-0004: 72 10          ; jb ret0
-0006: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
-0009: 3d 00 03 00 00 ; cmp eax, 0x00000300
-000e: 75 06          ; jne ret0
-0010: b8 01 00 00 00 ; mov eax, 1
-0015: c3             ; ret
-0016: 31 c0          ; ret0: xor eax, eax
-0018: c3             ; ret
+0000: 48 83 fe 08
+0004: 72 10
+0006: 8b 47 04
+0009: 3d 00 03 00 00
+000e: 75 06
+0010: b8 01 00 00 00
+0015: c3
+0016: 31 c0
+0018: c3

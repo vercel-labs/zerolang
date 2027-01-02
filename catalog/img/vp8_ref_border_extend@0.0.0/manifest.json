@@ -120,9 +120,9 @@
       "files": {
         "intent.md": "sha256:c7dd5e9fbc7606c48437390185eaffdfee12a92283f9d079debda16b0cccfd08",
         "tests/public.json": "sha256:283a74882bba7c8df9d4ed94295dbdbe9ab29990bcbbf76661799351ac9d5fe9",
-        "x86_64/code.hex": "sha256:5543998b495a9df7f1d8175680950ec280a800282418968114101ad89d4685c6"
+        "x86_64/code.hex": "sha256:e8c6380ab1ce30850448d4325883fb74b7a77337864742171499d75821f7ef9a"
       },
-      "bundle_digest": "sha256:687b0fc3dac280f26677ebcaf3c286cf7ba7d182324ae6cea2f23b0a1d64fc84",
+      "bundle_digest": "sha256:2e1b79376ea59dec47b0070994d53e35a6b11f317aaed5a4724f58d6a9a70c57",
       "tests_digest": "sha256:96777e8d323a478158933aa57ec93206ed5b09117e1b0a6ac8855f8572d43a7a"
     },
     "arm64": {
@@ -254,11 +254,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:245d9e77b2cd877de1ff471cef74570f53ef6a8c22870530049f37ed4dbdbded",
+        "arm64/code.hex": "sha256:cd43462600c37c1a3d53f44de9ad8774f80e1f916db3143d38892b1da6bf7d56",
         "intent.md": "sha256:c7dd5e9fbc7606c48437390185eaffdfee12a92283f9d079debda16b0cccfd08",
         "tests/public.json": "sha256:283a74882bba7c8df9d4ed94295dbdbe9ab29990bcbbf76661799351ac9d5fe9"
       },
-      "bundle_digest": "sha256:6fa2a623f24d9216349d3fcb00952fae4f18d100831e00c56dcce72d5269ae6f",
+      "bundle_digest": "sha256:0fdec94255b96fd15f29b417350564ba9af875d144aec698718468067a769148",
       "tests_digest": "sha256:96777e8d323a478158933aa57ec93206ed5b09117e1b0a6ac8855f8572d43a7a"
     },
     "wasm32": {
@@ -312,12 +312,12 @@
       },
       "files": {
         "intent.md": "sha256:c7dd5e9fbc7606c48437390185eaffdfee12a92283f9d079debda16b0cccfd08",
-        "wasm32/code.hex": "sha256:0bbc1b4636f33bedbcec073c5f66867159285f1feeaecb678d845bf6c00b308d",
+        "wasm32/code.hex": "sha256:1570aa71bf92534f603e8b0f171228c49b406875fec60ab5a2ea053cedc7fab6",
         "wasm32/proof.json": "sha256:0fc7dbbff6a43e827ac58f1763f44973672fb00d8062913f01d00a35edfec12c",
         "wasm32/spec.json": "sha256:fa5affece132f9e69796b22de71b9b7b7d8d6cc6b70705acac7f2cc5f72884bc",
         "wasm32/tests/public.json": "sha256:38f1d71644e35972c51e3a4563c649ca5db9946916fb9da20dfffce45c528cb9"
       },
-      "bundle_digest": "sha256:53c47a903ca92931cc5e54936e57f8dae561312b1ecc038a37f0d4fc2f7af2be",
+      "bundle_digest": "sha256:bad6fa44bab8f691e199e6b26a5d16cf522ebce3892ea64cd93fb54e19785eb2",
       "tests_digest": "sha256:ed5c5a0edfe6742493260fea8163577f76dfe08dac3f629cba963de56d345e6e",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint plane/cfg in 16MiB): rc in {0, -1}, OOB plane_len/plane/cfg -> -1 + mem_unchanged_all, exact 1x1 left+right 1px border replication witness (plane[1]=0x5a -> plane[0..2]=0x5a), and termination of all 7 border-extension loops; top/bottom extension and larger frame dimensions are additionally verified by the concrete test suite."
     }

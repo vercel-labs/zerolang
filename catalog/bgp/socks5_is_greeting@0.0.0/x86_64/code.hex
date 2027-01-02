@@ -1,17 +1,17 @@
 ; bgp/socks5_is_greeting (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 3, buf[0] == 5, buf[1] >= 1, and len >= 2 + buf[1] (RFC 1928 §3 SOCKS5 greeting), else 0
-0000: 48 83 fe 03    ; cmp rsi, 3
-0004: 72 1e          ; jb ret0
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 83 f8 05       ; cmp eax, 5
-000c: 75 16          ; jne ret0
-000e: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-0012: 85 c0          ; test eax, eax
-0014: 74 0e          ; je ret0
-0016: 83 c0 02       ; add eax, 2
-0019: 48 39 c6       ; cmp rsi, rax
-001c: 72 06          ; jb ret0
-001e: b8 01 00 00 00 ; mov eax, 1
-0023: c3             ; ret
-0024: 31 c0          ; ret0: xor eax, eax
-0026: c3             ; ret
+0000: 48 83 fe 03
+0004: 72 1e
+0006: 0f b6 07
+0009: 83 f8 05
+000c: 75 16
+000e: 0f b6 47 01
+0012: 85 c0
+0014: 74 0e
+0016: 83 c0 02
+0019: 48 39 c6
+001c: 72 06
+001e: b8 01 00 00 00
+0023: c3
+0024: 31 c0
+0026: c3

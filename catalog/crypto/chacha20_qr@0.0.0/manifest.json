@@ -91,10 +91,10 @@
         "intent.md": "sha256:732868c695d66c5f0da814330cd10125a9cb67a2853780d7f99062fdaa939a30",
         "spec.json": "sha256:81a2c01befa9074b9014fc4e31c2144a71271b77a0f99a550e9d24f548abe695",
         "tests/public.json": "sha256:ff65f1e94f4d7620b01878c4d59b0e4e0bf05736ff640ceef397bef59f3046ac",
-        "x86_64/code.hex": "sha256:ca0e865d1655d89aaf2f6afa851ca11b341ae61d8dab9e151c34aa978e7bd255",
+        "x86_64/code.hex": "sha256:056bc3a8bcc01e9c1881c0c81ba8c3ac3199db7024602acc6ad9e8e661d77c10",
         "x86_64/proof.json": "sha256:05c4baf7e2b7513d921f97d4ce168534779a8d4c6d3ce9f31ad58a6e9f6a59ca"
       },
-      "bundle_digest": "sha256:ec86e7d053b337f80ffac5d5e1e563a51183205396e34ce8784cf2c802880a05",
+      "bundle_digest": "sha256:7111f5390e2abcae07a652675677d239d765233531ffe92057e9737d7af6af44",
       "tests_digest": "sha256:d8ae6208cc772134c9a0fdd0643ef299964b64b3e280d89bea9a2dbca676bda3"
     },
     "arm64": {
@@ -196,13 +196,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:4a3b2f3c09684ee6cf41e7fe196c47cd1617c085ded5e087bebc164b8ca4a9a8",
+        "arm64/code.hex": "sha256:21724a17ca88693517c51658b1b3ab8567444924facc790edab26a0db4add922",
         "arm64/proof.json": "sha256:e3a39b1d888a8bdcb5a7246d6089125a9d4933508ed0a10254ea881836006b6f",
         "intent.md": "sha256:732868c695d66c5f0da814330cd10125a9cb67a2853780d7f99062fdaa939a30",
         "spec.json": "sha256:81a2c01befa9074b9014fc4e31c2144a71271b77a0f99a550e9d24f548abe695",
         "tests/public.json": "sha256:ff65f1e94f4d7620b01878c4d59b0e4e0bf05736ff640ceef397bef59f3046ac"
       },
-      "bundle_digest": "sha256:8b203840e1dfdf55e8884646d59ab0f667cd231b68477e9bd1e34c6a236da8cc",
+      "bundle_digest": "sha256:f803fafed96bba41e1a9a3976c24fa7ca74bcf9b7a1a2ee5f4e517b43dac5d3e",
       "tests_digest": "sha256:d8ae6208cc772134c9a0fdd0643ef299964b64b3e280d89bea9a2dbca676bda3"
     },
     "wasm32": {
@@ -246,11 +246,11 @@
       },
       "files": {
         "intent.md": "sha256:732868c695d66c5f0da814330cd10125a9cb67a2853780d7f99062fdaa939a30",
-        "wasm32/code.hex": "sha256:e07b00e166e28aa60dbe9b8664172ee15c62f3d175395231733f7658ab598308",
+        "wasm32/code.hex": "sha256:3e6d7c40249d2f99ef065430765a803ed6ddf8be780fd9b4aaae3201980d0837",
         "wasm32/spec.json": "sha256:6a9542dd4c0c941833280e4969dafac420a80edb3231e323e3bc8f96df1d8479",
         "wasm32/tests/public.json": "sha256:0e04f09515f7761c21d9785d2e86ec7de6c607a8d8d9dc2542fb5462655f8e51"
       },
-      "bundle_digest": "sha256:f61b051637e7a631254c9eb3a1e30b7128401cbb785df2fae383cd1b2c89cf26",
+      "bundle_digest": "sha256:a038a57dcfce3f54de14608369f20c7af1619bb7481f62c20b4932fd13a7acee",
       "tests_digest": "sha256:c1e7d84d2d4880b8653e660b60341e19997048215255867d49fcc92ffb96f7f9",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32): OOB guard (state > 65520 -> -1 + mem_unchanged_all), in-bounds ok==0 + frame_outside(state, 0, 16), exact RFC 8439 Section 2.1.1 128-bit quarter-round vector (all 4 words and rotations 16/12/8/7), zero-state identity, and universal symbolic 2^32 family (a,0,0,0) -> a2 == a + rotl32(a, 28) (0 loops)."
     }

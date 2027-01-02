@@ -1,29 +1,29 @@
-0000: 45 31 db                   ; xor r11d, r11d            ; retries = 0
-0003: 48 8b 07                   ; retry: mov rax, [rdi]     ; expected = hdr[0] = (waiters << 32) | seq
-0006: 8d 50 01                   ; lea edx, [rax + 1]        ; rdx = new_sq = (seq + 1) & 0xffffffff
-0009: 48 89 c1                   ; mov rcx, rax
-000c: 48 c1 e9 20                ; shr rcx, 32               ; rcx = w = waiters
-0010: 48 85 c9                   ; test rcx, rcx             ; w == 0?
-0013: 75 08                      ; jne has_waiters
-0015: 48 89 d1                   ; mov rcx, rdx              ; desired = (0 << 32) | new_sq
-0018: 45 31 c0                   ; xor r8d, r8d              ; woken = 0
-001b: eb 1d                      ; jmp do_cas
-001d: 48 85 f6                   ; has_waiters: test rsi, rsi ; broadcast != 0?
-0020: 74 08                      ; je wake_one
-0022: 49 89 c8                   ; mov r8, rcx               ; woken = w
-0025: 48 89 d1                   ; mov rcx, rdx              ; desired = (0 << 32) | new_sq
-0028: eb 10                      ; jmp do_cas
-002a: 48 ff c9                   ; wake_one: dec rcx         ; w - 1
-002d: 48 c1 e1 20                ; shl rcx, 32
-0031: 48 09 d1                   ; or rcx, rdx               ; desired = ((w - 1) << 32) | new_sq
-0034: 41 b8 01 00 00 00          ; mov r8d, 1                ; woken = 1
-003a: f0 48 0f b1 0f             ; do_cas: lock cmpxchg [rdi], rcx
-003f: 74 11                      ; je ok
-0041: f3 90                      ; pause
-0043: 49 ff c3                   ; inc r11
-0046: 49 81 fb 00 20 00 00       ; cmp r11, 8192
-004d: 72 b4                      ; jb retry
-004f: 31 c0                      ; xor eax, eax
-0051: c3                         ; ret
-0052: 4c 89 c0                   ; ok: mov rax, r8
-0055: c3                         ; ret
+0000: 45 31 db
+0003: 48 8b 07
+0006: 8d 50 01
+0009: 48 89 c1
+000c: 48 c1 e9 20
+0010: 48 85 c9
+0013: 75 08
+0015: 48 89 d1
+0018: 45 31 c0
+001b: eb 1d
+001d: 48 85 f6
+0020: 74 08
+0022: 49 89 c8
+0025: 48 89 d1
+0028: eb 10
+002a: 48 ff c9
+002d: 48 c1 e1 20
+0031: 48 09 d1
+0034: 41 b8 01 00 00 00
+003a: f0 48 0f b1 0f
+003f: 74 11
+0041: f3 90
+0043: 49 ff c3
+0046: 49 81 fb 00 20 00 00
+004d: 72 b4
+004f: 31 c0
+0051: c3
+0052: 4c 89 c0
+0055: c3

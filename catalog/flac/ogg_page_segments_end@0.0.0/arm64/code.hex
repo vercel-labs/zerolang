@@ -1,19 +1,19 @@
 ; flac-arm64/ogg_page_segments_end (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = 27 + buf[26] if valid OggS v0 page header fitting in len, else -1
-0000: 3f 6c 00 f1 ; cmp x1, #27
-0004: c3 01 00 54 ; b.lo fail
-0008: 02 00 40 b9 ; ldr w2, [x0, #0]
-000c: e3 e9 8c 52 ; movz w3, #0x674f
-0010: e3 6c aa 72 ; movk w3, #0x5367, lsl #16
-0014: 5f 00 03 6b ; cmp w2, w3 ; "OggS"
-0018: 21 01 00 54 ; b.ne fail
-001c: 02 10 40 39 ; ldrb w2, [x0, #4]
-0020: e2 00 00 35 ; cbnz w2, fail
-0024: 02 68 40 39 ; ldrb w2, [x0, #26]
-0028: 42 6c 00 91 ; add x2, x2, #27
-002c: 5f 00 01 eb ; cmp x2, x1
-0030: 68 00 00 54 ; b.hi fail
-0034: e0 03 02 aa ; mov x0, x2
-0038: c0 03 5f d6 ; ret
-003c: 00 00 80 92 ; fail: movn x0, #0
-0040: c0 03 5f d6 ; ret
+0000: 3f 6c 00 f1
+0004: c3 01 00 54
+0008: 02 00 40 b9
+000c: e3 e9 8c 52
+0010: e3 6c aa 72
+0014: 5f 00 03 6b
+0018: 21 01 00 54
+001c: 02 10 40 39
+0020: e2 00 00 35
+0024: 02 68 40 39
+0028: 42 6c 00 91
+002c: 5f 00 01 eb
+0030: 68 00 00 54
+0034: e0 03 02 aa
+0038: c0 03 5f d6
+003c: 00 00 80 92
+0040: c0 03 5f d6

@@ -14,5 +14,5 @@
 003d: 01                                                          ; 1 body
 003e: 0d                                                          ; body size (13 bytes)
 003f: 00                                                          ; 0 locals
-0040: 20 00 41 0d 71 20 01 41 0f 71 72                            ; (parent & 0x0d) | (child & 0x0f)
-004b: 0b                                                          ; end
+0040: 20 00 41 0d 71 20 01 41 0f 71 72
+004b: 0b

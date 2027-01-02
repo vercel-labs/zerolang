@@ -14,4 +14,4 @@
 003a: 01                                                    ; 1 body
 003b: 07                                                    ; body size (7)
 003c: 00                                                    ; 0 locals
-003d: 20 00 41 26 4d 0b                                     ; scale <=u 38; end
+003d: 20 00 41 26 4d 0b

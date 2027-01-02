@@ -1,9 +1,9 @@
 ; cbor/encode_null (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst, rsi = cap -> rax = 1 if written (0xf6), else 0
-0000: 48 85 f6       ; test rsi, rsi
-0003: 74 09          ; jz ret0
-0005: c6 07 f6       ; mov byte ptr [rdi], 0xf6
-0008: b8 01 00 00 00 ; mov eax, 1
-000d: c3             ; ret
-000e: 31 c0          ; ret0: xor eax, eax
-0010: c3             ; ret
+0000: 48 85 f6
+0003: 74 09
+0005: c6 07 f6
+0008: b8 01 00 00 00
+000d: c3
+000e: 31 c0
+0010: c3

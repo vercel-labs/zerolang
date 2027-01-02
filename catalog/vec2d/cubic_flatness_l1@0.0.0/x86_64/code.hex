@@ -1,47 +1,47 @@
-0000: 48 63 47 08     ; movsxd rax, dword [rdi+8]   ; x1
-0004: 48 01 c0        ; add rax, rax                ; 2*x1
-0007: 48 63 0f        ; movsxd rcx, dword [rdi]     ; x0
-000a: 48 29 c8        ; sub rax, rcx                ; 2*x1 - x0
-000d: 48 63 4f 10     ; movsxd rcx, dword [rdi+16]  ; x2
-0011: 48 29 c8        ; sub rax, rcx                ; d0 = 2*x1 - x0 - x2
-0014: 48 89 c2        ; mov rdx, rax
-0017: 48 c1 fa 3f     ; sar rdx, 63
-001b: 48 31 d0        ; xor rax, rdx
-001e: 48 29 d0        ; sub rax, rdx                ; rax = |d0|
-0021: 4c 63 47 10     ; movsxd r8, dword [rdi+16]   ; x2
-0025: 4d 01 c0        ; add r8, r8                  ; 2*x2
-0028: 48 63 4f 08     ; movsxd rcx, dword [rdi+8]   ; x1
-002c: 49 29 c8        ; sub r8, rcx                 ; 2*x2 - x1
-002f: 48 63 4f 18     ; movsxd rcx, dword [rdi+24]  ; x3
-0033: 49 29 c8        ; sub r8, rcx                 ; d1 = 2*x2 - x1 - x3
-0036: 4c 89 c2        ; mov rdx, r8
-0039: 48 c1 fa 3f     ; sar rdx, 63
-003d: 49 31 d0        ; xor r8, rdx
-0040: 49 29 d0        ; sub r8, rdx                 ; r8 = |d1|
-0043: 49 39 c0        ; cmp r8, rax
-0046: 49 0f 47 c0     ; cmova rax, r8
-004a: 4c 63 47 0c     ; movsxd r8, dword [rdi+12]   ; y1
-004e: 4d 01 c0        ; add r8, r8                  ; 2*y1
-0051: 48 63 4f 04     ; movsxd rcx, dword [rdi+4]   ; y0
-0055: 49 29 c8        ; sub r8, rcx
-0058: 48 63 4f 14     ; movsxd rcx, dword [rdi+20]  ; y2
-005c: 49 29 c8        ; sub r8, rcx                 ; d2 = 2*y1 - y0 - y2
-005f: 4c 89 c2        ; mov rdx, r8
-0062: 48 c1 fa 3f     ; sar rdx, 63
-0066: 49 31 d0        ; xor r8, rdx
-0069: 49 29 d0        ; sub r8, rdx                 ; r8 = |d2|
-006c: 49 39 c0        ; cmp r8, rax
-006f: 49 0f 47 c0     ; cmova rax, r8
-0073: 4c 63 47 14     ; movsxd r8, dword [rdi+20]   ; y2
-0077: 4d 01 c0        ; add r8, r8                  ; 2*y2
-007a: 48 63 4f 0c     ; movsxd rcx, dword [rdi+12]  ; y1
-007e: 49 29 c8        ; sub r8, rcx
-0081: 48 63 4f 1c     ; movsxd rcx, dword [rdi+28]  ; y3
-0085: 49 29 c8        ; sub r8, rcx                 ; d3 = 2*y2 - y1 - y3
-0088: 4c 89 c2        ; mov rdx, r8
-008b: 48 c1 fa 3f     ; sar rdx, 63
-008f: 49 31 d0        ; xor r8, rdx
-0092: 49 29 d0        ; sub r8, rdx                 ; r8 = |d3|
-0095: 49 39 c0        ; cmp r8, rax
-0098: 49 0f 47 c0     ; cmova rax, r8
-009c: c3              ; ret
+0000: 48 63 47 08
+0004: 48 01 c0
+0007: 48 63 0f
+000a: 48 29 c8
+000d: 48 63 4f 10
+0011: 48 29 c8
+0014: 48 89 c2
+0017: 48 c1 fa 3f
+001b: 48 31 d0
+001e: 48 29 d0
+0021: 4c 63 47 10
+0025: 4d 01 c0
+0028: 48 63 4f 08
+002c: 49 29 c8
+002f: 48 63 4f 18
+0033: 49 29 c8
+0036: 4c 89 c2
+0039: 48 c1 fa 3f
+003d: 49 31 d0
+0040: 49 29 d0
+0043: 49 39 c0
+0046: 49 0f 47 c0
+004a: 4c 63 47 0c
+004e: 4d 01 c0
+0051: 48 63 4f 04
+0055: 49 29 c8
+0058: 48 63 4f 14
+005c: 49 29 c8
+005f: 4c 89 c2
+0062: 48 c1 fa 3f
+0066: 49 31 d0
+0069: 49 29 d0
+006c: 49 39 c0
+006f: 49 0f 47 c0
+0073: 4c 63 47 14
+0077: 4d 01 c0
+007a: 48 63 4f 0c
+007e: 49 29 c8
+0081: 48 63 4f 1c
+0085: 49 29 c8
+0088: 4c 89 c2
+008b: 48 c1 fa 3f
+008f: 49 31 d0
+0092: 49 29 d0
+0095: 49 39 c0
+0098: 49 0f 47 c0
+009c: c3

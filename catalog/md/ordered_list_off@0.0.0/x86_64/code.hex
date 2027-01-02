@@ -1,48 +1,48 @@
 ; md/ordered_list_off (linux-x86_64, zerolang-leaf-v1)
 ; rdi = line, rsi = len -> rax = content offset after 0..3 SP + 1..9 digits + [.)] + optional SP/HTAB, or -1
-0000: 31 c9          ; xor ecx, ecx
-0002: 48 39 f1       ; sp_loop: cmp rcx, rsi
-0005: 73 5c          ; jae fail
-0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-000b: 3c 20          ; cmp al, 0x20
-000d: 75 0b          ; jne chk_d
-000f: 48 ff c1       ; inc rcx
-0012: 48 83 f9 04    ; cmp rcx, 4
-0016: 73 4b          ; jae fail
-0018: eb e8          ; jmp sp_loop
-001a: 31 d2          ; chk_d: xor edx, edx
-001c: 48 39 f1       ; d_loop: cmp rcx, rsi
-001f: 73 42          ; jae fail
-0021: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0025: 44 8d 40 d0    ; lea r8d, [rax - 0x30]
-0029: 41 83 f8 09    ; cmp r8d, 9
-002d: 77 0c          ; ja chk_del
-002f: ff c2          ; inc edx
-0031: 83 fa 09       ; cmp edx, 9
-0034: 77 2d          ; ja fail
-0036: 48 ff c1       ; inc rcx
-0039: eb e1          ; jmp d_loop
-003b: 85 d2          ; chk_del: test edx, edx
-003d: 74 24          ; je fail
-003f: 3c 2e          ; cmp al, 0x2e
-0041: 74 04          ; je del_ok
-0043: 3c 29          ; cmp al, 0x29
-0045: 75 1c          ; jne fail
-0047: 48 ff c1       ; del_ok: inc rcx
-004a: 48 39 f1       ; cmp rcx, rsi
-004d: 73 1d          ; jae done
-004f: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0053: 3c 20          ; cmp al, 0x20
-0055: 74 12          ; je adv
-0057: 3c 09          ; cmp al, 0x09
-0059: 74 0e          ; je adv
-005b: 3c 0a          ; cmp al, 0x0a
-005d: 74 0d          ; je done
-005f: 3c 0d          ; cmp al, 0x0d
-0061: 74 09          ; je done
-0063: 31 c0          ; fail: xor eax, eax
-0065: 48 ff c8       ; dec rax
-0068: c3             ; ret
-0069: 48 ff c1       ; adv: inc rcx
-006c: 89 c8          ; done: mov eax, ecx
-006e: c3             ; ret
+0000: 31 c9
+0002: 48 39 f1
+0005: 73 5c
+0007: 0f b6 04 0f
+000b: 3c 20
+000d: 75 0b
+000f: 48 ff c1
+0012: 48 83 f9 04
+0016: 73 4b
+0018: eb e8
+001a: 31 d2
+001c: 48 39 f1
+001f: 73 42
+0021: 0f b6 04 0f
+0025: 44 8d 40 d0
+0029: 41 83 f8 09
+002d: 77 0c
+002f: ff c2
+0031: 83 fa 09
+0034: 77 2d
+0036: 48 ff c1
+0039: eb e1
+003b: 85 d2
+003d: 74 24
+003f: 3c 2e
+0041: 74 04
+0043: 3c 29
+0045: 75 1c
+0047: 48 ff c1
+004a: 48 39 f1
+004d: 73 1d
+004f: 0f b6 04 0f
+0053: 3c 20
+0055: 74 12
+0057: 3c 09
+0059: 74 0e
+005b: 3c 0a
+005d: 74 0d
+005f: 3c 0d
+0061: 74 09
+0063: 31 c0
+0065: 48 ff c8
+0068: c3
+0069: 48 ff c1
+006c: 89 c8
+006e: c3

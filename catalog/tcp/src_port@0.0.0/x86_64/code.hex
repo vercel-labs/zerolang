@@ -1,12 +1,12 @@
 ; tcp/src_port (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = big-endian u16 TCP source port at buf[0..2) if len >= 20, else -1
-0000: 48 83 fe 14 ; cmp rsi, 20
-0004: 72 0d       ; jb fail
-0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
-0009: c1 e0 08    ; shl eax, 8
-000c: 0f b6 57 01 ; movzx edx, byte ptr [rdi + 1]
-0010: 01 d0       ; add eax, edx
-0012: c3          ; ret
-0013: 31 c0       ; fail: xor eax, eax
-0015: 48 ff c8    ; dec rax
-0018: c3          ; ret
+0000: 48 83 fe 14
+0004: 72 0d
+0006: 0f b6 07
+0009: c1 e0 08
+000c: 0f b6 57 01
+0010: 01 d0
+0012: c3
+0013: 31 c0
+0015: 48 ff c8
+0018: c3

@@ -13,6 +13,6 @@
 003d: 0a 1a                                                             ; code section (26 bytes)
 003f: 01 18                                                             ; 1 body (24 bytes)
 0041: 00                                                                ; 0 locals
-0042: 20 00 42 ff ff ff ff 0f 83                                        ; rand_u32 & 0xffffffff
-004b: 20 01 42 ff ff ff ff 0f 83                                        ; bound & 0xffffffff
-0054: 7e 42 20 88 0b                                                    ; * >>u 32; end
+0042: 20 00 42 ff ff ff ff 0f 83
+004b: 20 01 42 ff ff ff ff 0f 83
+0054: 7e 42 20 88 0b

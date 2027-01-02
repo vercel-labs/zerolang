@@ -1,69 +1,69 @@
 ; font/subpixel_lcd_filter_rgb8@0.0.0 — linux-x86_64 (zerolang-simd-v1)
 ; rdi=src(n_bytes), rsi=n_bytes(3..3072, mult of 3), rdx=out_rgb(n_bytes) -> rax (width=n_bytes/3 or -1)
 ; Regs: r8=out_rgb(saved), r9=width, r10=i, r11=acc, rcx/rbx/rax=scratch
-0000: 53                            ; push rbx
+0000: 53
 ; Validate n_bytes in [3..3072] and n_bytes % 3 == 0
-0001: 48 83 fe 03                   ; cmp rsi, 3
-0005: 0f 82 c3 00 00 00             ; jb ret_err ; -> 0x0ce
-000b: 48 81 fe 00 0c 00 00          ; cmp rsi, 3072
-0012: 0f 87 b6 00 00 00             ; ja ret_err ; -> 0x0ce
-0018: 49 89 d0                      ; mov r8, rdx ; save out_rgb
-001b: 48 89 f0                      ; mov rax, rsi
-001e: 31 d2                         ; xor edx, edx
-0020: b9 03 00 00 00                ; mov ecx, 3
-0025: 48 f7 f1                      ; div rcx ; rax = width, rdx = rem
-0028: 48 85 d2                      ; test rdx, rdx
-002b: 0f 85 9d 00 00 00             ; jnz ret_err ; -> 0x0ce
-0031: 49 89 c1                      ; mov r9, rax ; width
+0001: 48 83 fe 03
+0005: 0f 82 c3 00 00 00
+000b: 48 81 fe 00 0c 00 00
+0012: 0f 87 b6 00 00 00
+0018: 49 89 d0
+001b: 48 89 f0
+001e: 31 d2
+0020: b9 03 00 00 00
+0025: 48 f7 f1
+0028: 48 85 d2
+002b: 0f 85 9d 00 00 00
+0031: 49 89 c1
 ; === FILTER LOOP: r10 = i = 0 .. n_bytes - 1 ===
-0034: 45 31 d2                      ; xor r10d, r10d
-0037: 49 39 f2                      ; lp: cmp r10, rsi
-003a: 0f 83 89 00 00 00             ; jae ret_ok ; -> 0x0c9
-0040: 49 81 fa 00 0c 00 00          ; cmp r10, 3072
-0047: 0f 83 7c 00 00 00             ; jae ret_ok ; -> 0x0c9
+0034: 45 31 d2
+0037: 49 39 f2
+003a: 0f 83 89 00 00 00
+0040: 49 81 fa 00 0c 00 00
+0047: 0f 83 7c 00 00 00
 ; acc(r11) = 128 + 86 * src[i]
-004d: 42 0f b6 04 17                ; movzx eax, byte [rdi+r10]
-0052: 4c 6b d8 56                   ; imul r11, rax, 86
-0056: 49 81 c3 80 00 00 00          ; add r11, 128
+004d: 42 0f b6 04 17
+0052: 4c 6b d8 56
+0056: 49 81 c3 80 00 00 00
 ; tap i-2 (* 8)
-005d: 49 83 fa 02                   ; cmp r10, 2
-0061: 72 14                         ; jb tap_m1 ; -> 0x077
-0063: 49 8d 4a fe                   ; lea rcx, [r10-2]
-0067: 48 39 f1                      ; cmp rcx, rsi
-006a: 73 0b                         ; jae tap_m1 ; -> 0x077
-006c: 0f b6 04 0f                   ; movzx eax, byte [rdi+rcx]
-0070: 48 c1 e0 03                   ; shl rax, 3
-0074: 49 01 c3                      ; add r11, rax
+005d: 49 83 fa 02
+0061: 72 14
+0063: 49 8d 4a fe
+0067: 48 39 f1
+006a: 73 0b
+006c: 0f b6 04 0f
+0070: 48 c1 e0 03
+0074: 49 01 c3
 ; tap i-1 (* 77)
-0077: 49 83 fa 01                   ; tap_m1: cmp r10, 1
-007b: 72 14                         ; jb tap_p1 ; -> 0x091
-007d: 49 8d 4a ff                   ; lea rcx, [r10-1]
-0081: 48 39 f1                      ; cmp rcx, rsi
-0084: 73 0b                         ; jae tap_p1 ; -> 0x091
-0086: 0f b6 04 0f                   ; movzx eax, byte [rdi+rcx]
-008a: 48 6b c0 4d                   ; imul rax, rax, 77
-008e: 49 01 c3                      ; add r11, rax
+0077: 49 83 fa 01
+007b: 72 14
+007d: 49 8d 4a ff
+0081: 48 39 f1
+0084: 73 0b
+0086: 0f b6 04 0f
+008a: 48 6b c0 4d
+008e: 49 01 c3
 ; tap i+1 (* 77)
-0091: 49 8d 4a 01                   ; tap_p1: lea rcx, [r10+1]
-0095: 48 39 f1                      ; cmp rcx, rsi
-0098: 73 0b                         ; jae tap_p2 ; -> 0x0a5
-009a: 0f b6 04 0f                   ; movzx eax, byte [rdi+rcx]
-009e: 48 6b c0 4d                   ; imul rax, rax, 77
-00a2: 49 01 c3                      ; add r11, rax
+0091: 49 8d 4a 01
+0095: 48 39 f1
+0098: 73 0b
+009a: 0f b6 04 0f
+009e: 48 6b c0 4d
+00a2: 49 01 c3
 ; tap i+2 (* 8)
-00a5: 49 8d 4a 02                   ; tap_p2: lea rcx, [r10+2]
-00a9: 48 39 f1                      ; cmp rcx, rsi
-00ac: 73 0b                         ; jae do_st ; -> 0x0b9
-00ae: 0f b6 04 0f                   ; movzx eax, byte [rdi+rcx]
-00b2: 48 c1 e0 03                   ; shl rax, 3
-00b6: 49 01 c3                      ; add r11, rax
+00a5: 49 8d 4a 02
+00a9: 48 39 f1
+00ac: 73 0b
+00ae: 0f b6 04 0f
+00b2: 48 c1 e0 03
+00b6: 49 01 c3
 ; Store out_rgb[i] = acc >> 8
-00b9: 49 c1 eb 08                   ; do_st: shr r11, 8
-00bd: 47 88 1c 10                   ; mov byte [r8+r10], r11b
-00c1: 49 ff c2                      ; inc r10
-00c4: e9 6e ff ff ff                ; jmp lp ; -> 0x037
-00c9: 4c 89 c8                      ; ret_ok: mov rax, r9 ; width
-00cc: 5b                            ; ret_cmn: pop rbx
-00cd: c3                            ; ret
-00ce: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-00d5: eb f5                         ; jmp ret_cmn ; -> 0x0cc
+00b9: 49 c1 eb 08
+00bd: 47 88 1c 10
+00c1: 49 ff c2
+00c4: e9 6e ff ff ff
+00c9: 4c 89 c8
+00cc: 5b
+00cd: c3
+00ce: 48 c7 c0 ff ff ff ff
+00d5: eb f5

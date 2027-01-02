@@ -1,12 +1,12 @@
 ; coap/msg_id_of (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = big-endian u16 RFC 7252 §3 CoAP Message ID at buf[2..4) if len >= 4, else -1
-0000: 48 83 fe 04 ; cmp rsi, 4
-0004: 72 0e       ; jb fail
-0006: 0f b6 47 02 ; movzx eax, byte ptr [rdi + 2]
-000a: c1 e0 08    ; shl eax, 8
-000d: 0f b6 57 03 ; movzx edx, byte ptr [rdi + 3]
-0011: 01 d0       ; add eax, edx
-0013: c3          ; ret
-0014: 31 c0       ; fail: xor eax, eax
-0016: 48 ff c8    ; dec rax
-0019: c3          ; ret
+0000: 48 83 fe 04
+0004: 72 0e
+0006: 0f b6 47 02
+000a: c1 e0 08
+000d: 0f b6 57 03
+0011: 01 d0
+0013: c3
+0014: 31 c0
+0016: 48 ff c8
+0019: c3

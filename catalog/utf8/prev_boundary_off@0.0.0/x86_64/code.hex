@@ -1,21 +1,21 @@
 ; utf8/prev_boundary_off (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len, rdx = off -> rax = prev boundary offset (0..off-1), or -1
 ; rcx=i, rax=last, r8d=c
-0000: 48 85 d2             ; test rdx, rdx
-0003: 74 29                ; je err
-0005: 48 39 f2             ; cmp rdx, rsi
-0008: 77 24                ; ja err
-000a: 31 c0                ; xor eax, eax
-000c: 31 c9                ; xor ecx, ecx
-000e: 48 39 d1             ; loop: cmp rcx, rdx
-0011: 73 1a                ; jae done
-0013: 44 0f b6 04 0f       ; movzx r8d, byte ptr [rdi + rcx]
-0018: 41 83 e0 c0          ; and r8d, 0xc0
-001c: 41 81 f8 80 00 00 00 ; cmp r8d, 0x80
-0023: 74 03                ; je next
-0025: 48 89 c8             ; mov rax, rcx
-0028: 48 ff c1             ; next: inc rcx
-002b: eb e1                ; jmp loop
-002d: c3                   ; done: ret
-002e: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
-0035: c3                   ; ret
+0000: 48 85 d2
+0003: 74 29
+0005: 48 39 f2
+0008: 77 24
+000a: 31 c0
+000c: 31 c9
+000e: 48 39 d1
+0011: 73 1a
+0013: 44 0f b6 04 0f
+0018: 41 83 e0 c0
+001c: 41 81 f8 80 00 00 00
+0023: 74 03
+0025: 48 89 c8
+0028: 48 ff c1
+002b: eb e1
+002d: c3
+002e: 48 c7 c0 ff ff ff ff
+0035: c3

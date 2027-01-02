@@ -1,32 +1,32 @@
 ; grpc/http_to_status (linux-x86_64, zerolang-leaf-v1)
 ; rdi = http (u32) -> rax = gRPC status code (0..16) per gRPC over HTTP/2 spec
-0000: 31 d2             ; xor edx, edx
-0002: 81 ff c8 00 00 00 ; cmp edi, 200
-0008: 74 37             ; je ret_0 (0041)
-000a: 81 ff 90 01 00 00 ; cmp edi, 400
-0010: 74 32             ; je ret_13 (0044)
-0012: 81 ff 91 01 00 00 ; cmp edi, 401
-0018: 74 2e             ; je ret_16 (0048)
-001a: 81 ff 93 01 00 00 ; cmp edi, 403
-0020: 74 2a             ; je ret_7 (004c)
-0022: 81 ff 94 01 00 00 ; cmp edi, 404
-0028: 74 26             ; je ret_12 (0050)
-002a: 81 ff ad 01 00 00 ; cmp edi, 429
-0030: 74 22             ; je ret_14 (0054)
-0032: 8d 87 0a fe ff ff ; lea eax, [rdi - 502]
-0038: 83 f8 02          ; cmp eax, 2
-003b: 76 17             ; jbe ret_14 (0054)
-003d: 8d 42 02          ; lea eax, [rdx + 2]
-0040: c3                ; ret
-0041: 31 c0             ; ret_0: xor eax, eax
-0043: c3                ; ret
-0044: 8d 42 0d          ; ret_13: lea eax, [rdx + 13]
-0047: c3                ; ret
-0048: 8d 42 10          ; ret_16: lea eax, [rdx + 16]
-004b: c3                ; ret
-004c: 8d 42 07          ; ret_7: lea eax, [rdx + 7]
-004f: c3                ; ret
-0050: 8d 42 0c          ; ret_12: lea eax, [rdx + 12]
-0053: c3                ; ret
-0054: 8d 42 0e          ; ret_14: lea eax, [rdx + 14]
-0057: c3                ; ret
+0000: 31 d2
+0002: 81 ff c8 00 00 00
+0008: 74 37
+000a: 81 ff 90 01 00 00
+0010: 74 32
+0012: 81 ff 91 01 00 00
+0018: 74 2e
+001a: 81 ff 93 01 00 00
+0020: 74 2a
+0022: 81 ff 94 01 00 00
+0028: 74 26
+002a: 81 ff ad 01 00 00
+0030: 74 22
+0032: 8d 87 0a fe ff ff
+0038: 83 f8 02
+003b: 76 17
+003d: 8d 42 02
+0040: c3
+0041: 31 c0
+0043: c3
+0044: 8d 42 0d
+0047: c3
+0048: 8d 42 10
+004b: c3
+004c: 8d 42 07
+004f: c3
+0050: 8d 42 0c
+0053: c3
+0054: 8d 42 0e
+0057: c3

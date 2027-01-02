@@ -1,41 +1,41 @@
 ; der/oid_arc_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1..5 byte length of canonical X.690 §8.19 OID arc, or -1
-0000: 48 85 f6       ; test rsi, rsi
-0003: 74 4b          ; jz fail
-0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0008: 3c 80          ; cmp al, 0x80
-000a: 74 44          ; je fail
-000c: 73 06          ; jae b1
-000e: b8 01 00 00 00 ; mov eax, 1
-0013: c3             ; ret
-0014: 48 83 fe 02    ; b1: cmp rsi, 2
-0018: 72 36          ; jb fail
-001a: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-001e: 3c 80          ; cmp al, 0x80
-0020: 73 06          ; jae b2
-0022: b8 02 00 00 00 ; mov eax, 2
-0027: c3             ; ret
-0028: 48 83 fe 03    ; b2: cmp rsi, 3
-002c: 72 22          ; jb fail
-002e: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
-0032: 3c 80          ; cmp al, 0x80
-0034: 73 06          ; jae b3
-0036: b8 03 00 00 00 ; mov eax, 3
-003b: c3             ; ret
-003c: 48 83 fe 04    ; b3: cmp rsi, 4
-0040: 72 0e          ; jb fail
-0042: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
-0046: 3c 80          ; cmp al, 0x80
-0048: 73 0c          ; jae b4
-004a: b8 04 00 00 00 ; mov eax, 4
-004f: c3             ; ret
-0050: 31 c0          ; fail: xor eax, eax
-0052: 48 ff c8       ; dec rax
-0055: c3             ; ret
-0056: 48 83 fe 05    ; b4: cmp rsi, 5
-005a: 72 f4          ; jb fail
-005c: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
-0060: 3c 80          ; cmp al, 0x80
-0062: 73 ec          ; jae fail
-0064: b8 05 00 00 00 ; mov eax, 5
-0069: c3             ; ret
+0000: 48 85 f6
+0003: 74 4b
+0005: 0f b6 07
+0008: 3c 80
+000a: 74 44
+000c: 73 06
+000e: b8 01 00 00 00
+0013: c3
+0014: 48 83 fe 02
+0018: 72 36
+001a: 0f b6 47 01
+001e: 3c 80
+0020: 73 06
+0022: b8 02 00 00 00
+0027: c3
+0028: 48 83 fe 03
+002c: 72 22
+002e: 0f b6 47 02
+0032: 3c 80
+0034: 73 06
+0036: b8 03 00 00 00
+003b: c3
+003c: 48 83 fe 04
+0040: 72 0e
+0042: 0f b6 47 03
+0046: 3c 80
+0048: 73 0c
+004a: b8 04 00 00 00
+004f: c3
+0050: 31 c0
+0052: 48 ff c8
+0055: c3
+0056: 48 83 fe 05
+005a: 72 f4
+005c: 0f b6 47 04
+0060: 3c 80
+0062: 73 ec
+0064: b8 05 00 00 00
+0069: c3

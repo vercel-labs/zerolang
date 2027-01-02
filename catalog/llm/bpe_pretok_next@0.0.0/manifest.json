@@ -104,11 +104,11 @@
       "files": {
         "intent.md": "sha256:792ceace7828059384e2656d31a3dcc3fbddf775a1d2f0b189ca7e856f479cbe",
         "tests/public.json": "sha256:1ce06dd3fd16ed030be000728eaa9df5d5ae2685ba70a20bd2facee9eaed214a",
-        "x86_64/code.hex": "sha256:f646b8440ba918034fd0cc3eaefb0af70859b8c341f44b3fcab8833e1dda89f3",
+        "x86_64/code.hex": "sha256:8fed6d3662a84407c3cd7f43b1dba944437dc1f64ab91edb1be18f38dca379f5",
         "x86_64/proof.json": "sha256:a5369bd1549c2cbf245a55e0ce6df4481a75023efeeb0ae93b3741da38c09790",
         "x86_64/spec.json": "sha256:d04d95cdaebfd21f2aaac8705877d93a3d0143bcd3199c467fece5781a35a36a"
       },
-      "bundle_digest": "sha256:6c6e813ceb45f60eb7c46010891e46d7405a90c036f2292ef234dd2e0e4c5e59",
+      "bundle_digest": "sha256:6092135327fd3c17356041b82a6b618d15ecde50950776a6bb0bf779cccf4eaf",
       "tests_digest": "sha256:24c579e73591b4896aea7456951b6de116d723263d7cc19f367fea3a960d438f"
     },
     "arm64": {
@@ -256,13 +256,13 @@
       },
       "proof_notes": "Proved live in Z3 5.4.1 (universal AUFBV, stack_bytes=0): exact HF ByteLevel pre-tokenizer piece boundaries across all buffers len=0..4096.",
       "files": {
-        "arm64/code.hex": "sha256:da42634ea11b1b7592ea63c663aa7c820731eb686286cf4f485c6a4f4e359281",
+        "arm64/code.hex": "sha256:321975d5742566ed7d82f73f0bebf918821f4a35d50036d7dac138fe4a242acb",
         "arm64/proof.json": "sha256:bf2cf72efeaeeaa40c86a3411873f256389156acbe587111c84b099908108a04",
         "arm64/spec.json": "sha256:2c7dddee0202a60ac0580c107f7ea79708c117065433369a334f35c267fbf707",
         "intent.md": "sha256:792ceace7828059384e2656d31a3dcc3fbddf775a1d2f0b189ca7e856f479cbe",
         "tests/public.json": "sha256:1ce06dd3fd16ed030be000728eaa9df5d5ae2685ba70a20bd2facee9eaed214a"
       },
-      "bundle_digest": "sha256:6b37ad5a50123a22ed40f54128f5fc8cccf3d8228846619aee42adbfdee64dc6",
+      "bundle_digest": "sha256:7e785e100df14eaa04153202481399cd97120a38113516841a258f3a309db881",
       "tests_digest": "sha256:24c579e73591b4896aea7456951b6de116d723263d7cc19f367fea3a960d438f"
     },
     "wasm32": {
@@ -311,12 +311,12 @@
       "proof_notes": "Proved live in Z3 5.4.1 (universal AUFBV): exact HF ByteLevel pre-tokenizer piece boundaries across all buffers len=0..4096.",
       "files": {
         "intent.md": "sha256:792ceace7828059384e2656d31a3dcc3fbddf775a1d2f0b189ca7e856f479cbe",
-        "wasm32/code.hex": "sha256:8ac44e3a793408a6f238049c51595e6c72526e21ddc398022961df7c34c44d71",
+        "wasm32/code.hex": "sha256:5fb0793e2bd4c16a1866d990e56fd762e51fcae65e6d0bf33258f1d2206f4bda",
         "wasm32/proof.json": "sha256:cd04b0c64b101aed51affdbb9c72edf4dbf93a1938026f7ee70706a424fbc09e",
         "wasm32/spec.json": "sha256:d328fd390a9a39cc2dcb038212ac601b839b79021f4c7f619b6d4a1a34483d59",
         "wasm32/tests/public.json": "sha256:756650ec97a720cf28db370ff6523997768dc90fb2bbfeff561a4d8b0d09b0e0"
       },
-      "bundle_digest": "sha256:9df995fffdf604881e40cac010457c5fd0286eda7091cf363c08dcebb888e089",
+      "bundle_digest": "sha256:c84abd40fc34cb3cd47a7586b63f7ee123039cb9470f026e09c7b2e984916a1c",
       "tests_digest": "sha256:7029e918c9d5ce2767bf997a9c0d7c0701880c47de3266d5e605465ecaa66aab"
     }
   }

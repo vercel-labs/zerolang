@@ -1,73 +1,73 @@
 ; yaml/classify_line (linux-x86_64, zerolang-func-v2)
 ; rdi = line, rsi = len -> rax = kind (0=blank/comment, 1=doc_start, 2=doc_end, 3=seq, 4=key, 5=directive, 6=content)
-0000: 48 85 f6             ; test rsi, rsi
-0003: 0f 84 c6 00 00 00    ; jz ret_zero
-0009: 0f b6 0f             ; movzx ecx, byte ptr [rdi]
-000c: 83 f9 25             ; cmp ecx, 0x25
-000f: 75 06                ; jne chk_doc
-0011: b8 05 00 00 00       ; mov eax, 5
-0016: c3                   ; ret
-0017: 48 83 fe 03          ; chk_doc: cmp rsi, 3
-001b: 72 4f                ; jb skip_ws
-001d: 0f b7 0f             ; movzx ecx, word ptr [rdi]
-0020: 0f b6 57 02          ; movzx edx, byte ptr [rdi + 2]
-0024: 81 f9 2d 2d 00 00    ; cmp ecx, 0x2d2d
-002a: 75 0c                ; jne chk_dots
-002c: 83 fa 2d             ; cmp edx, 0x2d
-002f: 75 3b                ; jne skip_ws
-0031: b8 01 00 00 00       ; mov eax, 1
-0036: eb 12                ; jmp doc_tail
-0038: 81 f9 2e 2e 00 00    ; chk_dots: cmp ecx, 0x2e2e
-003e: 75 2c                ; jne skip_ws
-0040: 83 fa 2e             ; cmp edx, 0x2e
-0043: 75 27                ; jne skip_ws
-0045: b8 02 00 00 00       ; mov eax, 2
-004a: 48 83 fe 03          ; doc_tail: cmp rsi, 3
-004e: 0f 84 7d 00 00 00    ; je ok
-0054: 0f b6 4f 03          ; movzx ecx, byte ptr [rdi + 3]
-0058: 83 f9 20             ; cmp ecx, 0x20
-005b: 74 74                ; je ok
-005d: 83 f9 09             ; cmp ecx, 0x09
-0060: 74 6f                ; je ok
-0062: 83 f9 0a             ; cmp ecx, 0x0a
-0065: 74 6a                ; je ok
-0067: 83 f9 0d             ; cmp ecx, 0x0d
-006a: 74 65                ; je ok
-006c: 31 c9                ; skip_ws: xor ecx, ecx
-006e: 48 39 f1             ; loop: cmp rcx, rsi
-0071: 73 5c                ; jae ret_zero
-0073: 0f b6 14 0f          ; movzx edx, byte ptr [rdi + rcx]
-0077: 83 fa 20             ; cmp edx, 0x20
-007a: 74 05                ; je adv
-007c: 83 fa 09             ; cmp edx, 0x09
-007f: 75 05                ; jne got_ch
-0081: 48 ff c1             ; adv: inc rcx
-0084: eb e8                ; jmp loop
-0086: 83 fa 23             ; got_ch: cmp edx, 0x23
-0089: 74 44                ; je ret_zero
-008b: 83 fa 0a             ; cmp edx, 0x0a
-008e: 74 3f                ; je ret_zero
-0090: 83 fa 0d             ; cmp edx, 0x0d
-0093: 74 3a                ; je ret_zero
-0095: b8 03 00 00 00       ; mov eax, 3
-009a: 83 fa 2d             ; cmp edx, 0x2d
-009d: 74 0a                ; je chk_ind
-009f: b8 04 00 00 00       ; mov eax, 4
-00a4: 83 fa 3f             ; cmp edx, 0x3f
-00a7: 75 20                ; jne ret_six
-00a9: 48 ff c1             ; chk_ind: inc rcx
-00ac: 48 39 f1             ; cmp rcx, rsi
-00af: 73 20                ; jae ok
-00b1: 0f b6 14 0f          ; movzx edx, byte ptr [rdi + rcx]
-00b5: 83 fa 20             ; cmp edx, 0x20
-00b8: 74 17                ; je ok
-00ba: 83 fa 09             ; cmp edx, 0x09
-00bd: 74 12                ; je ok
-00bf: 83 fa 0a             ; cmp edx, 0x0a
-00c2: 74 0d                ; je ok
-00c4: 83 fa 0d             ; cmp edx, 0x0d
-00c7: 74 08                ; je ok
-00c9: b8 06 00 00 00       ; ret_six: mov eax, 6
-00ce: c3                   ; ret
-00cf: 31 c0                ; ret_zero: xor eax, eax
-00d1: c3                   ; ok: ret
+0000: 48 85 f6
+0003: 0f 84 c6 00 00 00
+0009: 0f b6 0f
+000c: 83 f9 25
+000f: 75 06
+0011: b8 05 00 00 00
+0016: c3
+0017: 48 83 fe 03
+001b: 72 4f
+001d: 0f b7 0f
+0020: 0f b6 57 02
+0024: 81 f9 2d 2d 00 00
+002a: 75 0c
+002c: 83 fa 2d
+002f: 75 3b
+0031: b8 01 00 00 00
+0036: eb 12
+0038: 81 f9 2e 2e 00 00
+003e: 75 2c
+0040: 83 fa 2e
+0043: 75 27
+0045: b8 02 00 00 00
+004a: 48 83 fe 03
+004e: 0f 84 7d 00 00 00
+0054: 0f b6 4f 03
+0058: 83 f9 20
+005b: 74 74
+005d: 83 f9 09
+0060: 74 6f
+0062: 83 f9 0a
+0065: 74 6a
+0067: 83 f9 0d
+006a: 74 65
+006c: 31 c9
+006e: 48 39 f1
+0071: 73 5c
+0073: 0f b6 14 0f
+0077: 83 fa 20
+007a: 74 05
+007c: 83 fa 09
+007f: 75 05
+0081: 48 ff c1
+0084: eb e8
+0086: 83 fa 23
+0089: 74 44
+008b: 83 fa 0a
+008e: 74 3f
+0090: 83 fa 0d
+0093: 74 3a
+0095: b8 03 00 00 00
+009a: 83 fa 2d
+009d: 74 0a
+009f: b8 04 00 00 00
+00a4: 83 fa 3f
+00a7: 75 20
+00a9: 48 ff c1
+00ac: 48 39 f1
+00af: 73 20
+00b1: 0f b6 14 0f
+00b5: 83 fa 20
+00b8: 74 17
+00ba: 83 fa 09
+00bd: 74 12
+00bf: 83 fa 0a
+00c2: 74 0d
+00c4: 83 fa 0d
+00c7: 74 08
+00c9: b8 06 00 00 00
+00ce: c3
+00cf: 31 c0
+00d1: c3

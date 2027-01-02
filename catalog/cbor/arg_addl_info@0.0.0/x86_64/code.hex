@@ -1,22 +1,22 @@
 ; cbor/arg_addl_info (linux-x86_64, zerolang-leaf-v1)
 ; rdi = val (u64) -> rax = deterministic RFC 8949 §4.2.1 additional info (0..27)
-0000: 48 83 ff 17          ; cmp rdi, 23
-0004: 77 0b                ; ja ge24
-0006: 89 f8                ; mov eax, edi
-0008: 83 e0 1f             ; and eax, 0x1f
-000b: 83 f8 17             ; cmp eax, 23
-000e: 77 01                ; ja ge24
-0010: c3                   ; ret
-0011: b8 18 00 00 00       ; ge24: mov eax, 24
-0016: 48 81 ff 00 01 00 00 ; cmp rdi, 256
-001d: 72 24                ; jb done
-001f: b8 19 00 00 00       ; mov eax, 25
-0024: 48 81 ff 00 00 01 00 ; cmp rdi, 65536
-002b: 72 16                ; jb done
-002d: b8 1a 00 00 00       ; mov eax, 26
-0032: 48 89 f9             ; mov rcx, rdi
-0035: 48 c1 e9 20          ; shr rcx, 32
-0039: 48 85 c9             ; test rcx, rcx
-003c: 74 05                ; jz done
-003e: b8 1b 00 00 00       ; mov eax, 27
-0043: c3                   ; done: ret
+0000: 48 83 ff 17
+0004: 77 0b
+0006: 89 f8
+0008: 83 e0 1f
+000b: 83 f8 17
+000e: 77 01
+0010: c3
+0011: b8 18 00 00 00
+0016: 48 81 ff 00 01 00 00
+001d: 72 24
+001f: b8 19 00 00 00
+0024: 48 81 ff 00 00 01 00
+002b: 72 16
+002d: b8 1a 00 00 00
+0032: 48 89 f9
+0035: 48 c1 e9 20
+0039: 48 85 c9
+003c: 74 05
+003e: b8 1b 00 00 00
+0043: c3

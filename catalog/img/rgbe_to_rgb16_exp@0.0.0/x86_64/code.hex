@@ -1,52 +1,52 @@
-0000: 53                    ; push rbx
-0001: 41 54                 ; push r12
-0003: 45 31 c0              ; xor r8d, r8d
-0006: 49 89 c9              ; mov r9, rcx
-0009: 41 ba ff ff 00 00     ; mov r10d, 65535
-000f: 41 bc 10 00 00 00     ; mov r12d, 16
-0015: 49 39 d0              ; loop: cmp r8, rdx
-0018: 0f 83 7c 00 00 00     ; jae ok
-001e: 0f b6 4e 03           ; movzx ecx, byte [rsi+3]
-0022: 85 c9                 ; test ecx, ecx
-0024: 74 0b                 ; jz zero_px
-0026: 44 29 c9              ; sub ecx, r9d
-0029: 83 c1 08              ; add ecx, 8
-002c: 83 f9 f9              ; cmp ecx, -7
-002f: 7d 0f                 ; jge nonzero
-0031: 31 c0                 ; zero_px: xor eax, eax
-0033: 66 89 07              ; mov word [rdi], ax
-0036: 66 89 47 02           ; mov word [rdi+2], ax
-003a: 66 89 47 04           ; mov word [rdi+4], ax
-003e: eb 4a                 ; jmp next
-0040: 0f b6 06              ; nonzero: movzx eax, byte [rsi]
-0043: 44 0f b6 5e 01        ; movzx r11d, byte [rsi+1]
-0048: 0f b6 5e 02           ; movzx ebx, byte [rsi+2]
-004c: 85 c9                 ; test ecx, ecx
-004e: 79 0b                 ; jns shl_pos
-0050: f7 d9                 ; neg ecx
-0052: d3 e8                 ; shr eax, cl
-0054: 41 d3 eb              ; shr r11d, cl
-0057: d3 eb                 ; shr ebx, cl
-0059: eb 23                 ; jmp store
-005b: 44 39 e1              ; shl_pos: cmp ecx, r12d
-005e: 41 0f 4f cc           ; cmovg ecx, r12d
-0062: d3 e0                 ; shl eax, cl
-0064: 41 d3 e3              ; shl r11d, cl
-0067: d3 e3                 ; shl ebx, cl
-0069: 44 39 d0              ; cmp eax, r10d
-006c: 41 0f 47 c2           ; cmova eax, r10d
-0070: 45 39 d3              ; cmp r11d, r10d
-0073: 45 0f 47 da           ; cmova r11d, r10d
-0077: 44 39 d3              ; cmp ebx, r10d
-007a: 41 0f 47 da           ; cmova ebx, r10d
-007e: 66 89 07              ; store: mov word [rdi], ax
-0081: 66 44 89 5f 02        ; mov word [rdi+2], r11w
-0086: 66 89 5f 04           ; mov word [rdi+4], bx
-008a: 48 83 c6 04           ; next: add rsi, 4
-008e: 48 83 c7 06           ; add rdi, 6
-0092: 49 ff c0              ; inc r8
-0095: e9 7b ff ff ff        ; jmp loop
-009a: 31 c0                 ; ok: xor eax, eax
-009c: 41 5c                 ; pop r12
-009e: 5b                    ; pop rbx
-009f: c3                    ; ret
+0000: 53
+0001: 41 54
+0003: 45 31 c0
+0006: 49 89 c9
+0009: 41 ba ff ff 00 00
+000f: 41 bc 10 00 00 00
+0015: 49 39 d0
+0018: 0f 83 7c 00 00 00
+001e: 0f b6 4e 03
+0022: 85 c9
+0024: 74 0b
+0026: 44 29 c9
+0029: 83 c1 08
+002c: 83 f9 f9
+002f: 7d 0f
+0031: 31 c0
+0033: 66 89 07
+0036: 66 89 47 02
+003a: 66 89 47 04
+003e: eb 4a
+0040: 0f b6 06
+0043: 44 0f b6 5e 01
+0048: 0f b6 5e 02
+004c: 85 c9
+004e: 79 0b
+0050: f7 d9
+0052: d3 e8
+0054: 41 d3 eb
+0057: d3 eb
+0059: eb 23
+005b: 44 39 e1
+005e: 41 0f 4f cc
+0062: d3 e0
+0064: 41 d3 e3
+0067: d3 e3
+0069: 44 39 d0
+006c: 41 0f 47 c2
+0070: 45 39 d3
+0073: 45 0f 47 da
+0077: 44 39 d3
+007a: 41 0f 47 da
+007e: 66 89 07
+0081: 66 44 89 5f 02
+0086: 66 89 5f 04
+008a: 48 83 c6 04
+008e: 48 83 c7 06
+0092: 49 ff c0
+0095: e9 7b ff ff ff
+009a: 31 c0
+009c: 41 5c
+009e: 5b
+009f: c3

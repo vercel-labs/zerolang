@@ -1,9 +1,9 @@
 ; sip-arm64/is_success (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = code (u32) -> x0 = 1 if RFC 3261 §21.2 2xx Successful response code (200..299), else 0
-0000: 01 20 03 51 ; sub w1, w0, #200
-0004: 3f 8c 01 71 ; cmp w1, #99
-0008: 68 00 00 54 ; b.hi ret0
-000c: 20 00 80 d2 ; movz x0, #1
-0010: c0 03 5f d6 ; ret
-0014: 00 00 80 d2 ; ret0: movz x0, #0
-0018: c0 03 5f d6 ; ret
+0000: 01 20 03 51
+0004: 3f 8c 01 71
+0008: 68 00 00 54
+000c: 20 00 80 d2
+0010: c0 03 5f d6
+0014: 00 00 80 d2
+0018: c0 03 5f d6

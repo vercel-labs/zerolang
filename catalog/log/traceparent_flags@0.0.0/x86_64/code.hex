@@ -1,32 +1,32 @@
 ; log/traceparent_flags (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = trace-flags (0..255) or -1
-0000: 48 83 fe 37          ; cmp rsi, 55
-0004: 75 4b                ; jne fail (0051)
-0006: 80 7f 02 2d          ; cmp byte ptr [rdi + 2], '-'
-000a: 75 45                ; jne fail
-000c: 80 7f 23 2d          ; cmp byte ptr [rdi + 35], '-'
-0010: 75 3f                ; jne fail
-0012: 80 7f 34 2d          ; cmp byte ptr [rdi + 52], '-'
-0016: 75 39                ; jne fail
-0018: 0f b6 47 35          ; movzx eax, byte ptr [rdi + 53]
-001c: 83 e8 30             ; sub eax, 0x30
-001f: 83 f8 09             ; cmp eax, 9
-0022: 76 0b                ; jbe hi_ok (002f)
-0024: 83 e8 31             ; sub eax, 0x31
-0027: 83 f8 05             ; cmp eax, 5
-002a: 77 25                ; ja fail (0051)
-002c: 83 c0 0a             ; add eax, 10
-002f: c1 e0 04             ; hi_ok: shl eax, 4
-0032: 0f b6 4f 36          ; movzx ecx, byte ptr [rdi + 54]
-0036: 83 e9 30             ; sub ecx, 0x30
-0039: 83 f9 09             ; cmp ecx, 9
-003c: 76 0b                ; jbe lo_ok (0049)
-003e: 83 e9 31             ; sub ecx, 0x31
-0041: 83 f9 05             ; cmp ecx, 5
-0044: 77 0b                ; ja fail (0051)
-0046: 83 c1 0a             ; add ecx, 10
-0049: 09 c8                ; lo_ok: or eax, ecx
-004b: 25 ff 00 00 00       ; and eax, 0xff
-0050: c3                   ; ret
-0051: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-0058: c3                   ; ret
+0000: 48 83 fe 37
+0004: 75 4b
+0006: 80 7f 02 2d
+000a: 75 45
+000c: 80 7f 23 2d
+0010: 75 3f
+0012: 80 7f 34 2d
+0016: 75 39
+0018: 0f b6 47 35
+001c: 83 e8 30
+001f: 83 f8 09
+0022: 76 0b
+0024: 83 e8 31
+0027: 83 f8 05
+002a: 77 25
+002c: 83 c0 0a
+002f: c1 e0 04
+0032: 0f b6 4f 36
+0036: 83 e9 30
+0039: 83 f9 09
+003c: 76 0b
+003e: 83 e9 31
+0041: 83 f9 05
+0044: 77 0b
+0046: 83 c1 0a
+0049: 09 c8
+004b: 25 ff 00 00 00
+0050: c3
+0051: 48 c7 c0 ff ff ff ff
+0058: c3

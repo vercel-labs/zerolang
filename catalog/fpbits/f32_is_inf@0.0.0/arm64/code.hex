@@ -1,10 +1,10 @@
 ; fpbits-arm64/f32_is_inf (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = bits (u32) -> x0 = 1 if IEEE 754 binary32 bits represent +Inf or -Inf ((bits & 0x7fffffff) == 0x7f800000), else 0
-0000: 01 78 00 12  ; and w1, w0, #0x7fffffff
-0004: 02 f0 af 52  ; movz w2, #0x7f80, lsl #16
-0008: 3f 00 02 6b  ; cmp w1, w2
-000c: 61 00 00 54  ; b.ne ret0
-0010: 20 00 80 d2  ; movz x0, #1
-0014: c0 03 5f d6  ; ret
-0018: 00 00 80 d2  ; ret0: movz x0, #0
-001c: c0 03 5f d6  ; ret
+0000: 01 78 00 12
+0004: 02 f0 af 52
+0008: 3f 00 02 6b
+000c: 61 00 00 54
+0010: 20 00 80 d2
+0014: c0 03 5f d6
+0018: 00 00 80 d2
+001c: c0 03 5f d6

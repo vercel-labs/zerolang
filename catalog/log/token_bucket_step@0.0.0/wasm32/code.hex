@@ -14,8 +14,8 @@
 003f: 01                                                             ; 1 body
 0040: 36                                                             ; body size (54 bytes)
 0041: 01 01 7e                                                       ; local: avail (4) : i64
-0044: 20 01 42 00 53 04 40 42 7f 0f 0b                               ; if capacity <s 0 return -1
-004f: 20 00 20 02 7c 22 04                                           ; avail = tokens + refill
-0056: 20 00 54 20 04 20 01 56 72 04 40 20 01 21 04 0b                ; if avail <u tokens || avail >u capacity avail = capacity
-0066: 20 04 20 03 54 04 40 42 7f 0f 0b                               ; if avail <u cost return -1
-0071: 20 04 20 03 7d 0b                                              ; return avail - cost; end
+0044: 20 01 42 00 53 04 40 42 7f 0f 0b
+004f: 20 00 20 02 7c 22 04
+0056: 20 00 54 20 04 20 01 56 72 04 40 20 01 21 04 0b
+0066: 20 04 20 03 54 04 40 42 7f 0f 0b
+0071: 20 04 20 03 7d 0b

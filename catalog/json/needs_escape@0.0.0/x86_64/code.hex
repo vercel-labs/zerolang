@@ -1,13 +1,13 @@
 ; json/needs_escape (linux-x86_64, zerolang-leaf-v1)
 ; rdi = byte (0..255) -> rax = 1 if RFC 8259 string char must be escaped (<0x20, 0x22, 0x5C), else 0
-0000: 40 0f b6 c7    ; movzx eax, dil
-0004: 83 f8 20       ; cmp eax, 0x20
-0007: 72 0d          ; jb ret_one
-0009: 83 f8 22       ; cmp eax, 0x22
-000c: 74 08          ; je ret_one
-000e: 83 f8 5c       ; cmp eax, 0x5c
-0011: 74 03          ; je ret_one
-0013: 31 c0          ; xor eax, eax
-0015: c3             ; ret
-0016: b8 01 00 00 00 ; ret_one: mov eax, 1
-001b: c3             ; ret
+0000: 40 0f b6 c7
+0004: 83 f8 20
+0007: 72 0d
+0009: 83 f8 22
+000c: 74 08
+000e: 83 f8 5c
+0011: 74 03
+0013: 31 c0
+0015: c3
+0016: b8 01 00 00 00
+001b: c3

@@ -118,9 +118,9 @@
       "files": {
         "intent.md": "sha256:f2aecf32d900f93d2056e9cf24b2f9ca6d36262c9c80508470e3a3f1ea50a431",
         "tests/public.json": "sha256:837d81d46ed2229fb21fc2ab38ef84a3f14f1969b72224629385621c3758663b",
-        "x86_64/code.hex": "sha256:6c62ac2b397c2b7dfbd62641d122fe253bf919500f1f0ae1933f2ec724535f1b"
+        "x86_64/code.hex": "sha256:4c701933844dd0b5b7da1f13bd68e0b429d61d5841c5cd475c2b6bdf9165a320"
       },
-      "bundle_digest": "sha256:53002a2da58a21a684961166e04c61b1ad2de310190c446652a840ce7bbf5a72",
+      "bundle_digest": "sha256:b04881061d33e1b868adf797c841545819684a6fd6dacbd55816fa9956d4485c",
       "tests_digest": "sha256:13e9f04a799f99b377f70775a77fcb36304fe71bcf4afa6f7e23c17ee4bc795b"
     },
     "arm64": {
@@ -250,11 +250,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:b19e4b46d5ebdb5be6f43644b1a9f0945b1e04a37c65ac206260ab1f8e063387",
+        "arm64/code.hex": "sha256:f248043f50b9abc5707d73891058a385a3dfca444e1bb769ef65c14e5f5faaf1",
         "intent.md": "sha256:f2aecf32d900f93d2056e9cf24b2f9ca6d36262c9c80508470e3a3f1ea50a431",
         "tests/public.json": "sha256:837d81d46ed2229fb21fc2ab38ef84a3f14f1969b72224629385621c3758663b"
       },
-      "bundle_digest": "sha256:8c84c9f95e0dd97cbc4862774ad7a0c6a160f8191919dd85da335cb53b6ea358",
+      "bundle_digest": "sha256:897625273f884b228b51e631a7be999c875fc99b60a9bb3c7c297074292e6e11",
       "tests_digest": "sha256:13e9f04a799f99b377f70775a77fcb36304fe71bcf4afa6f7e23c17ee4bc795b"
     },
     "wasm32": {
@@ -308,12 +308,12 @@
       },
       "files": {
         "intent.md": "sha256:f2aecf32d900f93d2056e9cf24b2f9ca6d36262c9c80508470e3a3f1ea50a431",
-        "wasm32/code.hex": "sha256:e92decd766e339a39923841dbd16bd57ac2668fa1450d79b67d13fc1d3d4a785",
+        "wasm32/code.hex": "sha256:5cbccceaab209524295f3e657c0b6b9d9120301535cb7a0b7b94cbc073053a0e",
         "wasm32/proof.json": "sha256:3bed09d85f8dbd566dffe811c662424cd898425059ab5e903f397b07cf407993",
         "wasm32/spec.json": "sha256:41f1c42bccd557a7866dec517880546fa3dc3302425521d9ed5a0077da68d97d",
         "wasm32/tests/public.json": "sha256:31393de4b4c46047e8865e60b7e2d845bc1069b37a7676e1924e083311a5a329"
       },
-      "bundle_digest": "sha256:054614cac93aadc43185ff9d165a92b98d717cf2891ed9d87fe7363a33c33591",
+      "bundle_digest": "sha256:7e40e3a2f3247c8a65b8a06e53a3d578df631606283f959d401fe29549a6ed99",
       "tests_digest": "sha256:c5f022490d6ea13cdc51aa15321562a266f05cd86f5f1b89e946084281ff07b3",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint plane/cfg): filtered in {-1, 0..16}, OOB -> -1 + mem_unchanged_all, exact RFC 6386 Simple loop-filter witness (p1=p0=100, q0=q1=120 -> p0'=105, q0'=115, filtered=1), and loop termination; Normal 4-tap/6-tap MB filters and HEV masks are additionally verified by the concrete test suite."
     }

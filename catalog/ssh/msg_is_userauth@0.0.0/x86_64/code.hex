@@ -1,7 +1,7 @@
 ; ssh/msg_is_userauth (linux-x86_64, zerolang-leaf-v1)
 ; rdi = m (0..255) -> rax = 1 if 50 <= m <= 79, else 0
-0000: 8d 4f ce ; lea ecx, [rdi - 50]
-0003: 31 c0    ; xor eax, eax
-0005: 83 f9 1d ; cmp ecx, 29
-0008: 0f 96 c0 ; setbe al
-000b: c3       ; ret
+0000: 8d 4f ce
+0003: 31 c0
+0005: 83 f9 1d
+0008: 0f 96 c0
+000b: c3

@@ -1,14 +1,14 @@
 ; csv-arm64/quote_count (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = count of '"' (0x22) bytes in [buf, buf + len)
-0000: 02 00 80 d2 ; movz x2, #0
-0004: 03 00 80 d2 ; movz x3, #0
-0008: 7f 00 01 eb ; loop: cmp x3, x1
-000c: e2 00 00 54 ; b.hs done (0028)
-0010: 04 68 63 38 ; ldrb w4, [x0, x3]
-0014: 9f 88 00 71 ; cmp w4, #0x22
-0018: 41 00 00 54 ; b.ne next (0020)
-001c: 42 04 00 91 ; add x2, x2, #1
-0020: 63 04 00 91 ; next: add x3, x3, #1
-0024: f9 ff ff 17 ; b loop (0008)
-0028: e0 03 02 aa ; done: mov x0, x2
-002c: c0 03 5f d6 ; ret
+0000: 02 00 80 d2
+0004: 03 00 80 d2
+0008: 7f 00 01 eb
+000c: e2 00 00 54
+0010: 04 68 63 38
+0014: 9f 88 00 71
+0018: 41 00 00 54
+001c: 42 04 00 91
+0020: 63 04 00 91
+0024: f9 ff ff 17
+0028: e0 03 02 aa
+002c: c0 03 5f d6

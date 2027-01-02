@@ -125,11 +125,11 @@
       "files": {
         "intent.md": "sha256:83d4039a5780aea7079f78a636589f328e756322032315e1f05b0589e595f4a3",
         "tests/public.json": "sha256:7de94601e60d351a4a1b92a22116e29d20b0bec1a3f86b7d9dae777821f6bc89",
-        "x86_64/code.hex": "sha256:2ddecf46d4509c2b8be6cb72dae1a0cd93b39d9c105dd786359f8ee229a8d315",
+        "x86_64/code.hex": "sha256:9a4187e4bc4cf25c9870dd91655ce2fb5b6d170db85f8a9ea23586c3ebea6069",
         "x86_64/proof.json": "sha256:524e6b391ab011c042ba6dfafd36196d1d428e9698d19833490db057380399aa",
         "x86_64/spec.json": "sha256:018566416176040320086919bb37fff18c687508f8b9ebe3b7f765f526b2eec5"
       },
-      "bundle_digest": "sha256:b6a24c780d9cf0cd011ad8b512d9b29c7e46904f60adc7f470a521f2a75b4047",
+      "bundle_digest": "sha256:0a1f7d108ffe87211b2a60749d160b88af791d9c90a26fcdc0c6aaeec6d1d0fe",
       "tests_digest": "sha256:ae7f0049f4e673b432ecf1aaad709111b7157f04ec8f6a46a02193964f152cc2",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64, 26 VCs): frame_outside(out, 0, 32), rejection when len < 27 or magic != 'OggS' or version != 0 or htype > 7 or 27 + nseg > len, loop termination across lacing/CRC-32/granule loops, and on page_bytes != -1: 27 + nseg <= page_bytes <= len and out[31] == buf[13]. CRC-32 value match and remaining output fields are checked by the concrete test suite."
     },
@@ -267,13 +267,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:e84254c328ca4787c87e91a77aac0b1070fb903df8d9bcc4593bc5cfe9573086",
+        "arm64/code.hex": "sha256:a3b332e6acf3f9c20b32ba68443b215e577ee535f332f9d40ca31ba3ac320b50",
         "arm64/proof.json": "sha256:102dbc3660ca37138df96d7d21b2c4a2cb093ed766a2601f786c7f813f0e47b5",
         "arm64/spec.json": "sha256:285757537f39599fe9f299019b50c7695f8d16257fc7caacc3e03bd8883a0329",
         "intent.md": "sha256:83d4039a5780aea7079f78a636589f328e756322032315e1f05b0589e595f4a3",
         "tests/public.json": "sha256:7de94601e60d351a4a1b92a22116e29d20b0bec1a3f86b7d9dae777821f6bc89"
       },
-      "bundle_digest": "sha256:818e31da764778f39b64d760aa329486a6d79371ca7aceeb5c266b67c36df1a1",
+      "bundle_digest": "sha256:ab2b4dc54d80a8602078917a273082dcfa9c7ef0313831485be80ceeb28ff699",
       "tests_digest": "sha256:ae7f0049f4e673b432ecf1aaad709111b7157f04ec8f6a46a02193964f152cc2"
     },
     "wasm32": {
@@ -327,12 +327,12 @@
       },
       "files": {
         "intent.md": "sha256:83d4039a5780aea7079f78a636589f328e756322032315e1f05b0589e595f4a3",
-        "wasm32/code.hex": "sha256:717fbcedf8f68068058b33fad20d2d47e2de33671d5a8670342ef7f1707f6cf8",
+        "wasm32/code.hex": "sha256:201adee089d6758224fa811d69d6192b89aea0e7ed947d35f75fe0b3dd9bda45",
         "wasm32/proof.json": "sha256:dadbdcaff2e89482901ff8548a7305ee931b994973974aadfd74ae01f87a1d54",
         "wasm32/spec.json": "sha256:3111e0c87a74f18e4ecd692aba25a792c5d65c7b109c55db8d1628d3c6cbdf74",
         "wasm32/tests/public.json": "sha256:8ce7af1bebc52e3329f5c473ad1455f5de78091eeffaf4e12a604f8a4db63fb3"
       },
-      "bundle_digest": "sha256:658ae2c5727d3feb2fdc909dd38bc60073734994711a58e2cca60d34c5df5779",
+      "bundle_digest": "sha256:d033385d5fa3d9be4209b38699b352e05d48f1439ab89f4275f55e6d7088d722",
       "tests_digest": "sha256:073e37e28510312955d1186f8c19a0d1b0806e0338558687df16118caf8e9ca2",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, 21 VCs): mem_unchanged_all on -1, rejection on OOB or len not in 27..4096 or magic != 'OggS' or version != 0 or htype > 7 or 27 + nseg > len, loop termination across lacing/CRC-32 loops, and on page_bytes != -1: frame_outside(out, 0, 32), hlen <= page_bytes <= len, exact out u32 fields htype/nseg/hlen/blen, and for disjoint buffers out[4] == buf[14], out[8] == buf[18], and out[24..32] == buf[6..14]. CRC-32 value match and upper serial/seqno bytes are checked by the concrete test suite."
     }

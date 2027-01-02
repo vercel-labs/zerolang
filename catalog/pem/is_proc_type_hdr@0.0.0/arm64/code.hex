@@ -1,19 +1,19 @@
 ; pem-arm64/is_proc_type_hdr (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = 1 if len >= 10 and buf starts with "Proc-Type:", else 0
-0000: 3f 28 00 f1 ; cmp x1, #10
-0004: c3 01 00 54 ; b.lo ret0 (003c)
-0008: 02 00 40 f9 ; ldr x2, [x0]
-000c: 03 4a 8e d2 ; movz x3, #0x7250
-0010: e3 6d ac f2 ; movk x3, #0x636f, lsl #16
-0014: a3 85 ca f2 ; movk x3, #0x542d, lsl #32
-0018: 23 0f ee f2 ; movk x3, #0x7079, lsl #48
-001c: 5f 00 03 eb ; cmp x2, x3
-0020: e1 00 00 54 ; b.ne ret0 (003c)
-0024: 02 10 40 79 ; ldrh w2, [x0, #8]
-0028: a3 4c 87 52 ; movz w3, #0x3a65
-002c: 5f 00 03 6b ; cmp w2, w3
-0030: 61 00 00 54 ; b.ne ret0 (003c)
-0034: 20 00 80 d2 ; movz x0, #1
-0038: c0 03 5f d6 ; ret
-003c: 00 00 80 d2 ; ret0: movz x0, #0
-0040: c0 03 5f d6 ; ret
+0000: 3f 28 00 f1
+0004: c3 01 00 54
+0008: 02 00 40 f9
+000c: 03 4a 8e d2
+0010: e3 6d ac f2
+0014: a3 85 ca f2
+0018: 23 0f ee f2
+001c: 5f 00 03 eb
+0020: e1 00 00 54
+0024: 02 10 40 79
+0028: a3 4c 87 52
+002c: 5f 00 03 6b
+0030: 61 00 00 54
+0034: 20 00 80 d2
+0038: c0 03 5f d6
+003c: 00 00 80 d2
+0040: c0 03 5f d6

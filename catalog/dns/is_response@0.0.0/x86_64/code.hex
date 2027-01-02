@@ -1,6 +1,6 @@
 ; dns/is_response (linux-x86_64, zerolang-leaf-v1)
 ; rdi = flags (0..65535) -> rax = RFC 1035 §4.1.1 QR bit ((flags >> 15) & 1: 0=query, 1=response)
-0000: 89 f8    ; mov eax, edi
-0002: c1 e8 0f ; shr eax, 15
-0005: 83 e0 01 ; and eax, 1
-0008: c3       ; ret
+0000: 89 f8
+0002: c1 e8 0f
+0005: 83 e0 01
+0008: c3

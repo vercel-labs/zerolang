@@ -1,14 +1,14 @@
 ; rat/bigint_is_zero (linux-x86_64, zerolang-leaf-v1)
 ; rdi = a, rsi = len -> rax = 1 if all len bytes are 0x00, else 0
-0000: 31 c9          ; xor ecx, ecx
-0002: 48 39 f1       ; loop: cmp rcx, rsi
-0005: 73 0d          ; jae ret1
-0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-000b: 85 c0          ; test eax, eax
-000d: 75 0b          ; jnz ret0
-000f: 48 ff c1       ; inc rcx
-0012: eb ee          ; jmp loop
-0014: b8 01 00 00 00 ; ret1: mov eax, 1
-0019: c3             ; ret
-001a: 31 c0          ; ret0: xor eax, eax
-001c: c3             ; ret
+0000: 31 c9
+0002: 48 39 f1
+0005: 73 0d
+0007: 0f b6 04 0f
+000b: 85 c0
+000d: 75 0b
+000f: 48 ff c1
+0012: eb ee
+0014: b8 01 00 00 00
+0019: c3
+001a: 31 c0
+001c: c3

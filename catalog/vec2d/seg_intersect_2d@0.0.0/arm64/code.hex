@@ -1,68 +1,68 @@
-0000: 22 00 80 b9 ; ldrsw x2, [x1, #0]          ; ax0
-0004: 23 04 80 b9 ; ldrsw x3, [x1, #4]          ; ay0
-0008: 24 08 80 b9 ; ldrsw x4, [x1, #8]          ; ax1
-000c: 25 0c 80 b9 ; ldrsw x5, [x1, #12]         ; ay1
-0010: 26 10 80 b9 ; ldrsw x6, [x1, #16]         ; bx0
-0014: 27 14 80 b9 ; ldrsw x7, [x1, #20]         ; by0
-0018: 28 18 80 b9 ; ldrsw x8, [x1, #24]         ; bx1
-001c: 29 1c 80 b9 ; ldrsw x9, [x1, #28]         ; by1
-0020: 8a 00 02 cb ; sub x10, x4, x2             ; dax
-0024: ab 00 03 cb ; sub x11, x5, x3             ; day
-0028: 0c 01 06 cb ; sub x12, x8, x6             ; dbx
-002c: 2d 01 07 cb ; sub x13, x9, x7             ; dby
-0030: ce 00 02 cb ; sub x14, x6, x2             ; abx
-0034: ef 00 03 cb ; sub x15, x7, x3             ; aby
-0038: 50 7d 0d 9b ; mul x16, x10, x13           ; dax*dby
-003c: 70 c1 0c 9b ; msub x16, x11, x12, x16     ; x16 = d = dax*dby - day*dbx
-0040: d1 7d 0d 9b ; mul x17, x14, x13           ; abx*dby
-0044: f1 c5 0c 9b ; msub x17, x15, x12, x17     ; x17 = tn = abx*dby - aby*dbx
-0048: cc 7d 0b 9b ; mul x12, x14, x11           ; abx*day
-004c: ec b1 0a 9b ; msub x12, x15, x10, x12     ; x12 = un = abx*day - aby*dax
-0050: 50 02 00 b4 ; cbz x16, parallel           ; +18 insns -> 0x98
-0054: 2d 00 80 d2 ; movz x13, #1                ; sign = +1
-0058: 1f 02 00 f1 ; cmp x16, #0
-005c: aa 00 00 54 ; b.ge store_np               ; +5 insns -> 0x70
-0060: f0 03 10 cb ; neg x16, x16
-0064: f1 03 11 cb ; neg x17, x17
-0068: ec 03 0c cb ; neg x12, x12
-006c: 0d 00 80 92 ; movn x13, #0                ; sign = -1
-0070: 11 00 00 f9 ; store_np: str x17, [x0, #0] ; tn'
-0074: 10 04 00 f9 ; str x16, [x0, #8]           ; den
-0078: 0c 08 00 f9 ; str x12, [x0, #16]          ; un'
-007c: 0d 0c 00 f9 ; str x13, [x0, #24]          ; sign
-0080: 3f 02 10 eb ; cmp x17, x16                ; uint64(tn') <= den
-0084: 28 04 00 54 ; b.hi ret_zero               ; +33 insns -> 0x108
-0088: 9f 01 10 eb ; cmp x12, x16                ; uint64(un') <= den
-008c: e8 03 00 54 ; b.hi ret_zero               ; +31 insns -> 0x108
-0090: 20 00 80 d2 ; movz x0, #1
-0094: c0 03 5f d6 ; ret
-0098: 1f 00 00 f9 ; parallel: str xzr, [x0, #0]
-009c: 1f 04 00 f9 ; str xzr, [x0, #8]
-00a0: 1f 08 00 f9 ; str xzr, [x0, #16]
-00a4: 1f 0c 00 f9 ; str xzr, [x0, #24]
-00a8: 30 02 0c aa ; orr x16, x17, x12
-00ac: f0 02 00 b5 ; cbnz x16, ret_zero          ; +23 insns -> 0x108
-00b0: 5f 00 04 eb ; cmp x2, x4                  ; ax0 <=> ax1
-00b4: 4a b0 84 9a ; csel x10, x2, x4, lt        ; minAx
-00b8: 4b c0 84 9a ; csel x11, x2, x4, gt        ; maxAx
-00bc: df 00 08 eb ; cmp x6, x8                  ; bx0 <=> bx1
-00c0: cc b0 88 9a ; csel x12, x6, x8, lt        ; minBx
-00c4: cd c0 88 9a ; csel x13, x6, x8, gt        ; maxBx
-00c8: 5f 01 0d eb ; cmp x10, x13                ; minAx > maxBx?
-00cc: ec 01 00 54 ; b.gt ret_zero               ; +15 insns -> 0x108
-00d0: 9f 01 0b eb ; cmp x12, x11                ; minBx > maxAx?
-00d4: ac 01 00 54 ; b.gt ret_zero               ; +13 insns -> 0x108
-00d8: 7f 00 05 eb ; cmp x3, x5                  ; ay0 <=> ay1
-00dc: 6a b0 85 9a ; csel x10, x3, x5, lt        ; minAy
-00e0: 6b c0 85 9a ; csel x11, x3, x5, gt        ; maxAy
-00e4: ff 00 09 eb ; cmp x7, x9                  ; by0 <=> by1
-00e8: ec b0 89 9a ; csel x12, x7, x9, lt        ; minBy
-00ec: ed c0 89 9a ; csel x13, x7, x9, gt        ; maxBy
-00f0: 5f 01 0d eb ; cmp x10, x13                ; minAy > maxBy?
-00f4: ac 00 00 54 ; b.gt ret_zero               ; +5 insns -> 0x108
-00f8: 9f 01 0b eb ; cmp x12, x11                ; minBy > maxAy?
-00fc: 6c 00 00 54 ; b.gt ret_zero               ; +3 insns -> 0x108
-0100: 40 00 80 d2 ; movz x0, #2
-0104: c0 03 5f d6 ; ret
-0108: 00 00 80 d2 ; ret_zero: movz x0, #0
-010c: c0 03 5f d6 ; ret
+0000: 22 00 80 b9
+0004: 23 04 80 b9
+0008: 24 08 80 b9
+000c: 25 0c 80 b9
+0010: 26 10 80 b9
+0014: 27 14 80 b9
+0018: 28 18 80 b9
+001c: 29 1c 80 b9
+0020: 8a 00 02 cb
+0024: ab 00 03 cb
+0028: 0c 01 06 cb
+002c: 2d 01 07 cb
+0030: ce 00 02 cb
+0034: ef 00 03 cb
+0038: 50 7d 0d 9b
+003c: 70 c1 0c 9b
+0040: d1 7d 0d 9b
+0044: f1 c5 0c 9b
+0048: cc 7d 0b 9b
+004c: ec b1 0a 9b
+0050: 50 02 00 b4
+0054: 2d 00 80 d2
+0058: 1f 02 00 f1
+005c: aa 00 00 54
+0060: f0 03 10 cb
+0064: f1 03 11 cb
+0068: ec 03 0c cb
+006c: 0d 00 80 92
+0070: 11 00 00 f9
+0074: 10 04 00 f9
+0078: 0c 08 00 f9
+007c: 0d 0c 00 f9
+0080: 3f 02 10 eb
+0084: 28 04 00 54
+0088: 9f 01 10 eb
+008c: e8 03 00 54
+0090: 20 00 80 d2
+0094: c0 03 5f d6
+0098: 1f 00 00 f9
+009c: 1f 04 00 f9
+00a0: 1f 08 00 f9
+00a4: 1f 0c 00 f9
+00a8: 30 02 0c aa
+00ac: f0 02 00 b5
+00b0: 5f 00 04 eb
+00b4: 4a b0 84 9a
+00b8: 4b c0 84 9a
+00bc: df 00 08 eb
+00c0: cc b0 88 9a
+00c4: cd c0 88 9a
+00c8: 5f 01 0d eb
+00cc: ec 01 00 54
+00d0: 9f 01 0b eb
+00d4: ac 01 00 54
+00d8: 7f 00 05 eb
+00dc: 6a b0 85 9a
+00e0: 6b c0 85 9a
+00e4: ff 00 09 eb
+00e8: ec b0 89 9a
+00ec: ed c0 89 9a
+00f0: 5f 01 0d eb
+00f4: ac 00 00 54
+00f8: 9f 01 0b eb
+00fc: 6c 00 00 54
+0100: 40 00 80 d2
+0104: c0 03 5f d6
+0108: 00 00 80 d2
+010c: c0 03 5f d6

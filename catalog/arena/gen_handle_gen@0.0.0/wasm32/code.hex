@@ -13,4 +13,4 @@
 0037: 0a 09                                              ; code section
 0039: 01 07                                              ; 1 body, 7 bytes
 003b: 00                                                 ; 0 locals
-003c: 20 00 42 20 88 0b                                  ; return handle >>u 32
+003c: 20 00 42 20 88 0b

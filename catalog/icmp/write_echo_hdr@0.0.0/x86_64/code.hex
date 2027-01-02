@@ -1,30 +1,30 @@
 ; icmp/write_echo_hdr (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst, rsi = cap, rdx = type (0..255), rcx = id_seq (u32: (id<<16)|seq) -> rax = 8 if valid echo type & cap >= 8, else 0
-0000: 48 83 fe 08       ; cmp rsi, 8
-0004: 72 48             ; jb ret0
-0006: 85 d2             ; test edx, edx
-0008: 74 15             ; je ok
-000a: 83 fa 08          ; cmp edx, 8
-000d: 74 10             ; je ok
-000f: 81 fa 80 00 00 00 ; cmp edx, 128
-0015: 74 08             ; je ok
-0017: 81 fa 81 00 00 00 ; cmp edx, 129
-001d: 75 2f             ; jne ret0
-001f: 88 17             ; ok: mov byte ptr [rdi], dl
-0021: c6 47 01 00       ; mov byte ptr [rdi + 1], 0
-0025: c6 47 02 00       ; mov byte ptr [rdi + 2], 0
-0029: c6 47 03 00       ; mov byte ptr [rdi + 3], 0
-002d: 89 c8             ; mov eax, ecx
-002f: c1 e8 18          ; shr eax, 24
-0032: 88 47 04          ; mov byte ptr [rdi + 4], al
-0035: 89 c8             ; mov eax, ecx
-0037: c1 e8 10          ; shr eax, 16
-003a: 88 47 05          ; mov byte ptr [rdi + 5], al
-003d: 89 c8             ; mov eax, ecx
-003f: c1 e8 08          ; shr eax, 8
-0042: 88 47 06          ; mov byte ptr [rdi + 6], al
-0045: 88 4f 07          ; mov byte ptr [rdi + 7], cl
-0048: b8 08 00 00 00    ; mov eax, 8
-004d: c3                ; ret
-004e: 31 c0             ; ret0: xor eax, eax
-0050: c3                ; ret
+0000: 48 83 fe 08
+0004: 72 48
+0006: 85 d2
+0008: 74 15
+000a: 83 fa 08
+000d: 74 10
+000f: 81 fa 80 00 00 00
+0015: 74 08
+0017: 81 fa 81 00 00 00
+001d: 75 2f
+001f: 88 17
+0021: c6 47 01 00
+0025: c6 47 02 00
+0029: c6 47 03 00
+002d: 89 c8
+002f: c1 e8 18
+0032: 88 47 04
+0035: 89 c8
+0037: c1 e8 10
+003a: 88 47 05
+003d: 89 c8
+003f: c1 e8 08
+0042: 88 47 06
+0045: 88 4f 07
+0048: b8 08 00 00 00
+004d: c3
+004e: 31 c0
+0050: c3

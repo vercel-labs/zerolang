@@ -1,22 +1,22 @@
 ; fpbits/f32_classify (linux-x86_64, zerolang-leaf-v1)
 ; rdi = bits (u32) -> rax = IEEE 754 binary32 class: 0=Zero, 1=Subnormal, 2=Normal, 3=Infinite, 4=NaN
-0000: 31 d2          ; xor edx, edx
-0002: 89 f8          ; mov eax, edi
-0004: 25 ff ff ff 7f ; and eax, 0x7fffffff
-0009: 85 c0          ; test eax, eax
-000b: 74 14          ; je ret0
-000d: 3d 00 00 80 00 ; cmp eax, 0x00800000
-0012: 72 10          ; jb ret1
-0014: 3d 00 00 80 7f ; cmp eax, 0x7f800000
-0019: 72 0d          ; jb ret2
-001b: 74 0f          ; je ret3
-001d: 8d 42 04       ; lea eax, [rdx + 4]
-0020: c3             ; ret
-0021: 31 c0          ; ret0: xor eax, eax
-0023: c3             ; ret
-0024: 8d 42 01       ; ret1: lea eax, [rdx + 1]
-0027: c3             ; ret
-0028: 8d 42 02       ; ret2: lea eax, [rdx + 2]
-002b: c3             ; ret
-002c: 8d 42 03       ; ret3: lea eax, [rdx + 3]
-002f: c3             ; ret
+0000: 31 d2
+0002: 89 f8
+0004: 25 ff ff ff 7f
+0009: 85 c0
+000b: 74 14
+000d: 3d 00 00 80 00
+0012: 72 10
+0014: 3d 00 00 80 7f
+0019: 72 0d
+001b: 74 0f
+001d: 8d 42 04
+0020: c3
+0021: 31 c0
+0023: c3
+0024: 8d 42 01
+0027: c3
+0028: 8d 42 02
+002b: c3
+002c: 8d 42 03
+002f: c3

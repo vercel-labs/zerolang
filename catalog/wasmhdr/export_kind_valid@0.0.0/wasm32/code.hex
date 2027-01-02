@@ -14,4 +14,4 @@
 003c: 01                                                          ; 1 body
 003d: 07                                                          ; body size
 003e: 00                                                          ; 0 locals
-003f: 20 00 41 03 4d 0b                                           ; k <=u 3, end
+003f: 20 00 41 03 4d 0b

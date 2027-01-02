@@ -14,5 +14,5 @@
 003d: 01                                                             ; 1 body
 003e: 0f                                                             ; body size
 003f: 00                                                             ; 0 locals
-0040: 20 00 41 01 4b 04 40 41 7f 0f 0b                               ; if b0 >u 1 return -1
-004b: 20 00 0b                                                       ; return b0; end
+0040: 20 00 41 01 4b 04 40 41 7f 0f 0b
+004b: 20 00 0b

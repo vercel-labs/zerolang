@@ -1,45 +1,45 @@
 ; dns/qtype_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = qtype (0..65535) -> rax = 1=A, 2=NS, 3=CNAME, 4=SOA, 5=PTR, 6=MX, 7=TXT, 8=AAAA, 9=SRV, 10=ANY, else 0
-0000: 31 d2             ; xor edx, edx
-0002: 83 ff 01          ; cmp edi, 1
-0005: 74 33             ; je ret_1 (003a)
-0007: 83 ff 02          ; cmp edi, 2
-000a: 74 32             ; je ret_2 (003e)
-000c: 83 ff 05          ; cmp edi, 5
-000f: 74 31             ; je ret_3 (0042)
-0011: 83 ff 06          ; cmp edi, 6
-0014: 74 30             ; je ret_4 (0046)
-0016: 83 ff 0c          ; cmp edi, 12
-0019: 74 2f             ; je ret_5 (004a)
-001b: 83 ff 0f          ; cmp edi, 15
-001e: 74 2e             ; je ret_6 (004e)
-0020: 83 ff 10          ; cmp edi, 16
-0023: 74 2d             ; je ret_7 (0052)
-0025: 83 ff 1c          ; cmp edi, 28
-0028: 74 2c             ; je ret_8 (0056)
-002a: 83 ff 21          ; cmp edi, 33
-002d: 74 2b             ; je ret_9 (005a)
-002f: 81 ff ff 00 00 00 ; cmp edi, 255
-0035: 74 27             ; je ret_10 (005e)
-0037: 31 c0             ; xor eax, eax
-0039: c3                ; ret
-003a: 8d 42 01          ; ret_1: lea eax, [rdx + 1]
-003d: c3                ; ret
-003e: 8d 42 02          ; ret_2: lea eax, [rdx + 2]
-0041: c3                ; ret
-0042: 8d 42 03          ; ret_3: lea eax, [rdx + 3]
-0045: c3                ; ret
-0046: 8d 42 04          ; ret_4: lea eax, [rdx + 4]
-0049: c3                ; ret
-004a: 8d 42 05          ; ret_5: lea eax, [rdx + 5]
-004d: c3                ; ret
-004e: 8d 42 06          ; ret_6: lea eax, [rdx + 6]
-0051: c3                ; ret
-0052: 8d 42 07          ; ret_7: lea eax, [rdx + 7]
-0055: c3                ; ret
-0056: 8d 42 08          ; ret_8: lea eax, [rdx + 8]
-0059: c3                ; ret
-005a: 8d 42 09          ; ret_9: lea eax, [rdx + 9]
-005d: c3                ; ret
-005e: 8d 42 0a          ; ret_10: lea eax, [rdx + 10]
-0061: c3                ; ret
+0000: 31 d2
+0002: 83 ff 01
+0005: 74 33
+0007: 83 ff 02
+000a: 74 32
+000c: 83 ff 05
+000f: 74 31
+0011: 83 ff 06
+0014: 74 30
+0016: 83 ff 0c
+0019: 74 2f
+001b: 83 ff 0f
+001e: 74 2e
+0020: 83 ff 10
+0023: 74 2d
+0025: 83 ff 1c
+0028: 74 2c
+002a: 83 ff 21
+002d: 74 2b
+002f: 81 ff ff 00 00 00
+0035: 74 27
+0037: 31 c0
+0039: c3
+003a: 8d 42 01
+003d: c3
+003e: 8d 42 02
+0041: c3
+0042: 8d 42 03
+0045: c3
+0046: 8d 42 04
+0049: c3
+004a: 8d 42 05
+004d: c3
+004e: 8d 42 06
+0051: c3
+0052: 8d 42 07
+0055: c3
+0056: 8d 42 08
+0059: c3
+005a: 8d 42 09
+005d: c3
+005e: 8d 42 0a
+0061: c3

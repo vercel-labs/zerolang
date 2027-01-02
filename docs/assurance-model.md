@@ -81,15 +81,15 @@ Every `zerolang-proof-receipt-v2` carries an HMAC-sealed `assumption_ledger` par
 Every definition above is instantiated below against checked-in repository artifacts validated by `test/assurance-model-doc.test.ts`:
 
 1. **`catalog/crypto/ct_is_zero@0.0.0/x86_64`** (`linux-x86_64`, `zerolang-leaf-v1`, `self_verified`)
-   - `bundle_digest`: `sha256:2e4b1aaec353e19b89ec716b8e044de56a362239355763833cc1eddd8df9ac1e`
+   - `bundle_digest`: `sha256:ea9d873732dcb12f3dee6a990f2d9dea920af2115a61a57db16b15b17e69fb76`
    - `code_sha256`: `sha256:42cc45c1a1547713de0951d0b3035fe9bed09ded764cbb7feb752d6073ea9d67`
    - Instantiates `State_x86_64` with secret scalar input, `ct_timing` + `secret_erasure` axes, and `assumption_ledger` entries `speculation_unmodeled` (`model_exclusion`) and `cpu_timing_mode_unattested` (`hardware_timing`).
 2. **`catalog/core/memchr@0.0.0/x86_64`** (`linux-x86_64`, `zerolang-leaf-v1`, `self_verified`)
-   - `bundle_digest`: `sha256:32f8c9cfdba5a8ed95ff49ab993cea5a145898372da17466b507c2b464dde5d4`
+   - `bundle_digest`: `sha256:4d58bf91ed0a440fcdcaa328ea70de8466cae3b6f4d144b73488d6a083996977`
    - `code_sha256`: `sha256:9c9e403ef2c45e8f1fda3e06ca81944a683ab0c701aa7c769d6aa31fc2439fbf`
    - Instantiates `State_x86_64` bounded-loop memory scanning across `cf`, `spatial`, `temporal`, `syscalls`, and `functional` axes.
 3. **`catalog/wasm/is_leap_year@0.0.0/wasm32`** (`wasm32-core`, `zerolang-wasm32-leaf-v1`, `self_verified`)
-   - `bundle_digest`: `sha256:715fa07008555a2bf3b832b1ac96e7e7ce8234a71925afd3a0dbff187035217b`
+   - `bundle_digest`: `sha256:269fb022e63a8e8306243d230bf7914968583ac092a4f063b1bbe1ccfa986e02`
    - `code_sha256`: `sha256:51f400f088da0745ecf9c53bfc988e10a1e3af1ca8d468c4a3401e1c1428e48d`
    - Instantiates `State_wasm` with `assumption_ledger` entries `speculation_unmodeled` (`model_exclusion`) and `wasm_host_jit_unverified` (`platform`).
 4. **Whole-image ELF64 static PIE with CET envelope (`elf64-pie-cet`)**

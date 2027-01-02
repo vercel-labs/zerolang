@@ -1,20 +1,20 @@
 ; der/len_encode_size (linux-x86_64, zerolang-leaf-v1)
 ; rdi = n (0..4294967295) -> rax = canonical DER length encoding size (1..5)
-0000: 48 83 ff 7f          ; cmp rdi, 0x7f
-0004: 77 06                ; ja chk2
-0006: b8 01 00 00 00       ; mov eax, 1
-000b: c3                   ; ret
-000c: 48 81 ff ff 00 00 00 ; chk2: cmp rdi, 0xff
-0013: 77 06                ; ja chk3
-0015: b8 02 00 00 00       ; mov eax, 2
-001a: c3                   ; ret
-001b: 48 81 ff ff ff 00 00 ; chk3: cmp rdi, 0xffff
-0022: 77 06                ; ja chk4
-0024: b8 03 00 00 00       ; mov eax, 3
-0029: c3                   ; ret
-002a: 48 81 ff ff ff ff 00 ; chk4: cmp rdi, 0xffffff
-0031: 77 06                ; ja ret5
-0033: b8 04 00 00 00       ; mov eax, 4
-0038: c3                   ; ret
-0039: b8 05 00 00 00       ; ret5: mov eax, 5
-003e: c3                   ; ret
+0000: 48 83 ff 7f
+0004: 77 06
+0006: b8 01 00 00 00
+000b: c3
+000c: 48 81 ff ff 00 00 00
+0013: 77 06
+0015: b8 02 00 00 00
+001a: c3
+001b: 48 81 ff ff ff 00 00
+0022: 77 06
+0024: b8 03 00 00 00
+0029: c3
+002a: 48 81 ff ff ff ff 00
+0031: 77 06
+0033: b8 04 00 00 00
+0038: c3
+0039: b8 05 00 00 00
+003e: c3

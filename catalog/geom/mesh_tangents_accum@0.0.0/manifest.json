@@ -231,9 +231,9 @@
       "files": {
         "intent.md": "sha256:fdf28fc9839ab690a634768e1dd14f0cc2d4122c4c96aa04598bba24c46f72d0",
         "tests/public.json": "sha256:293fa12dc85efbd04a4712f0a99539c6557068ff38a757b28595d81c494db1cc",
-        "x86_64/code.hex": "sha256:5c2a60d1ad2b999c1fd909075d96ac8e73b976737bdc3677bcc9972de6bbb437"
+        "x86_64/code.hex": "sha256:8806830f2c30dbfa43d06991b391434df9c0194e243248e32e07e4f1d0736336"
       },
-      "bundle_digest": "sha256:8ba0bf6d7a3f6c7f46be65aa7e921b7a6aaecbcd56b0eea8327ae9fda2930db7",
+      "bundle_digest": "sha256:73bb0d2c05e37e351f3b8ae72272a1f9c8ac9f4557f7bcbb67e94220302cf75a",
       "tests_digest": "sha256:d965a24f98f0515cb255a08b05faf2948fb4e4926ac520a9eed4d4b5d9f849a3"
     },
     "arm64": {
@@ -493,11 +493,11 @@
       },
       "proof_notes": "- Oracle verification: matches scalar Lengyel tangent/bitangent accumulation (`max_err=1.19e-7` end-to-end with `mesh_tangents_ortho`) and fails closed on truncated or out-of-bounds index buffers. - Latency on Apple M1 (paired with `geom-arm64/mesh_tangents_ortho`, 65,536 vertices, 130,050 triangles, 40 randomized interleaved pairs, A/A calibration `1.0006×` CI95 `[0.9910, 1.0103]`): 1.15× faster than safe Rust (`rustc -C opt-level=3`, CI95 `[1.15, 1.15]`) and 1.46× faster than `clang -O3 -fno-math-errno` C (CI95 `[1.46, 1.46]`).",
       "files": {
-        "arm64/code.hex": "sha256:d510300efd91726f8d24f014700499f11bfee4d74c4cd50f3d101f04e220b287",
+        "arm64/code.hex": "sha256:a2a1b4f5e4c0a825a694324e89b15c2bcefee2fbba469d1de265f12e0096ac50",
         "intent.md": "sha256:fdf28fc9839ab690a634768e1dd14f0cc2d4122c4c96aa04598bba24c46f72d0",
         "tests/public.json": "sha256:293fa12dc85efbd04a4712f0a99539c6557068ff38a757b28595d81c494db1cc"
       },
-      "bundle_digest": "sha256:25912e63aff2ebd27a903cb49a62c39f94b2c1c98f97c7e2af533e662bc3dfa8",
+      "bundle_digest": "sha256:3322432e57ed52078e56563e4fa1169f414c4115c9f05ca6b0f5a53360b17350",
       "tests_digest": "sha256:d965a24f98f0515cb255a08b05faf2948fb4e4926ac520a9eed4d4b5d9f849a3"
     },
     "wasm32": {
@@ -566,10 +566,10 @@
       },
       "files": {
         "intent.md": "sha256:fdf28fc9839ab690a634768e1dd14f0cc2d4122c4c96aa04598bba24c46f72d0",
-        "wasm32/code.hex": "sha256:b5c577724e14f10d968ea1b6fd30354a81071d186c90d7025a271987ad5d0c91",
+        "wasm32/code.hex": "sha256:9ce37634e0fea439dc63221eff7191e828990899108f86ef168b67c78802d79c",
         "wasm32/tests/public.json": "sha256:f15d43f3376b9fa25698caf53a8fd081f6a6eaa4d9569f1097a8c42cc48a0949"
       },
-      "bundle_digest": "sha256:afd858186c46076e412dfc87d1913e7fb58fbd3a8dd9d1af8e8a4b9d13bdea84",
+      "bundle_digest": "sha256:7ba6a10ec5dba2d5bb0c86475bd9f49c59659659ce7b43ba16b4f3f20aa6f284",
       "tests_digest": "sha256:a68bce04c487768fefde69dbf17f5bc6a96cfadd0944827e11d4a56318d05a22"
     }
   }

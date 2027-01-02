@@ -1,14 +1,14 @@
 ; dns/is_nxdomain_resp (linux-x86_64, zerolang-leaf-v1)
 ; rdi = pkt, rsi = len -> rax = 1 if len >= 12, QR=1, RCODE=3 (NXDOMAIN), else 0
-0000: 48 83 fe 0c    ; cmp rsi, 12
-0004: 72 18          ; jb ret0 (001e)
-0006: f6 47 02 80    ; test byte ptr [rdi + 2], 0x80
-000a: 74 12          ; jz ret0 (001e)
-000c: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
-0010: 83 e0 0f       ; and eax, 0x0f
-0013: 83 f8 03       ; cmp eax, 3
-0016: 75 06          ; jne ret0 (001e)
-0018: b8 01 00 00 00 ; mov eax, 1
-001d: c3             ; ret
-001e: 31 c0          ; ret0: xor eax, eax
-0020: c3             ; ret
+0000: 48 83 fe 0c
+0004: 72 18
+0006: f6 47 02 80
+000a: 74 12
+000c: 0f b6 47 03
+0010: 83 e0 0f
+0013: 83 f8 03
+0016: 75 06
+0018: b8 01 00 00 00
+001d: c3
+001e: 31 c0
+0020: c3

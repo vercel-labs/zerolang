@@ -1,5 +1,5 @@
 ; icmp-arm64/v6_is_info (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = t (0..255) -> x0 = 1 if RFC 4443 §2.1 ICMPv6 Informational message (128..255), else 0
-0000: 00 fc 47 d3 ; lsr x0, x0, #7
-0004: 00 00 40 92 ; and x0, x0, #1
-0008: c0 03 5f d6 ; ret
+0000: 00 fc 47 d3
+0004: 00 00 40 92
+0008: c0 03 5f d6

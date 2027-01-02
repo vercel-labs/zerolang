@@ -1,20 +1,20 @@
 ; mqtt/rem_len_encoded_size (linux-x86_64, zerolang-leaf-v1)
 ; rdi = val (u32) -> rax = minimal MQTT v5.0 §1.5.5 Variable Byte Integer length (1..4), or 0 if val > 268435455
-0000: 81 ff 80 00 00 00 ; cmp edi, 0x80
-0006: 72 1b             ; jb ret1
-0008: 81 ff 00 40 00 00 ; cmp edi, 0x4000
-000e: 72 19             ; jb ret2
-0010: 81 ff 00 00 20 00 ; cmp edi, 0x200000
-0016: 72 17             ; jb ret3
-0018: 81 ff 00 00 00 10 ; cmp edi, 0x10000000
-001e: 72 15             ; jb ret4
-0020: 31 c0             ; xor eax, eax
-0022: c3                ; ret
-0023: b8 01 00 00 00    ; ret1: mov eax, 1
-0028: c3                ; ret
-0029: b8 02 00 00 00    ; ret2: mov eax, 2
-002e: c3                ; ret
-002f: b8 03 00 00 00    ; ret3: mov eax, 3
-0034: c3                ; ret
-0035: b8 04 00 00 00    ; ret4: mov eax, 4
-003a: c3                ; ret
+0000: 81 ff 80 00 00 00
+0006: 72 1b
+0008: 81 ff 00 40 00 00
+000e: 72 19
+0010: 81 ff 00 00 20 00
+0016: 72 17
+0018: 81 ff 00 00 00 10
+001e: 72 15
+0020: 31 c0
+0022: c3
+0023: b8 01 00 00 00
+0028: c3
+0029: b8 02 00 00 00
+002e: c3
+002f: b8 03 00 00 00
+0034: c3
+0035: b8 04 00 00 00
+003a: c3

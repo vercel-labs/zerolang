@@ -1,34 +1,34 @@
 ; tls/sig_scheme_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = scheme (0..65535) -> rax = 1:ECDSA, 2:RSA-PSS-RSAE, 3:RSA-PSS-PSS, 4:EdDSA, 5:RSA-PKCS1, 0:other
-0000: 8d 87 fc f7 ff ff ; lea eax, [rdi - 0x0804]
-0006: 83 f8 02          ; cmp eax, 2
-0009: 77 06             ; ja chk_ed
-000b: b8 02 00 00 00    ; mov eax, 2
-0010: c3                ; ret
-0011: 8d 87 f9 f7 ff ff ; chk_ed: lea eax, [rdi - 0x0807]
-0017: 83 f8 01          ; cmp eax, 1
-001a: 77 06             ; ja chk_pss
-001c: b8 04 00 00 00    ; mov eax, 4
-0021: c3                ; ret
-0022: 8d 87 f7 f7 ff ff ; chk_pss: lea eax, [rdi - 0x0809]
-0028: 83 f8 02          ; cmp eax, 2
-002b: 77 06             ; ja chk_hi
-002d: b8 03 00 00 00    ; mov eax, 3
-0032: c3                ; ret
-0033: 89 f8             ; chk_hi: mov eax, edi
-0035: c1 e8 08          ; shr eax, 8
-0038: 83 e8 04          ; sub eax, 4
-003b: 83 f8 02          ; cmp eax, 2
-003e: 77 1d             ; ja ret0
-0040: 89 f8             ; mov eax, edi
-0042: 25 ff 00 00 00    ; and eax, 0xff
-0047: 83 f8 03          ; cmp eax, 3
-004a: 75 06             ; jne chk_pk1
-004c: b8 01 00 00 00    ; mov eax, 1
-0051: c3                ; ret
-0052: 83 f8 01          ; chk_pk1: cmp eax, 1
-0055: 75 06             ; jne ret0
-0057: b8 05 00 00 00    ; mov eax, 5
-005c: c3                ; ret
-005d: 31 c0             ; ret0: xor eax, eax
-005f: c3                ; ret
+0000: 8d 87 fc f7 ff ff
+0006: 83 f8 02
+0009: 77 06
+000b: b8 02 00 00 00
+0010: c3
+0011: 8d 87 f9 f7 ff ff
+0017: 83 f8 01
+001a: 77 06
+001c: b8 04 00 00 00
+0021: c3
+0022: 8d 87 f7 f7 ff ff
+0028: 83 f8 02
+002b: 77 06
+002d: b8 03 00 00 00
+0032: c3
+0033: 89 f8
+0035: c1 e8 08
+0038: 83 e8 04
+003b: 83 f8 02
+003e: 77 1d
+0040: 89 f8
+0042: 25 ff 00 00 00
+0047: 83 f8 03
+004a: 75 06
+004c: b8 01 00 00 00
+0051: c3
+0052: 83 f8 01
+0055: 75 06
+0057: b8 05 00 00 00
+005c: c3
+005d: 31 c0
+005f: c3

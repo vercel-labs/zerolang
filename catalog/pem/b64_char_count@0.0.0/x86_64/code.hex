@@ -1,28 +1,28 @@
 ; pem/b64_char_count (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = count of Base64 bytes ([A-Za-z0-9+/=]) in [buf, buf + len)
-0000: 31 c0       ; xor eax, eax
-0002: 31 c9       ; xor ecx, ecx
-0004: 48 39 f1    ; loop: cmp rcx, rsi
-0007: 73 36       ; jae done (003f)
-0009: 0f b6 14 0f ; movzx edx, byte ptr [rdi + rcx]
-000d: 41 89 d0    ; mov r8d, edx
-0010: 41 83 c8 20 ; or r8d, 0x20
-0014: 41 83 e8 61 ; sub r8d, 0x61
-0018: 41 83 f8 19 ; cmp r8d, 25
-001c: 76 19       ; jbe inc_cnt (0037)
-001e: 44 8d 42 d0 ; lea r8d, [rdx - 0x30]
-0022: 41 83 f8 09 ; cmp r8d, 9
-0026: 76 0f       ; jbe inc_cnt (0037)
-0028: 80 fa 2b    ; cmp dl, 0x2b
-002b: 74 0a       ; je inc_cnt (0037)
-002d: 80 fa 2f    ; cmp dl, 0x2f
-0030: 74 05       ; je inc_cnt (0037)
-0032: 80 fa 3d    ; cmp dl, 0x3d
-0035: 75 03       ; jne next (003a)
-0037: 48 ff c0    ; inc_cnt: inc rax
-003a: 48 ff c1    ; next: inc rcx
-003d: eb c5       ; jmp loop (0004)
-003f: 48 39 f0    ; done: cmp rax, rsi
-0042: 76 03       ; jbe ok (0047)
-0044: 48 89 f0    ; mov rax, rsi
-0047: c3          ; ok: ret
+0000: 31 c0
+0002: 31 c9
+0004: 48 39 f1
+0007: 73 36
+0009: 0f b6 14 0f
+000d: 41 89 d0
+0010: 41 83 c8 20
+0014: 41 83 e8 61
+0018: 41 83 f8 19
+001c: 76 19
+001e: 44 8d 42 d0
+0022: 41 83 f8 09
+0026: 76 0f
+0028: 80 fa 2b
+002b: 74 0a
+002d: 80 fa 2f
+0030: 74 05
+0032: 80 fa 3d
+0035: 75 03
+0037: 48 ff c0
+003a: 48 ff c1
+003d: eb c5
+003f: 48 39 f0
+0042: 76 03
+0044: 48 89 f0
+0047: c3

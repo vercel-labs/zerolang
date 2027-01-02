@@ -1,55 +1,55 @@
 ; x86_64 SysV leaf: phys/curl_noise2d_q8(rdi=x, rsi=y, rdx=scale_shift, rcx=seed) -> rax
 ; Straight-line 124-byte pure zerolang-leaf-v1 (<= 128 B)
-0000: 41 89 ca                ; mov r10d, ecx (seed)
-0003: 89 d1                   ; mov ecx, edx (scale_shift)
-0005: d3 ef                   ; shr edi, cl (gx)
-0007: d3 ee                   ; shr esi, cl (gy)
+0000: 41 89 ca
+0003: 89 d1
+0005: d3 ef
+0007: d3 ee
 ; base = (gx*31 + gy*127) + seed -> r10d
-0009: 6b c7 1f                ; imul eax, edi, 31
-000c: 6b ce 7f                ; imul ecx, esi, 127
-000f: 01 c8                   ; add eax, ecx
-0011: 44 01 d0                ; add eax, r10d
-0014: 41 89 c2                ; mov r10d, eax (base)
+0009: 6b c7 1f
+000c: 6b ce 7f
+000f: 01 c8
+0011: 44 01 d0
+0014: 41 89 c2
 ; p_yp = mix(base + 127) -> esi
-0017: 41 8d 42 7f             ; lea eax, [r10 + 127]
-001b: 89 c1                   ; mov ecx, eax
-001d: c1 e9 07                ; shr ecx, 7
-0020: 89 c2                   ; mov edx, eax
-0022: c1 ea 03                ; shr edx, 3
-0025: 31 c8                   ; xor eax, ecx
-0027: 01 d0                   ; add eax, edx
-0029: 0f b6 f0                ; movzx esi, al (p_yp)
+0017: 41 8d 42 7f
+001b: 89 c1
+001d: c1 e9 07
+0020: 89 c2
+0022: c1 ea 03
+0025: 31 c8
+0027: 01 d0
+0029: 0f b6 f0
 ; vx = p_yp - mix(base - 127) -> esi
-002c: 41 8d 42 81             ; lea eax, [r10 - 127]
-0030: 89 c1                   ; mov ecx, eax
-0032: c1 e9 07                ; shr ecx, 7
-0035: 89 c2                   ; mov edx, eax
-0037: c1 ea 03                ; shr edx, 3
-003a: 31 c8                   ; xor eax, ecx
-003c: 01 d0                   ; add eax, edx
-003e: 0f b6 c0                ; movzx eax, al (p_ym)
-0041: 29 c6                   ; sub esi, eax (vx)
+002c: 41 8d 42 81
+0030: 89 c1
+0032: c1 e9 07
+0035: 89 c2
+0037: c1 ea 03
+003a: 31 c8
+003c: 01 d0
+003e: 0f b6 c0
+0041: 29 c6
 ; p_xm = mix(base - 31) -> edi
-0043: 41 8d 42 e1             ; lea eax, [r10 - 31]
-0047: 89 c1                   ; mov ecx, eax
-0049: c1 e9 07                ; shr ecx, 7
-004c: 89 c2                   ; mov edx, eax
-004e: c1 ea 03                ; shr edx, 3
-0051: 31 c8                   ; xor eax, ecx
-0053: 01 d0                   ; add eax, edx
-0055: 0f b6 f8                ; movzx edi, al (p_xm)
+0043: 41 8d 42 e1
+0047: 89 c1
+0049: c1 e9 07
+004c: 89 c2
+004e: c1 ea 03
+0051: 31 c8
+0053: 01 d0
+0055: 0f b6 f8
 ; vy = p_xm - mix(base + 31) -> edi
-0058: 41 8d 42 1f             ; lea eax, [r10 + 31]
-005c: 89 c1                   ; mov ecx, eax
-005e: c1 e9 07                ; shr ecx, 7
-0061: 89 c2                   ; mov edx, eax
-0063: c1 ea 03                ; shr edx, 3
-0066: 31 c8                   ; xor eax, ecx
-0068: 01 d0                   ; add eax, edx
-006a: 0f b6 c0                ; movzx eax, al (p_xp)
-006d: 29 c7                   ; sub edi, eax (vy)
+0058: 41 8d 42 1f
+005c: 89 c1
+005e: c1 e9 07
+0061: 89 c2
+0063: c1 ea 03
+0066: 31 c8
+0068: 01 d0
+006a: 0f b6 c0
+006d: 29 c7
 ; Pack (vx & 0xffff) | ((vy & 0xffff) << 16) -> eax
-006f: 0f b7 c6                ; movzx eax, si
-0072: c1 e7 10                ; shl edi, 16
-0075: 09 f8                   ; or eax, edi
-0077: c3                      ; ret
+006f: 0f b7 c6
+0072: c1 e7 10
+0075: 09 f8
+0077: c3

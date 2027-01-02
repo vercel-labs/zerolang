@@ -146,10 +146,10 @@
       "files": {
         "intent.md": "sha256:93b11b6b8068f9d39234f1a34ce25f5092c64a8040521104cf3e17c24ad1b93f",
         "tests/public.json": "sha256:2f7333700b2a98892292f716be7505234c48be0b9a157941c46d77cffc83b609",
-        "x86_64/code.hex": "sha256:09f050ac0f46a5c2a81a8306375e5c94c2b77b81d3b3269255912a494ff5e7b1",
+        "x86_64/code.hex": "sha256:616fab4870aa7e0debc24cda733430dddd47d7f86e583f0f37f5e1618ddc9fc9",
         "x86_64/spec.json": "sha256:868d4f69240510915f5deeb1a73571530110789d2ba617b5a9ab49e674e7524b"
       },
-      "bundle_digest": "sha256:1ab6cb49ee17ce863abe1e86e040a0c65e482c6def445c1e1ab489f79021f580",
+      "bundle_digest": "sha256:18fd110d106d17c8b81ed579457f3b6550ea188362a46439b2cc3906379be3c0",
       "tests_digest": "sha256:5ed413d757a35226f4c680eeba27cff9e7b61ea09957cc09ee20409676a42bf2"
     },
     "arm64": {
@@ -323,12 +323,12 @@
       },
       "proof_notes": "Proved live in Z3 5.4.1 (straight-line 128-bit NEON kernel, stack_bytes=0): bit-exact 16-byte lane output and frame_outside safety matching arm64/spec.json across all inputs (including in-place aliasing).",
       "files": {
-        "arm64/code.hex": "sha256:60a33ac2eff30f09a3b83ada974510d5c02d371ba51f95a04b3c16dd66f75e99",
+        "arm64/code.hex": "sha256:ca57d9507a096953a48206bdb10bc4cf23f57d1c5cee25da1438ff2610fc96fc",
         "arm64/spec.json": "sha256:868d4f69240510915f5deeb1a73571530110789d2ba617b5a9ab49e674e7524b",
         "intent.md": "sha256:93b11b6b8068f9d39234f1a34ce25f5092c64a8040521104cf3e17c24ad1b93f",
         "tests/public.json": "sha256:2f7333700b2a98892292f716be7505234c48be0b9a157941c46d77cffc83b609"
       },
-      "bundle_digest": "sha256:6257e488e23306c46780734ccc1a774644f0e2d68a2b21ce2c2d122ef2777f83",
+      "bundle_digest": "sha256:4af1b2528f7b48ca4d4abdb8b77774a95bda9fc7c4d33ec5d2a48313270ee728",
       "tests_digest": "sha256:5ed413d757a35226f4c680eeba27cff9e7b61ea09957cc09ee20409676a42bf2"
     },
     "wasm32": {
@@ -382,11 +382,11 @@
       "proof_notes": "Proved live in Z3 5.4.1 (straight-line Wasm SIMD128 kernel): bit-exact 16-byte lane output, bounds guards, and frame_outside safety matching wasm32/spec.json across all inputs (including in-place aliasing).",
       "files": {
         "intent.md": "sha256:93b11b6b8068f9d39234f1a34ce25f5092c64a8040521104cf3e17c24ad1b93f",
-        "wasm32/code.hex": "sha256:acf40ea3fc565afa75b4fd151466c0e3c353593c53eca6dbb76bc9c1eeef1a38",
+        "wasm32/code.hex": "sha256:07e592eb2852b8f46a47ea2c2bb1ef71dc0d9555a5404d3c5488ec1783b487cd",
         "wasm32/spec.json": "sha256:ea6ebcd99ef9ff4f31fd05f31518f8955ba7371219495b4944b035489b3bb54e",
         "wasm32/tests/public.json": "sha256:8e4403dfd87b2275ea02978db3d2117bf5cab71b12cc528e42b740f0065501ff"
       },
-      "bundle_digest": "sha256:d746cb66f04a6593b3862346b754b993568cef9dccf51a441d23316208c156a1",
+      "bundle_digest": "sha256:d88145469d13aa20ddbc0251d72fe304a7deab7a8644d5109969073d46656e25",
       "tests_digest": "sha256:c3b83fdc5c64f3651b14b335787535dfc9a7d5f865b6c950969959196e59a423"
     }
   }

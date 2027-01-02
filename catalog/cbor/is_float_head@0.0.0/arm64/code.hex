@@ -1,16 +1,16 @@
 ; cbor-arm64/is_float_head (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = ib (0..255) -> x0 = float width in bytes (2=f16, 4=f32, 8=f64), else 0
-0000: 1f e4 03 f1 ; cmp x0, #0xf9
-0004: e0 00 00 54 ; b.eq ret2
-0008: 1f e8 03 f1 ; cmp x0, #0xfa
-000c: e0 00 00 54 ; b.eq ret4
-0010: 1f ec 03 f1 ; cmp x0, #0xfb
-0014: e0 00 00 54 ; b.eq ret8
-0018: 00 00 80 d2 ; mov x0, #0
-001c: c0 03 5f d6 ; ret
-0020: 40 00 80 d2 ; ret2: mov x0, #2
-0024: c0 03 5f d6 ; ret
-0028: 80 00 80 d2 ; ret4: mov x0, #4
-002c: c0 03 5f d6 ; ret
-0030: 00 01 80 d2 ; ret8: mov x0, #8
-0034: c0 03 5f d6 ; ret
+0000: 1f e4 03 f1
+0004: e0 00 00 54
+0008: 1f e8 03 f1
+000c: e0 00 00 54
+0010: 1f ec 03 f1
+0014: e0 00 00 54
+0018: 00 00 80 d2
+001c: c0 03 5f d6
+0020: 40 00 80 d2
+0024: c0 03 5f d6
+0028: 80 00 80 d2
+002c: c0 03 5f d6
+0030: 00 01 80 d2
+0034: c0 03 5f d6

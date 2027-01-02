@@ -14,9 +14,9 @@
 003a: 01                                                    ; 1 body
 003b: 22                                                    ; body size (34 bytes)
 003c: 00                                                    ; 0 locals
-003d: 20 00 41 ff ff c3 00 4d                               ; cp <=u 0x10ffff
-0045: 20 00 41 d0 fb 03 6b 41 1f 4d                         ; (cp - 0xfdd0) <=u 31
-004f: 20 00 41 fe ff 03 71 41 fe ff 03 46                   ; (cp & 0xfffe) == 0xfffe
-005b: 72                                                    ; i32.or
-005c: 71                                                    ; i32.and
-005d: 0b                                                    ; end
+003d: 20 00 41 ff ff c3 00 4d
+0045: 20 00 41 d0 fb 03 6b 41 1f 4d
+004f: 20 00 41 fe ff 03 71 41 fe ff 03 46
+005b: 72
+005c: 71
+005d: 0b

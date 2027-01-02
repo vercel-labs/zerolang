@@ -1,6 +1,6 @@
 ; ntp/short_to_us (linux-x86_64, zerolang-leaf-v1)
 ; rdi = raw (u32, RFC 5905 §6 16.16 NTP Short Format) -> rax = ((u64)raw * 1_000_000) >> 16
-0000: b8 40 42 0f 00 ; mov eax, 0x000f4240
-0005: 48 0f af c7    ; imul rax, rdi
-0009: 48 c1 e8 10    ; shr rax, 16
-000d: c3             ; ret
+0000: b8 40 42 0f 00
+0005: 48 0f af c7
+0009: 48 c1 e8 10
+000d: c3

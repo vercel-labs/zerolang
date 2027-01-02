@@ -1,47 +1,47 @@
 ; toml/local_date_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if YYYY-MM-DD (month 01..12, day 01..31), else 0
-0000: 48 83 fe 0a    ; cmp rsi, 10
-0004: 75 74          ; jne fail
-0006: 80 7f 04 2d    ; cmp byte ptr [rdi + 4], 0x2d
-000a: 75 6e          ; jne fail
-000c: 80 7f 07 2d    ; cmp byte ptr [rdi + 7], 0x2d
-0010: 75 68          ; jne fail
-0012: 31 c9          ; xor ecx, ecx
-0014: 48 83 f9 04    ; y_loop: cmp rcx, 4
-0018: 73 10          ; jae chk_m
-001a: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-001e: 83 e8 30       ; sub eax, 0x30
-0021: 3c 09          ; cmp al, 9
-0023: 77 55          ; ja fail
-0025: 48 ff c1       ; inc rcx
-0028: eb ea          ; jmp y_loop
-002a: 0f b6 47 05    ; chk_m: movzx eax, byte ptr [rdi + 5]
-002e: 83 e8 30       ; sub eax, 0x30
-0031: 3c 09          ; cmp al, 9
-0033: 77 45          ; ja fail
-0035: 0f b6 57 06    ; movzx edx, byte ptr [rdi + 6]
-0039: 83 ea 30       ; sub edx, 0x30
-003c: 80 fa 09       ; cmp dl, 9
-003f: 77 39          ; ja fail
-0041: 6b c0 0a       ; imul eax, eax, 10
-0044: 01 d0          ; add eax, edx
-0046: 48 ff c8       ; dec rax
-0049: 48 83 f8 0b    ; cmp rax, 11
-004d: 77 2b          ; ja fail
-004f: 0f b6 47 08    ; movzx eax, byte ptr [rdi + 8]
-0053: 83 e8 30       ; sub eax, 0x30
-0056: 3c 09          ; cmp al, 9
-0058: 77 20          ; ja fail
-005a: 0f b6 57 09    ; movzx edx, byte ptr [rdi + 9]
-005e: 83 ea 30       ; sub edx, 0x30
-0061: 80 fa 09       ; cmp dl, 9
-0064: 77 14          ; ja fail
-0066: 6b c0 0a       ; imul eax, eax, 10
-0069: 01 d0          ; add eax, edx
-006b: 48 ff c8       ; dec rax
-006e: 48 83 f8 1e    ; cmp rax, 30
-0072: 77 06          ; ja fail
-0074: b8 01 00 00 00 ; mov eax, 1
-0079: c3             ; ret
-007a: 31 c0          ; fail: xor eax, eax
-007c: c3             ; ret
+0000: 48 83 fe 0a
+0004: 75 74
+0006: 80 7f 04 2d
+000a: 75 6e
+000c: 80 7f 07 2d
+0010: 75 68
+0012: 31 c9
+0014: 48 83 f9 04
+0018: 73 10
+001a: 0f b6 04 0f
+001e: 83 e8 30
+0021: 3c 09
+0023: 77 55
+0025: 48 ff c1
+0028: eb ea
+002a: 0f b6 47 05
+002e: 83 e8 30
+0031: 3c 09
+0033: 77 45
+0035: 0f b6 57 06
+0039: 83 ea 30
+003c: 80 fa 09
+003f: 77 39
+0041: 6b c0 0a
+0044: 01 d0
+0046: 48 ff c8
+0049: 48 83 f8 0b
+004d: 77 2b
+004f: 0f b6 47 08
+0053: 83 e8 30
+0056: 3c 09
+0058: 77 20
+005a: 0f b6 57 09
+005e: 83 ea 30
+0061: 80 fa 09
+0064: 77 14
+0066: 6b c0 0a
+0069: 01 d0
+006b: 48 ff c8
+006e: 48 83 f8 1e
+0072: 77 06
+0074: b8 01 00 00 00
+0079: c3
+007a: 31 c0
+007c: c3

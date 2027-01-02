@@ -1,19 +1,19 @@
-0000: 48 63 ff              ; movsxd rdi, edi          ; p0
-0003: 48 63 f6              ; movsxd rsi, esi          ; p1
-0006: 48 63 d2              ; movsxd rdx, edx          ; p2
-0009: 89 c9                 ; mov ecx, ecx             ; t = zext(t_q14)
-000b: b8 00 40 00 00        ; mov eax, 16384           ; 1.0 in Q14
-0010: 48 29 c8              ; sub rax, rcx             ; u = 16384 - t
-0013: 49 89 c0              ; mov r8, rax              ; r8 = u
-0016: 4c 0f af c0           ; imul r8, rax             ; r8 = u*u
-001a: 4c 0f af c7           ; imul r8, rdi             ; r8 = u*u*p0
-001e: 48 0f af c1           ; imul rax, rcx            ; rax = u*t
-0022: 48 01 c0              ; add rax, rax             ; rax = 2*u*t
-0025: 48 0f af c6           ; imul rax, rsi            ; rax = 2*u*t*p1
-0029: 4c 01 c0              ; add rax, r8              ; rax = u*u*p0 + 2*u*t*p1
-002c: 48 0f af c9           ; imul rcx, rcx            ; rcx = t*t
-0030: 48 0f af ca           ; imul rcx, rdx            ; rcx = t*t*p2
-0034: 48 01 c8              ; add rax, rcx             ; sum
-0037: 48 05 00 00 00 08     ; add rax, 0x08000000      ; + 2^27 rounding
-003d: 48 c1 f8 1c           ; sar rax, 28              ; >> 28
-0041: c3                    ; ret
+0000: 48 63 ff
+0003: 48 63 f6
+0006: 48 63 d2
+0009: 89 c9
+000b: b8 00 40 00 00
+0010: 48 29 c8
+0013: 49 89 c0
+0016: 4c 0f af c0
+001a: 4c 0f af c7
+001e: 48 0f af c1
+0022: 48 01 c0
+0025: 48 0f af c6
+0029: 4c 01 c0
+002c: 48 0f af c9
+0030: 48 0f af ca
+0034: 48 01 c8
+0037: 48 05 00 00 00 08
+003d: 48 c1 f8 1c
+0041: c3

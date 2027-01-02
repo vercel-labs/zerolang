@@ -1,59 +1,59 @@
-0000: f3 0f 10 06                      ; movss xmm0,DWORD PTR [rsi]
-0004: f3 0f 10 4e 04                   ; movss xmm1,DWORD PTR [rsi+0x4]
-0009: f3 0f 10 56 08                   ; movss xmm2,DWORD PTR [rsi+0x8]
-000e: f3 0f 10 5e 0c                   ; movss xmm3,DWORD PTR [rsi+0xc]
-0013: f3 0f 10 22                      ; movss xmm4,DWORD PTR [rdx]
-0017: f3 0f 10 6a 04                   ; movss xmm5,DWORD PTR [rdx+0x4]
-001c: f3 0f 10 72 08                   ; movss xmm6,DWORD PTR [rdx+0x8]
-0021: b8 00 00 00 40                   ; mov eax,0x40000000
-0026: 66 0f 6e f8                      ; movd xmm7,eax
-002a: 44 0f 28 c1                      ; movaps xmm8,xmm1
-002e: f3 44 0f 59 c6                   ; mulss xmm8,xmm6
-0033: 44 0f 28 da                      ; movaps xmm11,xmm2
-0037: f3 44 0f 59 dd                   ; mulss xmm11,xmm5
-003c: f3 45 0f 5c c3                   ; subss xmm8,xmm11
-0041: f3 44 0f 59 c7                   ; mulss xmm8,xmm7
-0046: 44 0f 28 ca                      ; movaps xmm9,xmm2
-004a: f3 44 0f 59 cc                   ; mulss xmm9,xmm4
-004f: 44 0f 28 d8                      ; movaps xmm11,xmm0
-0053: f3 44 0f 59 de                   ; mulss xmm11,xmm6
-0058: f3 45 0f 5c cb                   ; subss xmm9,xmm11
-005d: f3 44 0f 59 cf                   ; mulss xmm9,xmm7
-0062: 44 0f 28 d0                      ; movaps xmm10,xmm0
-0066: f3 44 0f 59 d5                   ; mulss xmm10,xmm5
-006b: 44 0f 28 d9                      ; movaps xmm11,xmm1
-006f: f3 44 0f 59 dc                   ; mulss xmm11,xmm4
-0074: f3 45 0f 5c d3                   ; subss xmm10,xmm11
-0079: f3 44 0f 59 d7                   ; mulss xmm10,xmm7
-007e: 44 0f 28 db                      ; movaps xmm11,xmm3
-0082: f3 45 0f 59 d8                   ; mulss xmm11,xmm8
-0087: f3 44 0f 58 dc                   ; addss xmm11,xmm4
-008c: 44 0f 28 e1                      ; movaps xmm12,xmm1
-0090: f3 45 0f 59 e2                   ; mulss xmm12,xmm10
-0095: 0f 28 fa                         ; movaps xmm7,xmm2
-0098: f3 41 0f 59 f9                   ; mulss xmm7,xmm9
-009d: f3 44 0f 5c e7                   ; subss xmm12,xmm7
-00a2: f3 45 0f 58 dc                   ; addss xmm11,xmm12
-00a7: f3 44 0f 11 1f                   ; movss DWORD PTR [rdi],xmm11
-00ac: 44 0f 28 db                      ; movaps xmm11,xmm3
-00b0: f3 45 0f 59 d9                   ; mulss xmm11,xmm9
-00b5: f3 44 0f 58 dd                   ; addss xmm11,xmm5
-00ba: 44 0f 28 e2                      ; movaps xmm12,xmm2
-00be: f3 45 0f 59 e0                   ; mulss xmm12,xmm8
-00c3: 0f 28 f8                         ; movaps xmm7,xmm0
-00c6: f3 41 0f 59 fa                   ; mulss xmm7,xmm10
-00cb: f3 44 0f 5c e7                   ; subss xmm12,xmm7
-00d0: f3 45 0f 58 dc                   ; addss xmm11,xmm12
-00d5: f3 44 0f 11 5f 04                ; movss DWORD PTR [rdi+0x4],xmm11
-00db: 44 0f 28 db                      ; movaps xmm11,xmm3
-00df: f3 45 0f 59 da                   ; mulss xmm11,xmm10
-00e4: f3 44 0f 58 de                   ; addss xmm11,xmm6
-00e9: 44 0f 28 e0                      ; movaps xmm12,xmm0
-00ed: f3 45 0f 59 e1                   ; mulss xmm12,xmm9
-00f2: 0f 28 f9                         ; movaps xmm7,xmm1
-00f5: f3 41 0f 59 f8                   ; mulss xmm7,xmm8
-00fa: f3 44 0f 5c e7                   ; subss xmm12,xmm7
-00ff: f3 45 0f 58 dc                   ; addss xmm11,xmm12
-0104: f3 44 0f 11 5f 08                ; movss DWORD PTR [rdi+0x8],xmm11
-010a: 48 89 f8                         ; mov rax,rdi
-010d: c3                               ; ret
+0000: f3 0f 10 06
+0004: f3 0f 10 4e 04
+0009: f3 0f 10 56 08
+000e: f3 0f 10 5e 0c
+0013: f3 0f 10 22
+0017: f3 0f 10 6a 04
+001c: f3 0f 10 72 08
+0021: b8 00 00 00 40
+0026: 66 0f 6e f8
+002a: 44 0f 28 c1
+002e: f3 44 0f 59 c6
+0033: 44 0f 28 da
+0037: f3 44 0f 59 dd
+003c: f3 45 0f 5c c3
+0041: f3 44 0f 59 c7
+0046: 44 0f 28 ca
+004a: f3 44 0f 59 cc
+004f: 44 0f 28 d8
+0053: f3 44 0f 59 de
+0058: f3 45 0f 5c cb
+005d: f3 44 0f 59 cf
+0062: 44 0f 28 d0
+0066: f3 44 0f 59 d5
+006b: 44 0f 28 d9
+006f: f3 44 0f 59 dc
+0074: f3 45 0f 5c d3
+0079: f3 44 0f 59 d7
+007e: 44 0f 28 db
+0082: f3 45 0f 59 d8
+0087: f3 44 0f 58 dc
+008c: 44 0f 28 e1
+0090: f3 45 0f 59 e2
+0095: 0f 28 fa
+0098: f3 41 0f 59 f9
+009d: f3 44 0f 5c e7
+00a2: f3 45 0f 58 dc
+00a7: f3 44 0f 11 1f
+00ac: 44 0f 28 db
+00b0: f3 45 0f 59 d9
+00b5: f3 44 0f 58 dd
+00ba: 44 0f 28 e2
+00be: f3 45 0f 59 e0
+00c3: 0f 28 f8
+00c6: f3 41 0f 59 fa
+00cb: f3 44 0f 5c e7
+00d0: f3 45 0f 58 dc
+00d5: f3 44 0f 11 5f 04
+00db: 44 0f 28 db
+00df: f3 45 0f 59 da
+00e4: f3 44 0f 58 de
+00e9: 44 0f 28 e0
+00ed: f3 45 0f 59 e1
+00f2: 0f 28 f9
+00f5: f3 41 0f 59 f8
+00fa: f3 44 0f 5c e7
+00ff: f3 45 0f 58 dc
+0104: f3 44 0f 11 5f 08
+010a: 48 89 f8
+010d: c3

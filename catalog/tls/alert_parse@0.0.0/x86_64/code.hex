@@ -1,16 +1,16 @@
 ; tls/alert_parse (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = (buf[0]<<8)|buf[1] if len>=2 and buf[0] in {1,2}, else -1
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 1a          ; jb fail
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 8d 48 ff       ; lea ecx, [rax - 1]
-000c: 83 f9 01       ; cmp ecx, 1
-000f: 77 0f          ; ja fail
-0011: c1 e0 08       ; shl eax, 8
-0014: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
-0018: 09 c8          ; or eax, ecx
-001a: 25 ff 03 00 00 ; and eax, 0x3ff
-001f: c3             ; ret
-0020: 31 c0          ; fail: xor eax, eax
-0022: 48 ff c8       ; dec rax
-0025: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 1a
+0006: 0f b6 07
+0009: 8d 48 ff
+000c: 83 f9 01
+000f: 77 0f
+0011: c1 e0 08
+0014: 0f b6 4f 01
+0018: 09 c8
+001a: 25 ff 03 00 00
+001f: c3
+0020: 31 c0
+0022: 48 ff c8
+0025: c3

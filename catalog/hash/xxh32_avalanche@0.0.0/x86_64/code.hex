@@ -1,17 +1,17 @@
 ; hash/xxh32_avalanche (linux-x86_64, zerolang-leaf-v1)
 ; rdi = h (u32) -> rax = xxHash32 avalanche mix (u32 zero-extended)
-0000: 89 f8          ; mov eax, edi
-0002: 89 c1          ; mov ecx, eax
-0004: c1 e9 0f       ; shr ecx, 15
-0007: 31 c8          ; xor eax, ecx
-0009: ba 77 ca eb 85 ; mov edx, 0x85ebca77
-000e: 0f af c2       ; imul eax, edx
-0011: 89 c1          ; mov ecx, eax
-0013: c1 e9 0d       ; shr ecx, 13
-0016: 31 c8          ; xor eax, ecx
-0018: ba 3d ae b2 c2 ; mov edx, 0xc2b2ae3d
-001d: 0f af c2       ; imul eax, edx
-0020: 89 c1          ; mov ecx, eax
-0022: c1 e9 10       ; shr ecx, 16
-0025: 31 c8          ; xor eax, ecx
-0027: c3             ; ret
+0000: 89 f8
+0002: 89 c1
+0004: c1 e9 0f
+0007: 31 c8
+0009: ba 77 ca eb 85
+000e: 0f af c2
+0011: 89 c1
+0013: c1 e9 0d
+0016: 31 c8
+0018: ba 3d ae b2 c2
+001d: 0f af c2
+0020: 89 c1
+0022: c1 e9 10
+0025: 31 c8
+0027: c3

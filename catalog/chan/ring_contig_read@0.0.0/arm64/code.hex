@@ -1,20 +1,20 @@
 ; chan-arm64/ring_contig_read (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = head, x1 = tail, x2 = cap (u32) -> x0 = min(used, cap - (head & (cap - 1))) if valid pow2 cap <= 2^30, else -1
-0000: 02 02 00 b4 ; cbz x2, fail
-0004: 03 00 a8 d2 ; movz x3, #0x4000, lsl #16
-0008: 5f 00 03 eb ; cmp x2, x3
-000c: a8 01 00 54 ; b.hi fail
-0010: 44 04 00 d1 ; sub x4, x2, #1
-0014: 5f 00 04 ea ; tst x2, x4
-0018: 41 01 00 54 ; b.ne fail
-001c: 25 00 00 4b ; sub w5, w1, w0
-0020: bf 00 02 eb ; cmp x5, x2
-0024: e8 00 00 54 ; b.hi fail
-0028: 00 00 04 8a ; and x0, x0, x4
-002c: 42 00 00 cb ; sub x2, x2, x0
-0030: bf 00 02 eb ; cmp x5, x2
-0034: a0 30 82 9a ; csel x0, x5, x2, lo
-0038: 00 78 40 92 ; and x0, x0, #0x7fffffff
-003c: c0 03 5f d6 ; ret
-0040: 00 00 80 92 ; fail: movn x0, #0
-0044: c0 03 5f d6 ; ret
+0000: 02 02 00 b4
+0004: 03 00 a8 d2
+0008: 5f 00 03 eb
+000c: a8 01 00 54
+0010: 44 04 00 d1
+0014: 5f 00 04 ea
+0018: 41 01 00 54
+001c: 25 00 00 4b
+0020: bf 00 02 eb
+0024: e8 00 00 54
+0028: 00 00 04 8a
+002c: 42 00 00 cb
+0030: bf 00 02 eb
+0034: a0 30 82 9a
+0038: 00 78 40 92
+003c: c0 03 5f d6
+0040: 00 00 80 92
+0044: c0 03 5f d6

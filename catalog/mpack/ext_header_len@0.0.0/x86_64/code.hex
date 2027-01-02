@@ -1,22 +1,22 @@
 ; mpack/ext_header_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b (0..255) -> rax = ext header byte length (2 for fixext, 3 for ext8, 4 for ext16, 6 for ext32, else 0)
-0000: 89 f8             ; mov eax, edi
-0002: 3c c7             ; cmp al, 0xc7
-0004: 74 16             ; je ret3
-0006: 3c c8             ; cmp al, 0xc8
-0008: 74 18             ; je ret4
-000a: 3c c9             ; cmp al, 0xc9
-000c: 74 1a             ; je ret6
-000e: 8d 87 2c ff ff ff ; lea eax, [rdi - 0xd4]
-0014: 83 f8 04          ; cmp eax, 4
-0017: 76 15             ; jbe ret2
-0019: 31 c0             ; xor eax, eax
-001b: c3                ; ret
-001c: b8 03 00 00 00    ; ret3: mov eax, 3
-0021: c3                ; ret
-0022: b8 04 00 00 00    ; ret4: mov eax, 4
-0027: c3                ; ret
-0028: b8 06 00 00 00    ; ret6: mov eax, 6
-002d: c3                ; ret
-002e: b8 02 00 00 00    ; ret2: mov eax, 2
-0033: c3                ; ret
+0000: 89 f8
+0002: 3c c7
+0004: 74 16
+0006: 3c c8
+0008: 74 18
+000a: 3c c9
+000c: 74 1a
+000e: 8d 87 2c ff ff ff
+0014: 83 f8 04
+0017: 76 15
+0019: 31 c0
+001b: c3
+001c: b8 03 00 00 00
+0021: c3
+0022: b8 04 00 00 00
+0027: c3
+0028: b8 06 00 00 00
+002d: c3
+002e: b8 02 00 00 00
+0033: c3

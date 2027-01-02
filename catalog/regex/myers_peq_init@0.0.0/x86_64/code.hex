@@ -1,27 +1,27 @@
 ; regex/myers_peq_init (linux-x86_64, zerolang-leaf-v1)
 ; rdi = pat (span rsi), rsi = pat_len (1..64), rdx = peq_out (2048 B, align 8) -> rax = 0 | -1
-0000: 48 85 f6             ; test rsi, rsi
-0003: 74 40                ; jz fail (0x45)
-0005: 48 83 fe 40          ; cmp rsi, 64
-0009: 77 3a                ; ja fail (0x45)
-000b: 31 c0                ; xor eax, eax
-000d: 45 31 c0             ; xor r8d, r8d
-0010: 49 81 f8 00 01 00 00 ; zero_loop: cmp r8, 256
-0017: 73 09                ; jae init_pat (0x22)
-0019: 4a 89 04 c2          ; mov qword ptr [rdx + r8*8], rax
-001d: 49 ff c0             ; inc r8
-0020: eb ee                ; jmp zero_loop (0x10)
-0022: 45 31 c0             ; init_pat: xor r8d, r8d
-0025: 49 39 f0             ; pat_loop: cmp r8, rsi
-0028: 73 1a                ; jae done (0x44)
-002a: 46 0f b6 14 07       ; movzx r10d, byte ptr [rdi + r8]
-002f: 41 b9 01 00 00 00    ; mov r9d, 1
-0035: 44 89 c1             ; mov ecx, r8d
-0038: 49 d3 e1             ; shl r9, cl
-003b: 4e 09 0c d2          ; or qword ptr [rdx + r10*8], r9
-003f: 49 ff c0             ; inc r8
-0042: eb e1                ; jmp pat_loop (0x25)
-0044: c3                   ; done: ret
-0045: 31 c0                ; fail: xor eax, eax
-0047: 48 ff c8             ; dec rax
-004a: c3                   ; ret
+0000: 48 85 f6
+0003: 74 40
+0005: 48 83 fe 40
+0009: 77 3a
+000b: 31 c0
+000d: 45 31 c0
+0010: 49 81 f8 00 01 00 00
+0017: 73 09
+0019: 4a 89 04 c2
+001d: 49 ff c0
+0020: eb ee
+0022: 45 31 c0
+0025: 49 39 f0
+0028: 73 1a
+002a: 46 0f b6 14 07
+002f: 41 b9 01 00 00 00
+0035: 44 89 c1
+0038: 49 d3 e1
+003b: 4e 09 0c d2
+003f: 49 ff c0
+0042: eb e1
+0044: c3
+0045: 31 c0
+0047: 48 ff c8
+004a: c3

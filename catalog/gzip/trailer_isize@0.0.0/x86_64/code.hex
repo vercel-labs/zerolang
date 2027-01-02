@@ -1,9 +1,9 @@
 ; gzip/trailer_isize (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = u32 LE ISIZE at buf[len - 4 .. len) if len >= 18, else 0
-0000: 48 83 fe 12 ; cmp rsi, 18
-0004: 72 08       ; jb ret0
-0006: 48 8d 4e fc ; lea rcx, [rsi - 4]
-000a: 8b 04 0f    ; mov eax, dword ptr [rdi + rcx]
-000d: c3          ; ret
-000e: 31 c0       ; ret0: xor eax, eax
-0010: c3          ; ret
+0000: 48 83 fe 12
+0004: 72 08
+0006: 48 8d 4e fc
+000a: 8b 04 0f
+000d: c3
+000e: 31 c0
+0010: c3

@@ -1,2 +1,2 @@
-0000: e0 03 00 2a          ; mov w0, w0            ; zero-extend lower 32 bits
-0004: c0 03 5f d6          ; ret
+0000: e0 03 00 2a
+0004: c0 03 5f d6

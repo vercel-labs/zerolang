@@ -188,11 +188,11 @@
       "files": {
         "intent.md": "sha256:c703e9e8deebaf8be2b2a7ed6aff5a6e7022e8df47c9eab37e83a5e57580f2b3",
         "tests/public.json": "sha256:12d5233f26f94ca47805a192d1cac782312e8add11a40ccf1bae88fecdd1c355",
-        "x86_64/code.hex": "sha256:a811f25c5c73158cf49fe17c182e35296868f7c993164a125f55fc0f51ff68bb",
+        "x86_64/code.hex": "sha256:be0e0da58ad40418ada4f5d56c5074a69f8c3b9b0a1485cd23b28d35d17ab060",
         "x86_64/proof.json": "sha256:f62b9dcb81dbc38a41070222e4cf51bb22b41cc6d70d6d936fd90355c8e1d78c",
         "x86_64/spec.json": "sha256:cfa1c9b83bef23b6c8c8a1219b9f360a4d633059e52286dc9a23b9c9d797d1b3"
       },
-      "bundle_digest": "sha256:ec3ff81415bc018e8bea619171adc21b842e04c5d2515d5aa45af9258107b0ee",
+      "bundle_digest": "sha256:75ddc83ddbc5a44e392b70d201dbab6e2e13d30795883535bf90a3adbfaf3d2f",
       "tests_digest": "sha256:c78f21ef43b8f3f891c0ebb93f2ea853bc3d542873b9994c16fb65f6564cee77"
     },
     "arm64": {
@@ -408,13 +408,13 @@
       },
       "proof_notes": "Proved live in Z3 5.4.1 (FPCR RNE, stack_bytes=0): frame_outside(out, 0, 8*n_pairs), n_pairs=0 preservation, and exact RoPE pairwise rotation at 0, pi/2, pi, and pi/4.",
       "files": {
-        "arm64/code.hex": "sha256:8b72767ba674701d28c907c7a6648b903685f6c52dd066809060f55217371f5b",
+        "arm64/code.hex": "sha256:5c11c97ee4b1d975c8bb55808fb8bc3ab31a7aa74ca0818021f9749350a77ee0",
         "arm64/proof.json": "sha256:3827b719b6cacd294ff0c20929f84c375476ba1fc8cbf9ff9cda0934f32a8786",
         "arm64/spec.json": "sha256:7d01d54f07e1e15e905da57b5bcf3e12e9d84a5d761300eb5a880c74a83edad0",
         "intent.md": "sha256:c703e9e8deebaf8be2b2a7ed6aff5a6e7022e8df47c9eab37e83a5e57580f2b3",
         "tests/public.json": "sha256:12d5233f26f94ca47805a192d1cac782312e8add11a40ccf1bae88fecdd1c355"
       },
-      "bundle_digest": "sha256:84112292a504ca09514f20dd0b2e854a9e6b348e0bf16ebb6ec068fe732ccb1c",
+      "bundle_digest": "sha256:e4c36b59e06e5d492465e17ab8cd997d629307d4d1db1834913d947d50560eb6",
       "tests_digest": "sha256:c78f21ef43b8f3f891c0ebb93f2ea853bc3d542873b9994c16fb65f6564cee77"
     },
     "wasm32": {
@@ -473,12 +473,12 @@
       "proof_notes": "Proved live in Z3 5.4.1 (wasm-canonical RNE): frame_outside(out, 0, 8*n_pairs), n_pairs=0 preservation, and exact RoPE pairwise rotation at 0, pi/2, pi, and pi/4.",
       "files": {
         "intent.md": "sha256:c703e9e8deebaf8be2b2a7ed6aff5a6e7022e8df47c9eab37e83a5e57580f2b3",
-        "wasm32/code.hex": "sha256:16ce439abc22869d1d711178f57fb64069b6be37d79092815462ee52839661f3",
+        "wasm32/code.hex": "sha256:fb328de033878c0745e24846431483837d2250aaf34f14c43b1606502ccc71b9",
         "wasm32/proof.json": "sha256:743acbd3f7363ad282e273b7d176249a6cc74f05b4cdfff611ae83daf6b40dde",
         "wasm32/spec.json": "sha256:268d028c428879ad1af241b8b7e242f44ca22e2739ec9fe61abf77d5bf1d8494",
         "wasm32/tests/public.json": "sha256:69cadc3bd48e83359908ceeaf10fbf2d0a5a557a4c280d44aab1c0a10e696e4f"
       },
-      "bundle_digest": "sha256:53c92d8ffdeb331e7112bc10adc3dc56c36a2139a1f3fddd11feb48bfaaf4a5f",
+      "bundle_digest": "sha256:97e59cccc017fdcaf2ef060254ba0a9a683cf4cf452821c09761fe711d80c2af",
       "tests_digest": "sha256:35ecf01be981f9f8b580d9870b82da744fed13e8003766e30425ced25ea38dc8"
     }
   }

@@ -1,195 +1,194 @@
 ; font-arm64/woff1_table_to_sfnt (linux-aarch64, zerolang-func-arm64-v2)
 ; x0=sfnt_out, x1=sfnt_cap, x2=table_src, x3=src_len, x4=meta(u32[8]) -> x0=end_off or -1
-0000: 85 04 40 b9  ; ldr w5, [x4, #4]        ; num_tables
-0004: a5 16 00 34  ; cbz w5, fail
-0008: bf 00 04 f1  ; cmp x5, #256
-000c: 68 16 00 54  ; b.hi fail
-0010: 86 08 40 b9  ; ldr w6, [x4, #8]        ; table_idx
-0014: df 00 05 eb  ; cmp x6, x5
-0018: 02 16 00 54  ; b.hs fail
-001c: 89 1c 40 b9  ; ldr w9, [x4, #28]       ; total_sfnt_size
-0020: 3f 01 01 eb  ; cmp x9, x1
-0024: a8 15 00 54  ; b.hi fail
-0028: 3f 05 00 72  ; tst w9, #3
-002c: 61 15 00 54  ; b.ne fail
-0030: ea 13 05 8b  ; add x10, xzr, x5, lsl #4
-0034: 4a 31 00 91  ; add x10, x10, #12       ; min_sfnt
-0038: 3f 01 0a eb  ; cmp x9, x10
-003c: e3 14 00 54  ; b.lo fail
-0040: 88 18 40 b9  ; ldr w8, [x4, #24]       ; orig_length
-0044: 1f 01 03 eb  ; cmp x8, x3
-0048: 81 14 00 54  ; b.ne fail
-004c: 87 14 40 b9  ; ldr w7, [x4, #20]       ; sfnt_offset
-0050: ff 04 00 72  ; tst w7, #3
-0054: 21 14 00 54  ; b.ne fail
-0058: ff 00 0a eb  ; cmp x7, x10
-005c: e3 13 00 54  ; b.lo fail
-0060: ff 00 09 eb  ; cmp x7, x9
-0064: a8 13 00 54  ; b.hi fail
-0068: 0b 0d 00 91  ; add x11, x8, #3
-006c: 6b f5 7e 92  ; and x11, x11, #-4
-0070: eb 00 0b 8b  ; add x11, x7, x11        ; end_off
-0074: 7f 01 09 eb  ; cmp x11, x9
-0078: 08 13 00 54  ; b.hi fail
+0000: 85 04 40 b9
+0004: a5 16 00 34
+0008: bf 00 04 f1
+000c: 68 16 00 54
+0010: 86 08 40 b9
+0014: df 00 05 eb
+0018: 02 16 00 54
+001c: 89 1c 40 b9
+0020: 3f 01 01 eb
+0024: a8 15 00 54
+0028: 3f 05 00 72
+002c: 61 15 00 54
+0030: ea 13 05 8b
+0034: 4a 31 00 91
+0038: 3f 01 0a eb
+003c: e3 14 00 54
+0040: 88 18 40 b9
+0044: 1f 01 03 eb
+0048: 81 14 00 54
+004c: 87 14 40 b9
+0050: ff 04 00 72
+0054: 21 14 00 54
+0058: ff 00 0a eb
+005c: e3 13 00 54
+0060: ff 00 09 eb
+0064: a8 13 00 54
+0068: 0b 0d 00 91
+006c: 6b f5 7e 92
+0070: eb 00 0b 8b
+0074: 7f 01 09 eb
+0078: 08 13 00 54
 ; compute entrySelector (x12), searchRange (x13), rangeShift (x14) straight-line
-007c: 0c 00 80 d2  ; movz x12, #0
-0080: ef 03 05 aa  ; mov x15, x5
-0084: ff 01 04 f1  ; cmp x15, #256
-0088: 63 00 00 54  ; b.lo sel_lt256
-008c: 0c 01 80 d2  ; movz x12, #8
-0090: 0c 00 00 14  ; b sel_done
-0094: ff 41 00 f1  ; sel_lt256: cmp x15, #16
-0098: 63 00 00 54  ; b.lo sel_lt16
-009c: 8c 11 00 91  ; add x12, x12, #4
-00a0: ef fd 44 d3  ; lsr x15, x15, #4
-00a4: ff 11 00 f1  ; sel_lt16: cmp x15, #4
-00a8: 63 00 00 54  ; b.lo sel_lt4
-00ac: 8c 09 00 91  ; add x12, x12, #2
-00b0: ef fd 42 d3  ; lsr x15, x15, #2
-00b4: ff 09 00 f1  ; sel_lt4: cmp x15, #2
-00b8: 43 00 00 54  ; b.lo sel_done
-00bc: 8c 05 00 91  ; add x12, x12, #1
-00c0: 0d 02 80 d2  ; sel_done: movz x13, #16
-00c4: ad 21 cc 9a  ; lslv x13, x13, x12      ; searchRange
-00c8: ee 13 05 8b  ; add x14, xzr, x5, lsl #4
-00cc: ce 01 0d cb  ; sub x14, x14, x13       ; rangeShift
+007c: 0c 00 80 d2
+0080: ef 03 05 aa
+0084: ff 01 04 f1
+0088: 63 00 00 54
+008c: 0c 01 80 d2
+0090: 0c 00 00 14
+0094: ff 41 00 f1
+0098: 63 00 00 54
+009c: 8c 11 00 91
+00a0: ef fd 44 d3
+00a4: ff 11 00 f1
+00a8: 63 00 00 54
+00ac: 8c 09 00 91
+00b0: ef fd 42 d3
+00b4: ff 09 00 f1
+00b8: 43 00 00 54
+00bc: 8c 05 00 91
+00c0: 0d 02 80 d2
+00c4: ad 21 cc 9a
+00c8: ee 13 05 8b
+00cc: ce 01 0d cb
 ; write 12-byte BE SFNT header at [x0+0..11]
-00d0: 3f 30 00 f1  ; cmp x1, #12
-00d4: 23 10 00 54  ; b.lo fail
-00d8: 8f 00 40 b9  ; ldr w15, [x4, #0]       ; flavor
-00dc: ef 09 c0 5a  ; rev w15, w15
-00e0: 0f 00 00 b9  ; str w15, [x0, #0]
-00e4: af 04 c0 5a  ; rev16 w15, w5
-00e8: 0f 08 00 79  ; strh w15, [x0, #4]      ; numTables
-00ec: af 05 c0 5a  ; rev16 w15, w13
-00f0: 0f 0c 00 79  ; strh w15, [x0, #6]      ; searchRange
-00f4: 8f 05 c0 5a  ; rev16 w15, w12
-00f8: 0f 10 00 79  ; strh w15, [x0, #8]      ; entrySelector
-00fc: cf 05 c0 5a  ; rev16 w15, w14
-0100: 0f 14 00 79  ; strh w15, [x0, #10]     ; rangeShift
+00d0: 3f 30 00 f1
+00d4: 23 10 00 54
+00d8: 8f 00 40 b9
+00dc: ef 09 c0 5a
+00e0: 0f 00 00 b9
+00e4: af 04 c0 5a
+00e8: 0f 08 00 79
+00ec: af 05 c0 5a
+00f0: 0f 0c 00 79
+00f4: 8f 05 c0 5a
+00f8: 0f 10 00 79
+00fc: cf 05 c0 5a
+0100: 0f 14 00 79
 ; write 16-byte BE TableRecord at x12 = 12 + table_idx * 16
-0104: cc ec 7c d3  ; lsl x12, x6, #4
-0108: 8c 31 00 91  ; add x12, x12, #12
+0104: cc ec 7c d3
+0108: 8c 31 00 91
 ; word 0: tag
-010c: 8f 0c 40 b9  ; ldr w15, [x4, #12]
-0110: ef 09 c0 5a  ; rev w15, w15
-0114: 9f 01 01 eb  ; cmp x12, x1
-0118: 02 0e 00 54  ; b.hs fail
-011c: 0f 68 2c 38  ; strb w15, [x0, x12]
-0120: 8c 05 00 91  ; add x12, x12, #1
-0124: ef 7d 08 53  ; lsr w15, w15, #8
-0128: 9f 01 01 eb  ; cmp x12, x1
-012c: 62 0d 00 54  ; b.hs fail
-0130: 0f 68 2c 38  ; strb w15, [x0, x12]
-0134: 8c 05 00 91  ; add x12, x12, #1
-0138: ef 7d 08 53  ; lsr w15, w15, #8
-013c: 9f 01 01 eb  ; cmp x12, x1
-0140: c2 0c 00 54  ; b.hs fail
-0144: 0f 68 2c 38  ; strb w15, [x0, x12]
-0148: 8c 05 00 91  ; add x12, x12, #1
-014c: ef 7d 08 53  ; lsr w15, w15, #8
-0150: 9f 01 01 eb  ; cmp x12, x1
-0154: 22 0c 00 54  ; b.hs fail
-0158: 0f 68 2c 38  ; strb w15, [x0, x12]
-015c: 8c 05 00 91  ; add x12, x12, #1
+010c: 8f 0c 40 b9
+0110: ef 09 c0 5a
+0114: 9f 01 01 eb
+0118: 02 0e 00 54
+011c: 0f 68 2c 38
+0120: 8c 05 00 91
+0124: ef 7d 08 53
+0128: 9f 01 01 eb
+012c: 62 0d 00 54
+0130: 0f 68 2c 38
+0134: 8c 05 00 91
+0138: ef 7d 08 53
+013c: 9f 01 01 eb
+0140: c2 0c 00 54
+0144: 0f 68 2c 38
+0148: 8c 05 00 91
+014c: ef 7d 08 53
+0150: 9f 01 01 eb
+0154: 22 0c 00 54
+0158: 0f 68 2c 38
+015c: 8c 05 00 91
 ; word 1: orig_checksum
-0160: 8f 10 40 b9  ; ldr w15, [x4, #16]
-0164: ef 09 c0 5a  ; rev w15, w15
-0168: 9f 01 01 eb  ; cmp x12, x1
-016c: 62 0b 00 54  ; b.hs fail
-0170: 0f 68 2c 38  ; strb w15, [x0, x12]
-0174: 8c 05 00 91  ; add x12, x12, #1
-0178: ef 7d 08 53  ; lsr w15, w15, #8
-017c: 9f 01 01 eb  ; cmp x12, x1
-0180: c2 0a 00 54  ; b.hs fail
-0184: 0f 68 2c 38  ; strb w15, [x0, x12]
-0188: 8c 05 00 91  ; add x12, x12, #1
-018c: ef 7d 08 53  ; lsr w15, w15, #8
-0190: 9f 01 01 eb  ; cmp x12, x1
-0194: 22 0a 00 54  ; b.hs fail
-0198: 0f 68 2c 38  ; strb w15, [x0, x12]
-019c: 8c 05 00 91  ; add x12, x12, #1
-01a0: ef 7d 08 53  ; lsr w15, w15, #8
-01a4: 9f 01 01 eb  ; cmp x12, x1
-01a8: 82 09 00 54  ; b.hs fail
-01ac: 0f 68 2c 38  ; strb w15, [x0, x12]
-01b0: 8c 05 00 91  ; add x12, x12, #1
+0160: 8f 10 40 b9
+0164: ef 09 c0 5a
+0168: 9f 01 01 eb
+016c: 62 0b 00 54
+0170: 0f 68 2c 38
+0174: 8c 05 00 91
+0178: ef 7d 08 53
+017c: 9f 01 01 eb
+0180: c2 0a 00 54
+0184: 0f 68 2c 38
+0188: 8c 05 00 91
+018c: ef 7d 08 53
+0190: 9f 01 01 eb
+0194: 22 0a 00 54
+0198: 0f 68 2c 38
+019c: 8c 05 00 91
+01a0: ef 7d 08 53
+01a4: 9f 01 01 eb
+01a8: 82 09 00 54
+01ac: 0f 68 2c 38
+01b0: 8c 05 00 91
 ; word 2: sfnt_offset
-01b4: ef 08 c0 5a  ; rev w15, w7
-01b8: 9f 01 01 eb  ; cmp x12, x1
-01bc: e2 08 00 54  ; b.hs fail
-01c0: 0f 68 2c 38  ; strb w15, [x0, x12]
-01c4: 8c 05 00 91  ; add x12, x12, #1
-01c8: ef 7d 08 53  ; lsr w15, w15, #8
-01cc: 9f 01 01 eb  ; cmp x12, x1
-01d0: 42 08 00 54  ; b.hs fail
-01d4: 0f 68 2c 38  ; strb w15, [x0, x12]
-01d8: 8c 05 00 91  ; add x12, x12, #1
-01dc: ef 7d 08 53  ; lsr w15, w15, #8
-01e0: 9f 01 01 eb  ; cmp x12, x1
-01e4: a2 07 00 54  ; b.hs fail
-01e8: 0f 68 2c 38  ; strb w15, [x0, x12]
-01ec: 8c 05 00 91  ; add x12, x12, #1
-01f0: ef 7d 08 53  ; lsr w15, w15, #8
-01f4: 9f 01 01 eb  ; cmp x12, x1
-01f8: 02 07 00 54  ; b.hs fail
-01fc: 0f 68 2c 38  ; strb w15, [x0, x12]
-0200: 8c 05 00 91  ; add x12, x12, #1
+01b4: ef 08 c0 5a
+01b8: 9f 01 01 eb
+01bc: e2 08 00 54
+01c0: 0f 68 2c 38
+01c4: 8c 05 00 91
+01c8: ef 7d 08 53
+01cc: 9f 01 01 eb
+01d0: 42 08 00 54
+01d4: 0f 68 2c 38
+01d8: 8c 05 00 91
+01dc: ef 7d 08 53
+01e0: 9f 01 01 eb
+01e4: a2 07 00 54
+01e8: 0f 68 2c 38
+01ec: 8c 05 00 91
+01f0: ef 7d 08 53
+01f4: 9f 01 01 eb
+01f8: 02 07 00 54
+01fc: 0f 68 2c 38
+0200: 8c 05 00 91
 ; word 3: orig_length
-0204: 0f 09 c0 5a  ; rev w15, w8
-0208: 9f 01 01 eb  ; cmp x12, x1
-020c: 62 06 00 54  ; b.hs fail
-0210: 0f 68 2c 38  ; strb w15, [x0, x12]
-0214: 8c 05 00 91  ; add x12, x12, #1
-0218: ef 7d 08 53  ; lsr w15, w15, #8
-021c: 9f 01 01 eb  ; cmp x12, x1
-0220: c2 05 00 54  ; b.hs fail
-0224: 0f 68 2c 38  ; strb w15, [x0, x12]
-0228: 8c 05 00 91  ; add x12, x12, #1
-022c: ef 7d 08 53  ; lsr w15, w15, #8
-0230: 9f 01 01 eb  ; cmp x12, x1
-0234: 22 05 00 54  ; b.hs fail
-0238: 0f 68 2c 38  ; strb w15, [x0, x12]
-023c: 8c 05 00 91  ; add x12, x12, #1
-0240: ef 7d 08 53  ; lsr w15, w15, #8
-0244: 9f 01 01 eb  ; cmp x12, x1
-0248: 82 04 00 54  ; b.hs fail
-024c: 0f 68 2c 38  ; strb w15, [x0, x12]
-0250: 8c 05 00 91  ; add x12, x12, #1
+0204: 0f 09 c0 5a
+0208: 9f 01 01 eb
+020c: 62 06 00 54
+0210: 0f 68 2c 38
+0214: 8c 05 00 91
+0218: ef 7d 08 53
+021c: 9f 01 01 eb
+0220: c2 05 00 54
+0224: 0f 68 2c 38
+0228: 8c 05 00 91
+022c: ef 7d 08 53
+0230: 9f 01 01 eb
+0234: 22 05 00 54
+0238: 0f 68 2c 38
+023c: 8c 05 00 91
+0240: ef 7d 08 53
+0244: 9f 01 01 eb
+0248: 82 04 00 54
+024c: 0f 68 2c 38
+0250: 8c 05 00 91
 ; copy orig_length bytes from table_src[0..x8) to sfnt_out[x7..]
-0254: ec 03 07 aa  ; mov x12, x7
-0258: 0d 00 80 d2  ; movz x13, #0
-025c: 68 01 00 b4  ; cbz x8, pad_zero
-0260: bf 01 03 eb  ; copy_loop: cmp x13, x3
-0264: a2 03 00 54  ; b.hs fail
-0268: 9f 01 01 eb  ; cmp x12, x1
-026c: 62 03 00 54  ; b.hs fail
-0270: 4f 68 6d 38  ; ldrb w15, [x2, x13]
-0274: 0f 68 2c 38  ; strb w15, [x0, x12]
-0278: 8c 05 00 91  ; add x12, x12, #1
-027c: ad 05 00 91  ; add x13, x13, #1
-0280: bf 01 03 eb  ; cmp x13, x3
-0284: e3 fe ff 54  ; b.lo copy_loop
-; pad_zero:
-0288: 9f 01 0b eb  ; cmp x12, x11
-028c: 22 02 00 54  ; b.hs done
-0290: 9f 01 01 eb  ; cmp x12, x1
-0294: 22 02 00 54  ; b.hs fail
-0298: 1f 68 2c 38  ; strb wzr, [x0, x12]
-029c: 8c 05 00 91  ; add x12, x12, #1
-02a0: 9f 01 0b eb  ; cmp x12, x11
-02a4: 62 01 00 54  ; b.hs done
-02a8: 9f 01 01 eb  ; cmp x12, x1
-02ac: 62 01 00 54  ; b.hs fail
-02b0: 1f 68 2c 38  ; strb wzr, [x0, x12]
-02b4: 8c 05 00 91  ; add x12, x12, #1
-02b8: 9f 01 0b eb  ; cmp x12, x11
-02bc: a2 00 00 54  ; b.hs done
-02c0: 9f 01 01 eb  ; cmp x12, x1
-02c4: a2 00 00 54  ; b.hs fail
-02c8: 1f 68 2c 38  ; strb wzr, [x0, x12]
-02cc: 8c 05 00 91  ; add x12, x12, #1
-02d0: e0 03 0b aa  ; done: mov x0, x11
-02d4: c0 03 5f d6  ; ret
-02d8: 00 00 80 92  ; fail: movn x0, #0
-02dc: c0 03 5f d6  ; ret
+0254: ec 03 07 aa
+0258: 0d 00 80 d2
+025c: 68 01 00 b4
+0260: bf 01 03 eb
+0264: a2 03 00 54
+0268: 9f 01 01 eb
+026c: 62 03 00 54
+0270: 4f 68 6d 38
+0274: 0f 68 2c 38
+0278: 8c 05 00 91
+027c: ad 05 00 91
+0280: bf 01 03 eb
+0284: e3 fe ff 54
+0288: 9f 01 0b eb
+028c: 22 02 00 54
+0290: 9f 01 01 eb
+0294: 22 02 00 54
+0298: 1f 68 2c 38
+029c: 8c 05 00 91
+02a0: 9f 01 0b eb
+02a4: 62 01 00 54
+02a8: 9f 01 01 eb
+02ac: 62 01 00 54
+02b0: 1f 68 2c 38
+02b4: 8c 05 00 91
+02b8: 9f 01 0b eb
+02bc: a2 00 00 54
+02c0: 9f 01 01 eb
+02c4: a2 00 00 54
+02c8: 1f 68 2c 38
+02cc: 8c 05 00 91
+02d0: e0 03 0b aa
+02d4: c0 03 5f d6
+02d8: 00 00 80 92
+02dc: c0 03 5f d6

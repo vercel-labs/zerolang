@@ -1,50 +1,50 @@
 ; diff/is_index_header (linux-x86_64, zerolang-leaf-v1)
 ; rdi = line, rsi = len -> rax = 1 if line starts with "index <4+hex>..<4+hex>", else 0
 ; rcx = i (6..len), edx = state (0=hex1, 1=dot2, 2=hex2), r8d = hex_cnt
-0000: 48 83 fe 10    ; cmp rsi, 16
-0004: 72 5c          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 69 6e 64 65 ; cmp eax, 0x65646e69 ; "inde"
-000d: 75 53          ; jne ret0
-000f: 0f b7 47 04    ; movzx eax, word ptr [rdi + 4]
-0013: 3d 78 20 00 00 ; cmp eax, 0x2078 ; "x "
-0018: 75 48          ; jne ret0
-001a: b9 06 00 00 00 ; mov ecx, 6
-001f: 31 d2          ; xor edx, edx
-0021: 45 31 c0       ; xor r8d, r8d
-0024: 48 39 f1       ; loop: cmp rcx, rsi
-0027: 73 39          ; jae ret0
-0029: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-002d: 83 fa 01       ; cmp edx, 1
-0030: 75 0b          ; jne chk_hex
-0032: 3c 2e          ; cmp al, 0x2e
-0034: 75 2c          ; jne ret0
-0036: ff c2          ; inc edx
-0038: 45 31 c0       ; xor r8d, r8d
-003b: eb 20          ; jmp next
-003d: 44 8d 48 d0    ; chk_hex: lea r9d, [rax - 0x30]
-0041: 41 83 f9 09    ; cmp r9d, 9
-0045: 76 08          ; jbe is_hex
-0047: 0c 20          ; or al, 0x20
-0049: 2c 61          ; sub al, 0x61
-004b: 3c 05          ; cmp al, 5
-004d: 77 1c          ; ja not_hex
-004f: 41 ff c0       ; is_hex: inc r8d
-0052: 83 fa 02       ; cmp edx, 2
-0055: 75 06          ; jne next
-0057: 41 83 f8 04    ; cmp r8d, 4
-005b: 73 08          ; jae ret1
-005d: 48 ff c1       ; next: inc rcx
-0060: eb c2          ; jmp loop
-0062: 31 c0          ; ret0: xor eax, eax
-0064: c3             ; ret
-0065: b8 01 00 00 00 ; ret1: mov eax, 1
-006a: c3             ; ret
-006b: 85 d2          ; not_hex: test edx, edx
-006d: 75 f3          ; jnz ret0
-006f: 41 83 f9 fe    ; cmp r9d, -2 ; '.' - '0' == -2
-0073: 75 ed          ; jne ret0
-0075: 41 83 f8 04    ; cmp r8d, 4
-0079: 72 e7          ; jb ret0
-007b: ff c2          ; inc edx
-007d: eb de          ; jmp next
+0000: 48 83 fe 10
+0004: 72 5c
+0006: 8b 07
+0008: 3d 69 6e 64 65
+000d: 75 53
+000f: 0f b7 47 04
+0013: 3d 78 20 00 00
+0018: 75 48
+001a: b9 06 00 00 00
+001f: 31 d2
+0021: 45 31 c0
+0024: 48 39 f1
+0027: 73 39
+0029: 0f b6 04 0f
+002d: 83 fa 01
+0030: 75 0b
+0032: 3c 2e
+0034: 75 2c
+0036: ff c2
+0038: 45 31 c0
+003b: eb 20
+003d: 44 8d 48 d0
+0041: 41 83 f9 09
+0045: 76 08
+0047: 0c 20
+0049: 2c 61
+004b: 3c 05
+004d: 77 1c
+004f: 41 ff c0
+0052: 83 fa 02
+0055: 75 06
+0057: 41 83 f8 04
+005b: 73 08
+005d: 48 ff c1
+0060: eb c2
+0062: 31 c0
+0064: c3
+0065: b8 01 00 00 00
+006a: c3
+006b: 85 d2
+006d: 75 f3
+006f: 41 83 f9 fe
+0073: 75 ed
+0075: 41 83 f8 04
+0079: 72 e7
+007b: ff c2
+007d: eb de

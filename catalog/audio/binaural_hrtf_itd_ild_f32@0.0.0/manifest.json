@@ -224,9 +224,9 @@
       "files": {
         "intent.md": "sha256:ecb54f0cc6a45d5932895413661dc94af247724aab9157bb04b6b333a6e0d08f",
         "tests/public.json": "sha256:942929e208d763da4baa7184f5158f8765fef32715fe3a5f2cb4d122d4263320",
-        "x86_64/code.hex": "sha256:016a0bde368db3ef05c18a8ac9dad6ac3847dcc751df60462b07127b12a70258"
+        "x86_64/code.hex": "sha256:de34810b6abebe7c7445d941283c21882e97f3e097eb1ee808a6064599b91a6a"
       },
-      "bundle_digest": "sha256:5766e88d95948a427a1fd1109c9b1996504b330838d1a22a8346ac1203e29926",
+      "bundle_digest": "sha256:cbf950b4edec35d41e98b227a5548cad059dadf6b10be9ce7bba0be4b8ea386e",
       "tests_digest": "sha256:6580538f3c0bfad0bf5edcb067e221858e7515b736093a7520b5d6433851bb66"
     },
     "arm64": {
@@ -478,11 +478,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:52ddbf688fe0101092e26140a59a0c3867922c9d120ac4b26914095ff01663cf",
+        "arm64/code.hex": "sha256:43ea5b762e75ca243b7a4bbd8eaab2f14c885af77401cca2ae856c879d82a3c2",
         "intent.md": "sha256:ecb54f0cc6a45d5932895413661dc94af247724aab9157bb04b6b333a6e0d08f",
         "tests/public.json": "sha256:942929e208d763da4baa7184f5158f8765fef32715fe3a5f2cb4d122d4263320"
       },
-      "bundle_digest": "sha256:cf42eefe3762bc33b5d53e210a9b85042d6546f194b153d33ba3d9857589afe1",
+      "bundle_digest": "sha256:6c08cf16d9cb35c96f5eb89e2fdf5b52f27227a2a20bd68485bae23728309cd6",
       "tests_digest": "sha256:6580538f3c0bfad0bf5edcb067e221858e7515b736093a7520b5d6433851bb66"
     },
     "wasm32": {
@@ -552,10 +552,10 @@
       },
       "files": {
         "intent.md": "sha256:ecb54f0cc6a45d5932895413661dc94af247724aab9157bb04b6b333a6e0d08f",
-        "wasm32/code.hex": "sha256:639a28d835c771a9f4db134cfd3761e89c84cd890b84c9a0224ae3c775577a08",
+        "wasm32/code.hex": "sha256:715309063faef4ebccb0fcf84c76d6dd4e826bfbc48960c32bcf17d8c1876781",
         "wasm32/tests/public.json": "sha256:e6a47c69e082737b0d64d21c8f8f7d6c9ad471e8cad20666344d6eb1cab89d8a"
       },
-      "bundle_digest": "sha256:dbc10677687293566116cb15e50d24fbee011b499348c907bba6a940f8c2c000",
+      "bundle_digest": "sha256:d23b772966ca916be3a4e0cea1f6cc5f946cecb8eb0326b4a6090f032750ecc5",
       "tests_digest": "sha256:2456e38411b11bd4ad7fa0d9aacec9644f56133db27f8c18e6776e0809657430"
     }
   }

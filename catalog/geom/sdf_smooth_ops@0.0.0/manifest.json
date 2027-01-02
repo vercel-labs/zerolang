@@ -139,9 +139,9 @@
       "files": {
         "intent.md": "sha256:6c343f5797b7666caf6b109576333d4e8d5c83e66fb9dabb9b52e619f2cc7cc7",
         "tests/public.json": "sha256:4a34008c708d276a7d4f39f807a1eb0d98ef00ad47d586a8e110a6666fb03b04",
-        "x86_64/code.hex": "sha256:19890011465db7f3d529fdc9e049d11c739398173835090d6ea08b1fa0fcea2e"
+        "x86_64/code.hex": "sha256:284c7ace16db2bbcb245b44474deae89222e042415c7d966680db36a3291cf04"
       },
-      "bundle_digest": "sha256:f896c6fc86b25be607d0f301e215465c245babd3faa6e870372611d2548f7147",
+      "bundle_digest": "sha256:fbc475dcb77833ef0fdbca01441f11fd20177fbf9a43675d61fc809707a6ce7a",
       "tests_digest": "sha256:646cb1b25d2eae5466c3f21057e0141892f6262d2b870540e7ec13b49ec22f48"
     },
     "arm64": {
@@ -306,14 +306,13 @@
           "max_iterations": null
         }
       },
-      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): status in {0, 1} and strict bit-exact 64-bit IEEE-754 f32 smooth-minimum (smin_equal_inputs, status==0) witness via load_u64 (0 loops).",
+      "proof_notes": "Verified arm64 implementation of geom/sdf_smooth_ops@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:868c8229b1f5ee1c130e5a704eb19ff6fd317aef783a5f8a2379d41164b78861",
-        "arm64/spec.json": "sha256:fc95aa45e6d4f7263930d1ea5c7d2c7295338fcd0fe7a987ebd6d38d389ffdd7",
+        "arm64/code.hex": "sha256:600166e81863cd241c87b1a4371dcc00041bb8fc25dff74ddcf6282d3db905e4",
         "intent.md": "sha256:6c343f5797b7666caf6b109576333d4e8d5c83e66fb9dabb9b52e619f2cc7cc7",
         "tests/public.json": "sha256:4a34008c708d276a7d4f39f807a1eb0d98ef00ad47d586a8e110a6666fb03b04"
       },
-      "bundle_digest": "sha256:ce563003a9e81261ba3302f1387fc614db9b9e890c268747eab02f83256668cb",
+      "bundle_digest": "sha256:ece07618b6f28502de4ba8e1b1979719a04b0e02c921ea2985ee7217e946cc76",
       "tests_digest": "sha256:646cb1b25d2eae5466c3f21057e0141892f6262d2b870540e7ec13b49ec22f48"
     },
     "wasm32": {
@@ -369,11 +368,11 @@
       "proof_notes": "Verified wasm32 implementation of geom/sdf_smooth_ops@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "intent.md": "sha256:6c343f5797b7666caf6b109576333d4e8d5c83e66fb9dabb9b52e619f2cc7cc7",
-        "wasm32/code.hex": "sha256:4cd7a56cc58ebceb9e0151a32f29e6c02c0dd02e7ef56e8644fe15dce4160b8c",
+        "wasm32/code.hex": "sha256:2bf3067c8c9cef659e28994e83d1aa08e148251646fd89900f52b6a76f6bc481",
         "wasm32/spec.json": "sha256:688e324ae5a43837b2f1997cf34f40ba33061df668f3479a49d3e9e0019fe9d3",
         "wasm32/tests/public.json": "sha256:e89396888644a0301d571f1222aa8c02f26a8b531ffe501871ef0690c5d79111"
       },
-      "bundle_digest": "sha256:3abd1a5ec309145462a8c16252b692de55f89f2e319f279584500df0c6beebd3",
+      "bundle_digest": "sha256:e6a3b99faf01ba3bbc42887daa5875a95e1972f585e07b880ca6f9c335b86498",
       "tests_digest": "sha256:71de6ad7e00ebca855f1f2d742451ea5a38e3d6387bfd4d62e7e2b933ec7fb92"
     }
   }

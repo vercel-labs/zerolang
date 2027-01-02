@@ -1,18 +1,18 @@
 ; h2/goaway_error_code (linux-x86_64, zerolang-leaf-v1)
 ; rdi = payload, rsi = len -> rax = big-endian u32 RFC 9113 §6.8 GOAWAY error code at payload[4..8), or -1 if len < 8
-0000: 48 83 fe 08 ; cmp rsi, 8
-0004: 72 20       ; jb fail (0026)
-0006: 0f b6 47 04 ; movzx eax, byte ptr [rdi + 4]
-000a: c1 e0 18    ; shl eax, 24
-000d: 0f b6 4f 05 ; movzx ecx, byte ptr [rdi + 5]
-0011: c1 e1 10    ; shl ecx, 16
-0014: 09 c8       ; or eax, ecx
-0016: 0f b6 4f 06 ; movzx ecx, byte ptr [rdi + 6]
-001a: c1 e1 08    ; shl ecx, 8
-001d: 09 c8       ; or eax, ecx
-001f: 0f b6 4f 07 ; movzx ecx, byte ptr [rdi + 7]
-0023: 09 c8       ; or eax, ecx
-0025: c3          ; ret
-0026: 31 c0       ; fail: xor eax, eax
-0028: 48 ff c8    ; dec rax
-002b: c3          ; ret
+0000: 48 83 fe 08
+0004: 72 20
+0006: 0f b6 47 04
+000a: c1 e0 18
+000d: 0f b6 4f 05
+0011: c1 e1 10
+0014: 09 c8
+0016: 0f b6 4f 06
+001a: c1 e1 08
+001d: 09 c8
+001f: 0f b6 4f 07
+0023: 09 c8
+0025: c3
+0026: 31 c0
+0028: 48 ff c8
+002b: c3

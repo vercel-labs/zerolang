@@ -148,9 +148,9 @@
       "files": {
         "intent.md": "sha256:a68a17376d177b2218e618b3ef799742ea5140e63e4992b98bc6ad61f265dfa7",
         "tests/public.json": "sha256:5972b1786bfe811ce35a9c3519c815cd123e28ad5d7dbc7e719e212d5c27cc2e",
-        "x86_64/code.hex": "sha256:5b9d53f467b7b0cf4d803004e07a69cf022816c0400248a104fa9436d5b5973d"
+        "x86_64/code.hex": "sha256:42816e1704adc176ef6651470cdfb1c5e229246b1f8c8f5d6320b353504d5dac"
       },
-      "bundle_digest": "sha256:b79c8e86fb6f90acfffc578ed16d57f08e32b00c0d494b1692fc8dedb2e4305d",
+      "bundle_digest": "sha256:8c238b3bb096fe1a784708017f0f09bb1ce7edef97c74ab83cac2a9331b5f257",
       "tests_digest": "sha256:df56123d2ba07761addd52277f40762c2802871a190580d1be21b3b417bd4c3d"
     },
     "arm64": {
@@ -326,14 +326,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:d17fdba23b48540f4eea07da152197fd3b4c3b970a6509f1cc941d0c40aaa25f",
-        "arm64/spec.json": "sha256:86f1f41464350a403c3ecf724743d2abc3b9f9a0e409b6220dccaa587797f848",
+        "arm64/code.hex": "sha256:e5804eb9c64d4d1e7acc76193e9bec4dc8de7097285212da783305e4c27198d4",
         "intent.md": "sha256:a68a17376d177b2218e618b3ef799742ea5140e63e4992b98bc6ad61f265dfa7",
         "tests/public.json": "sha256:5972b1786bfe811ce35a9c3519c815cd123e28ad5d7dbc7e719e212d5c27cc2e"
       },
-      "bundle_digest": "sha256:fecb08d3be60dd742ba459b80fbfda21195cc7cddeba9d7a816876567210de4c",
-      "tests_digest": "sha256:df56123d2ba07761addd52277f40762c2802871a190580d1be21b3b417bd4c3d",
-      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): dst_out==dst and bit-exact 128-bit Hamilton quaternion product (i*j=k, i*i=-1, q*1=q) witnesses via load_u64/load_u8 (0 loops)."
+      "bundle_digest": "sha256:4ab3f7707335224f48d16230fafa4e09826801db3e0d31abd769dddab84b3f86",
+      "tests_digest": "sha256:df56123d2ba07761addd52277f40762c2802871a190580d1be21b3b417bd4c3d"
     },
     "wasm32": {
       "id": "math-wasm/quat_mul",
@@ -387,11 +385,11 @@
       },
       "files": {
         "intent.md": "sha256:a68a17376d177b2218e618b3ef799742ea5140e63e4992b98bc6ad61f265dfa7",
-        "wasm32/code.hex": "sha256:7719048117c5178097012273f99b455fcf7a876df4aa9a698f2174460b9f97a3",
+        "wasm32/code.hex": "sha256:1ff64f872cd3f8dd2143264f949a85d24b456c295e4696361760ac1fca5ccec7",
         "wasm32/spec.json": "sha256:b3402dc3556cf1f170ae9528a4f32bebff807b83a91764f2c4f2742d0a7f51f4",
         "wasm32/tests/public.json": "sha256:a1f7945d00f390d1a0b78f0015485672e65398198b89daac8483cffbc1b78dbf"
       },
-      "bundle_digest": "sha256:0d9e837ee901ed65678a02dc5a1ac262a2540a146b0510ab8a6e9ce213b80ad0",
+      "bundle_digest": "sha256:5f80415e6c86755a0922f1c44c7588ab864493aa4e53e115deece2a6aabc9ed7",
       "tests_digest": "sha256:3a76a35aa83db750ef09b784094a75d39b7c1a061a1957d295e075599d4d1ed3",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 128-bit IEEE-754 f32 Hamilton quaternion product witnesses via load_u64 (i*j=k, i*i=-1, (1,2,3,4)*1=(1,2,3,4) with exact zero signs; 0 loops)."
     }

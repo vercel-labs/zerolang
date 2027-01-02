@@ -1,13 +1,13 @@
 ; mem/is_zero (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf (read span = rsi), rsi = len -> rax = 1 if all bytes are 0, else 0
-0000: 31 c9          ; xor ecx, ecx
-0002: 48 39 f1       ; loop: cmp rcx, rsi
-0005: 73 0b          ; jae ret_one
-0007: 80 3c 0f 00    ; cmp byte ptr [rdi + rcx], 0
-000b: 75 0b          ; jne ret_zero
-000d: 48 ff c1       ; inc rcx
-0010: eb f0          ; jmp loop
-0012: b8 01 00 00 00 ; ret_one: mov eax, 1
-0017: c3             ; ret
-0018: 31 c0          ; ret_zero: xor eax, eax
-001a: c3             ; ret
+0000: 31 c9
+0002: 48 39 f1
+0005: 73 0b
+0007: 80 3c 0f 00
+000b: 75 0b
+000d: 48 ff c1
+0010: eb f0
+0012: b8 01 00 00 00
+0017: c3
+0018: 31 c0
+001a: c3

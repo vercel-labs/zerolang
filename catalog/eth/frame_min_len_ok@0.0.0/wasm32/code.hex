@@ -11,6 +11,6 @@
 002d: 01                                                       ; 1 body
 002e: 14                                                       ; body size (20)
 002f: 00                                                       ; 0 locals
-0030: 20 00 41 3c 4f                                           ; frame_len >=u 60
-0035: 20 00 41 ee 0b 41 ea 0b 20 01 1b 4d                      ; frame_len <=u (tagged ? 1518 : 1514)
-0041: 71 0b                                                    ; i32.and; end
+0030: 20 00 41 3c 4f
+0035: 20 00 41 ee 0b 41 ea 0b 20 01 1b 4d
+0041: 71 0b

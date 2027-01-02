@@ -162,9 +162,9 @@
       "files": {
         "intent.md": "sha256:1e7c7bca3264db48e7da58fd4eb80c94f9f771d7d835d8dbcaf9025a318e4699",
         "tests/public.json": "sha256:cf4086e80e0e9debe61f306c32797eb3b81474d0eb3a48194b43dbd10f6c8843",
-        "x86_64/code.hex": "sha256:a6d4d2d71d5aef016670defdda4b8a527ebe72ffb29bb17b6bc012d218bafad2"
+        "x86_64/code.hex": "sha256:ee979b93a16ea3cb00aed0aec14aa225e3595224a39cba6b502366f750d5713d"
       },
-      "bundle_digest": "sha256:ef2e3a9d8986b8d86b250e976345ea2a97b39706b885bfc41c4f917bd0722e09",
+      "bundle_digest": "sha256:dc63931ef0debcd0ea76f3189e40bcc6e37db86559dd72a27853b4457e0e6173",
       "tests_digest": "sha256:bc0b77d6e1960525c7ee04975ac97c5fc266f07c157f8e14af5c203877a6b962"
     },
     "arm64": {
@@ -354,11 +354,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:118967a8a44936cf891b6585e667201419c1546b2e1a75defdc3a9fc9e7056ff",
+        "arm64/code.hex": "sha256:dbeb6f878b66ad7173e64d5adcbaf58714a083793f8122a369cbf645014655fa",
         "intent.md": "sha256:1e7c7bca3264db48e7da58fd4eb80c94f9f771d7d835d8dbcaf9025a318e4699",
         "tests/public.json": "sha256:cf4086e80e0e9debe61f306c32797eb3b81474d0eb3a48194b43dbd10f6c8843"
       },
-      "bundle_digest": "sha256:b9c487fc4488e99bd2a1e7bbd04bfaacdf7357497fdc7f75fcaa9a9dfea0f28d",
+      "bundle_digest": "sha256:a410d6b4a2bd40d703b57cca8c39aba62e30c303f3c31335f71303b2fd8c8339",
       "tests_digest": "sha256:bc0b77d6e1960525c7ee04975ac97c5fc266f07c157f8e14af5c203877a6b962"
     },
     "wasm32": {
@@ -417,11 +417,11 @@
       },
       "files": {
         "intent.md": "sha256:1e7c7bca3264db48e7da58fd4eb80c94f9f771d7d835d8dbcaf9025a318e4699",
-        "wasm32/code.hex": "sha256:e8b0a6d782bd31c40a83aca04ee2a18e7d9a3eee8a4378c0946d43824ddb9cbb",
+        "wasm32/code.hex": "sha256:52d29489426ae3be8a8732a6373cf7ed05dc097039a26f7af6aab46cf25cc672",
         "wasm32/spec.json": "sha256:c2f5f1b796e06e0491718879d2589bb1275fb0c0c4293e56efd5abcbced89343",
         "wasm32/tests/public.json": "sha256:2f52a6e8e48cb543ece8d4c4f64697ef6d753c6cdb885f2f3585d21e182ccd4c"
       },
-      "bundle_digest": "sha256:4e184e027e1b239417c1f757d3f91198e98249d0999f65d5e8b0038e66623d9d",
+      "bundle_digest": "sha256:9324c01238501856199e9da9eb1b56690336dc87cb8d6943bd627552d0a742d4",
       "tests_digest": "sha256:de913a815f503200d76f80819b3e0fa63e1efcbedb92a01e4447ef7670490f61",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): ok==0 and bit-exact IEEE-754 f32 Stormer-Verlet 2D step witness (pos=(2,1), prev=(1,1), acc=(0,-2), dt^2=0.5 -> pos'=(3,0), prev'=(2,1); 0 loops)."
     }

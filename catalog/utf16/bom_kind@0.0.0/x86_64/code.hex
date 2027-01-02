@@ -1,36 +1,36 @@
 ; utf16/bom_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1(UTF-8), 2(UTF-16LE), 3(UTF-16BE), 4(UTF-32LE), 5(UTF-32BE), else 0
-0000: 48 83 fe 04    ; cmp rsi, 4
-0004: 72 1c          ; jb chk3
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d ff fe 00 00 ; cmp eax, 0x0000feff
-000d: 75 06          ; jne chk32be
-000f: b8 04 00 00 00 ; mov eax, 4
-0014: c3             ; ret
-0015: 3d 00 00 fe ff ; chk32be: cmp eax, 0xfffe0000
-001a: 75 06          ; jne chk3
-001c: b8 05 00 00 00 ; mov eax, 5
-0021: c3             ; ret
-0022: 48 83 fe 03    ; chk3: cmp rsi, 3
-0026: 72 18          ; jb chk2
-0028: 0f b7 07       ; movzx eax, word ptr [rdi]
-002b: 3d ef bb 00 00 ; cmp eax, 0xbbef
-0030: 75 0e          ; jne chk2
-0032: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
-0036: 3c bf          ; cmp al, 0xbf
-0038: 75 06          ; jne chk2
-003a: b8 01 00 00 00 ; mov eax, 1
-003f: c3             ; ret
-0040: 48 83 fe 02    ; chk2: cmp rsi, 2
-0044: 72 1d          ; jb ret0
-0046: 0f b7 07       ; movzx eax, word ptr [rdi]
-0049: 3d ff fe 00 00 ; cmp eax, 0xfeff
-004e: 75 06          ; jne chk16be
-0050: b8 02 00 00 00 ; mov eax, 2
-0055: c3             ; ret
-0056: 3d fe ff 00 00 ; chk16be: cmp eax, 0xfffe
-005b: 75 06          ; jne ret0
-005d: b8 03 00 00 00 ; mov eax, 3
-0062: c3             ; ret
-0063: 31 c0          ; ret0: xor eax, eax
-0065: c3             ; ret
+0000: 48 83 fe 04
+0004: 72 1c
+0006: 8b 07
+0008: 3d ff fe 00 00
+000d: 75 06
+000f: b8 04 00 00 00
+0014: c3
+0015: 3d 00 00 fe ff
+001a: 75 06
+001c: b8 05 00 00 00
+0021: c3
+0022: 48 83 fe 03
+0026: 72 18
+0028: 0f b7 07
+002b: 3d ef bb 00 00
+0030: 75 0e
+0032: 0f b6 47 02
+0036: 3c bf
+0038: 75 06
+003a: b8 01 00 00 00
+003f: c3
+0040: 48 83 fe 02
+0044: 72 1d
+0046: 0f b7 07
+0049: 3d ff fe 00 00
+004e: 75 06
+0050: b8 02 00 00 00
+0055: c3
+0056: 3d fe ff 00 00
+005b: 75 06
+005d: b8 03 00 00 00
+0062: c3
+0063: 31 c0
+0065: c3

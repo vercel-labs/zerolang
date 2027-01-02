@@ -1,63 +1,63 @@
 ; bidi/implicit_levels (linux-x86_64, zerolang-func-v2)
 ; rdi=orig_cls, rsi=work_cls, rdx=levels, rcx=len, r8=para_level -> rax=max_level (0..126)
-0000: 41 83 e0 01        ; and r8d, 1
-0004: 45 31 c9           ; xor r9d, r9d
-0007: 49 39 c9           ; p1_loop: cmp r9, rcx
-000a: 73 4b              ; jae p2_init (0x57)
-000c: 46 0f b6 14 0a     ; movzx r10d, byte [rdx+r9]
-0011: 41 83 fa 7d        ; cmp r10d, 125
-0015: 77 3b              ; ja p1_next (0x52)
-0017: 46 0f b6 1c 0e     ; movzx r11d, byte [rsi+r9]
-001c: 41 f6 c2 01        ; test r10b, 1
-0020: 75 18              ; jnz p1_odd (0x3a)
-0022: 41 83 fb 01        ; cmp r11d, 1
-0026: 74 23              ; je p1_add1 (0x4b)
-0028: 41 83 fb 03        ; cmp r11d, 3
-002c: 74 06              ; je p1_add2 (0x34)
-002e: 41 83 fb 06        ; cmp r11d, 6
-0032: 75 1e              ; jne p1_next (0x52)
-0034: 41 83 c2 02        ; p1_add2: add r10d, 2
-0038: eb 14              ; jmp p1_store (0x4e)
-003a: 45 85 db           ; p1_odd: test r11d, r11d
-003d: 74 0c              ; jz p1_add1 (0x4b)
-003f: 41 83 fb 03        ; cmp r11d, 3
-0043: 74 06              ; je p1_add1 (0x4b)
-0045: 41 83 fb 06        ; cmp r11d, 6
-0049: 75 07              ; jne p1_next (0x52)
-004b: 41 ff c2           ; p1_add1: inc r10d
-004e: 46 88 14 0a        ; p1_store: mov byte [rdx+r9], r10b
-0052: 49 ff c1           ; p1_next: inc r9
-0055: eb b0              ; jmp p1_loop (0x07)
-0057: 31 c0              ; p2_init: xor eax, eax
-0059: 41 ba 01 00 00 00  ; mov r10d, 1
-005f: 49 89 c9           ; mov r9, rcx
-0062: 4d 85 c9           ; p2_loop: test r9, r9
-0065: 74 55              ; jz done (0xbc)
-0067: 49 ff c9           ; dec r9
-006a: 46 0f b6 1c 0f     ; movzx r11d, byte [rdi+r9]
-006f: 41 83 fb 09        ; cmp r11d, 9
-0073: 74 06              ; je p2_bs (0x7b)
-0075: 41 83 fb 0a        ; cmp r11d, 10
-0079: 75 0c              ; jne p2_not_bs (0x87)
-007b: 46 88 04 0a        ; p2_bs: mov byte [rdx+r9], r8b
-007f: 41 ba 01 00 00 00  ; mov r10d, 1
-0085: eb 20              ; jmp p2_max (0xa7)
-0087: 41 83 fb 11        ; p2_not_bs: cmp r11d, 17
-008b: 73 1a              ; jae p2_max (0xa7)
-008d: 41 83 fb 0b        ; cmp r11d, 11
-0091: 72 11              ; jb p2_clr (0xa4)
-0093: 41 83 fb 0c        ; cmp r11d, 12
-0097: 74 0b              ; je p2_clr (0xa4)
-0099: 45 85 d2           ; test r10d, r10d
-009c: 74 09              ; jz p2_max (0xa7)
-009e: 46 88 04 0a        ; mov byte [rdx+r9], r8b
-00a2: eb 03              ; jmp p2_max (0xa7)
-00a4: 45 31 d2           ; p2_clr: xor r10d, r10d
-00a7: 46 0f b6 1c 0a     ; p2_max: movzx r11d, byte [rdx+r9]
-00ac: 41 83 fb 7e        ; cmp r11d, 126
-00b0: 77 08              ; ja p2_cont (0xba)
-00b2: 41 39 c3           ; cmp r11d, eax
-00b5: 76 03              ; jbe p2_cont (0xba)
-00b7: 44 89 d8           ; mov eax, r11d
-00ba: eb a6              ; p2_cont: jmp p2_loop (0x62)
-00bc: c3                 ; done: ret
+0000: 41 83 e0 01
+0004: 45 31 c9
+0007: 49 39 c9
+000a: 73 4b
+000c: 46 0f b6 14 0a
+0011: 41 83 fa 7d
+0015: 77 3b
+0017: 46 0f b6 1c 0e
+001c: 41 f6 c2 01
+0020: 75 18
+0022: 41 83 fb 01
+0026: 74 23
+0028: 41 83 fb 03
+002c: 74 06
+002e: 41 83 fb 06
+0032: 75 1e
+0034: 41 83 c2 02
+0038: eb 14
+003a: 45 85 db
+003d: 74 0c
+003f: 41 83 fb 03
+0043: 74 06
+0045: 41 83 fb 06
+0049: 75 07
+004b: 41 ff c2
+004e: 46 88 14 0a
+0052: 49 ff c1
+0055: eb b0
+0057: 31 c0
+0059: 41 ba 01 00 00 00
+005f: 49 89 c9
+0062: 4d 85 c9
+0065: 74 55
+0067: 49 ff c9
+006a: 46 0f b6 1c 0f
+006f: 41 83 fb 09
+0073: 74 06
+0075: 41 83 fb 0a
+0079: 75 0c
+007b: 46 88 04 0a
+007f: 41 ba 01 00 00 00
+0085: eb 20
+0087: 41 83 fb 11
+008b: 73 1a
+008d: 41 83 fb 0b
+0091: 72 11
+0093: 41 83 fb 0c
+0097: 74 0b
+0099: 45 85 d2
+009c: 74 09
+009e: 46 88 04 0a
+00a2: eb 03
+00a4: 45 31 d2
+00a7: 46 0f b6 1c 0a
+00ac: 41 83 fb 7e
+00b0: 77 08
+00b2: 41 39 c3
+00b5: 76 03
+00b7: 44 89 d8
+00ba: eb a6
+00bc: c3

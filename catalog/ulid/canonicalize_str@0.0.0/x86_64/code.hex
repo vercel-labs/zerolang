@@ -2,43 +2,43 @@
 ; rdi = dst (26B), rsi = src (26B) -> rax = 1 if valid & canonicalized into dst, 0 on invalid (dst untouched)
 ; Single 52-step loop: i in 0..25 validates all 26 bytes atomically, i in 26..51 writes dst[i-26]
 ; rcx=i (0..52), rdx=idx (0..25), eax=ch, r8d=tmp
-0000: 31 c9          ; xor ecx, ecx
-0002: 48 83 f9 34    ; loop: cmp rcx, 52
-0006: 73 5f          ; jae ok
-0008: 48 89 ca       ; mov rdx, rcx
-000b: 48 83 fa 1a    ; cmp rdx, 26
-000f: 72 04          ; jb load_b
-0011: 48 83 ea 1a    ; sub rdx, 26
-0015: 0f b6 04 16    ; load_b: movzx eax, byte ptr [rsi + rdx]
-0019: 44 8d 40 d0    ; lea r8d, [rax - 0x30]
-001d: 41 83 f8 09    ; cmp r8d, 9
-0021: 76 27          ; jbe chk0
-0023: 83 e0 df       ; and eax, 0xdf
-0026: 44 8d 40 bf    ; lea r8d, [rax - 0x41]
-002a: 41 83 f8 19    ; cmp r8d, 25
-002e: 77 3d          ; ja bad
-0030: 83 f8 55       ; cmp eax, 0x55
-0033: 74 38          ; je bad
-0035: 83 f8 49       ; cmp eax, 0x49
-0038: 74 0e          ; je to_one
-003a: 83 f8 4c       ; cmp eax, 0x4c
-003d: 74 09          ; je to_one
-003f: 83 f8 4f       ; cmp eax, 0x4f
-0042: 75 06          ; jne chk0
-0044: b0 30          ; mov al, 0x30
-0046: eb 02          ; jmp chk0
-0048: b0 31          ; to_one: mov al, 0x31
-004a: 48 85 d2       ; chk0: test rdx, rdx
-004d: 75 0a          ; jnz maybe_st
-004f: 44 8d 40 d0    ; lea r8d, [rax - 0x30]
-0053: 41 83 f8 07    ; cmp r8d, 7
-0057: 77 14          ; ja bad
-0059: 48 83 f9 1a    ; maybe_st: cmp rcx, 26
-005d: 72 03          ; jb next
-005f: 88 04 17       ; mov byte ptr [rdi + rdx], al
-0062: 48 ff c1       ; next: inc rcx
-0065: eb 9b          ; jmp loop
-0067: b8 01 00 00 00 ; ok: mov eax, 1
-006c: c3             ; ret
-006d: 31 c0          ; bad: xor eax, eax
-006f: c3             ; ret
+0000: 31 c9
+0002: 48 83 f9 34
+0006: 73 5f
+0008: 48 89 ca
+000b: 48 83 fa 1a
+000f: 72 04
+0011: 48 83 ea 1a
+0015: 0f b6 04 16
+0019: 44 8d 40 d0
+001d: 41 83 f8 09
+0021: 76 27
+0023: 83 e0 df
+0026: 44 8d 40 bf
+002a: 41 83 f8 19
+002e: 77 3d
+0030: 83 f8 55
+0033: 74 38
+0035: 83 f8 49
+0038: 74 0e
+003a: 83 f8 4c
+003d: 74 09
+003f: 83 f8 4f
+0042: 75 06
+0044: b0 30
+0046: eb 02
+0048: b0 31
+004a: 48 85 d2
+004d: 75 0a
+004f: 44 8d 40 d0
+0053: 41 83 f8 07
+0057: 77 14
+0059: 48 83 f9 1a
+005d: 72 03
+005f: 88 04 17
+0062: 48 ff c1
+0065: eb 9b
+0067: b8 01 00 00 00
+006c: c3
+006d: 31 c0
+006f: c3

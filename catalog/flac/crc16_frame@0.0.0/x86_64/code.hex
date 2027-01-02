@@ -1,24 +1,24 @@
-0000: 48 81 fe 00 10 00 00 ; cmp rsi,0x1000
-0007: 77 3b                ; ja 0x44
-0009: 31 c0                ; xor eax,eax
-000b: 45 31 c0             ; xor r8d,r8d
-000e: 49 39 f0             ; cmp r8,rsi
-0011: 73 2b                ; jae 0x3e
-0013: 42 0f b6 0c 07       ; movzx ecx,BYTE PTR [rdi+r8*1]
-0018: c1 e1 08             ; shl ecx,0x8
-001b: 31 c8                ; xor eax,ecx
-001d: 45 31 c9             ; xor r9d,r9d
-0020: 41 83 f9 08          ; cmp r9d,0x8
-0024: 73 13                ; jae 0x39
-0026: d1 e0                ; shl eax,0x1
-0028: a9 00 00 01 00       ; test eax,0x10000
-002d: 74 05                ; je 0x34
-002f: 35 05 80 01 00       ; xor eax,0x18005
-0034: 41 ff c1             ; inc r9d
-0037: eb e7                ; jmp 0x20
-0039: 49 ff c0             ; inc r8
-003c: eb d0                ; jmp 0xe
-003e: 25 ff ff 00 00       ; and eax,0xffff
-0043: c3                   ; ret
-0044: 48 c7 c0 ff ff ff ff ; mov rax,-1
-004b: c3                   ; ret
+0000: 48 81 fe 00 10 00 00
+0007: 77 3b
+0009: 31 c0
+000b: 45 31 c0
+000e: 49 39 f0
+0011: 73 2b
+0013: 42 0f b6 0c 07
+0018: c1 e1 08
+001b: 31 c8
+001d: 45 31 c9
+0020: 41 83 f9 08
+0024: 73 13
+0026: d1 e0
+0028: a9 00 00 01 00
+002d: 74 05
+002f: 35 05 80 01 00
+0034: 41 ff c1
+0037: eb e7
+0039: 49 ff c0
+003c: eb d0
+003e: 25 ff ff 00 00
+0043: c3
+0044: 48 c7 c0 ff ff ff ff
+004b: c3

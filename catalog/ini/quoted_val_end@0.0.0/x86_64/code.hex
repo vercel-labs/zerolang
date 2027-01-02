@@ -1,38 +1,38 @@
 ; ini/quoted_val_end (linux-x86_64, zerolang-leaf-v1)
 ; rdi = val, rsi = len -> rax = offset of closing '\'' or '"' (1..len-1), or -1
 ; dl=quote, r8d=esc, rcx=i, eax=b
-0000: 48 83 fe 02          ; cmp rsi, 2
-0004: 72 49                ; jb fail
-0006: 0f b6 17             ; movzx edx, byte ptr [rdi]
-0009: 83 fa 27             ; cmp edx, 0x27
-000c: 74 05                ; je start
-000e: 83 fa 22             ; cmp edx, 0x22
-0011: 75 3c                ; jne fail
-0013: b9 01 00 00 00       ; start: mov ecx, 1
-0018: 45 31 c0             ; xor r8d, r8d
-001b: 48 39 f1             ; loop: cmp rcx, rsi
-001e: 73 2f                ; jae fail
-0020: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
-0024: 85 c0                ; test eax, eax
-0026: 74 27                ; jz fail
-0028: 3c 0a                ; cmp al, 0x0a
-002a: 74 23                ; je fail
-002c: 3c 0d                ; cmp al, 0x0d
-002e: 74 1f                ; je fail
-0030: 45 85 c0             ; test r8d, r8d
-0033: 74 05                ; jz not_esc
-0035: 45 31 c0             ; xor r8d, r8d
-0038: eb 10                ; jmp next
-003a: 39 d0                ; not_esc: cmp eax, edx
-003c: 74 19                ; je ok
-003e: 83 fa 22             ; cmp edx, 0x22
-0041: 75 07                ; jne next
-0043: 3c 5c                ; cmp al, 0x5c
-0045: 75 03                ; jne next
-0047: 41 ff c0             ; inc r8d
-004a: 48 ff c1             ; next: inc rcx
-004d: eb cc                ; jmp loop
-004f: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-0056: c3                   ; ret
-0057: 48 89 c8             ; ok: mov rax, rcx
-005a: c3                   ; ret
+0000: 48 83 fe 02
+0004: 72 49
+0006: 0f b6 17
+0009: 83 fa 27
+000c: 74 05
+000e: 83 fa 22
+0011: 75 3c
+0013: b9 01 00 00 00
+0018: 45 31 c0
+001b: 48 39 f1
+001e: 73 2f
+0020: 0f b6 04 0f
+0024: 85 c0
+0026: 74 27
+0028: 3c 0a
+002a: 74 23
+002c: 3c 0d
+002e: 74 1f
+0030: 45 85 c0
+0033: 74 05
+0035: 45 31 c0
+0038: eb 10
+003a: 39 d0
+003c: 74 19
+003e: 83 fa 22
+0041: 75 07
+0043: 3c 5c
+0045: 75 03
+0047: 41 ff c0
+004a: 48 ff c1
+004d: eb cc
+004f: 48 c7 c0 ff ff ff ff
+0056: c3
+0057: 48 89 c8
+005a: c3

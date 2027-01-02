@@ -14,5 +14,5 @@
 0037: 01                                           ; 1 body
 0038: 0d                                           ; body size (13 bytes)
 0039: 00                                           ; 0 locals
-003a: 20 00 41 80 b0 03 6b 41 ff 0f 4d             ; (u - 0xd800) <=u 0x07ff
-0045: 0b                                           ; end
+003a: 20 00 41 80 b0 03 6b 41 ff 0f 4d
+0045: 0b

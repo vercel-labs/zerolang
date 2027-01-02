@@ -1,14 +1,14 @@
 ; pem/is_proc_type_hdr (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 10 and buf starts with "Proc-Type:", else 0
-0000: 48 83 fe 0a                   ; cmp rsi, 10
-0004: 72 20                         ; jb ret0 (0026)
-0006: 48 b8 50 72 6f 63 2d 54 79 70 ; movabs rax, 0x7079542d636f7250
-0010: 48 39 07                      ; cmp qword ptr [rdi], rax
-0013: 75 11                         ; jne ret0 (0026)
-0015: 0f b7 47 08                   ; movzx eax, word ptr [rdi + 8]
-0019: 3d 65 3a 00 00                ; cmp eax, 0x3a65
-001e: 75 06                         ; jne ret0 (0026)
-0020: b8 01 00 00 00                ; mov eax, 1
-0025: c3                            ; ret
-0026: 31 c0                         ; ret0: xor eax, eax
-0028: c3                            ; ret
+0000: 48 83 fe 0a
+0004: 72 20
+0006: 48 b8 50 72 6f 63 2d 54 79 70
+0010: 48 39 07
+0013: 75 11
+0015: 0f b7 47 08
+0019: 3d 65 3a 00 00
+001e: 75 06
+0020: b8 01 00 00 00
+0025: c3
+0026: 31 c0
+0028: c3

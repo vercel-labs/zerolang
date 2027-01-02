@@ -1,57 +1,57 @@
 ; font/arabic_contextual_forms (linux-x86_64, zerolang-func-v2)
 ; rdi=out_forms(u8*), rsi=jtypes(u8*), rdx=len(<=256) -> rax=len or -1
-0000: 48 81 fa 00 01 00 00       ; cmp rdx, 256
-0007: 0f 87 9f 00 00 00          ; ja fail
-000d: 31 c9                      ; xor ecx, ecx
-000f: 45 31 c0                   ; xor r8d, r8d
-0012: 45 31 c9                   ; xor r9d, r9d
-0015: 45 31 d2                   ; xor r10d, r10d
-0018: 48 39 d1                   ; loop: cmp rcx, rdx
-001b: 0f 83 87 00 00 00          ; jae done
-0021: 44 0f b6 1c 0e             ; movzx r11d, byte [rsi + rcx]
-0026: 41 83 fb 04                ; cmp r11d, 4
-002a: 75 06                      ; jne non_t
-002c: c6 04 0f 00                ; mov byte [rdi + rcx], 0
-0030: eb 6e                      ; jmp step_i
-0032: 41 83 f9 02                ; non_t: cmp r9d, 2
-0036: 74 0c                      ; je chk_cur
-0038: 41 83 f9 03                ; cmp r9d, 3
-003c: 74 06                      ; je chk_cur
-003e: 41 83 f9 05                ; cmp r9d, 5
-0042: 75 35                      ; jne no_join
-0044: 41 8d 43 ff                ; chk_cur: lea eax, [r11 - 1]
-0048: 83 f8 02                   ; cmp eax, 2
-004b: 77 2c                      ; ja no_join
-004d: 49 39 d0                   ; cmp r8, rdx
-0050: 73 18                      ; jae cur_join
-0052: 41 83 fa 01                ; cmp r10d, 1
-0056: 75 07                      ; jne chk_pf4
-0058: 42 c6 04 07 02             ; mov byte [rdi + r8], 2
-005d: eb 0b                      ; jmp cur_join
-005f: 41 83 fa 04                ; chk_pf4: cmp r10d, 4
-0063: 75 05                      ; jne cur_join
-0065: 42 c6 04 07 03             ; mov byte [rdi + r8], 3
-006a: 31 c0                      ; cur_join: xor eax, eax
-006c: 41 83 fb 03                ; cmp r11d, 3
-0070: 74 22                      ; je emit
-0072: b8 04 00 00 00             ; mov eax, 4
-0077: eb 1b                      ; jmp emit
-0079: 41 83 fb 01                ; no_join: cmp r11d, 1
-007d: 74 10                      ; je set_isol
-007f: 41 83 fb 02                ; cmp r11d, 2
-0083: 74 0a                      ; je set_isol
-0085: 41 83 fb 05                ; cmp r11d, 5
-0089: 74 04                      ; je set_isol
-008b: 31 c0                      ; xor eax, eax
-008d: eb 05                      ; jmp emit
-008f: b8 01 00 00 00             ; set_isol: mov eax, 1
-0094: 88 04 0f                   ; emit: mov byte [rdi + rcx], al
-0097: 49 89 c8                   ; mov r8, rcx
-009a: 45 89 d9                   ; mov r9d, r11d
-009d: 41 89 c2                   ; mov r10d, eax
-00a0: 48 ff c1                   ; step_i: inc rcx
-00a3: e9 70 ff ff ff             ; jmp loop
-00a8: 48 89 d0                   ; done: mov rax, rdx
-00ab: c3                         ; ret
-00ac: 48 c7 c0 ff ff ff ff       ; fail: mov rax, -1
-00b3: c3                         ; ret
+0000: 48 81 fa 00 01 00 00
+0007: 0f 87 9f 00 00 00
+000d: 31 c9
+000f: 45 31 c0
+0012: 45 31 c9
+0015: 45 31 d2
+0018: 48 39 d1
+001b: 0f 83 87 00 00 00
+0021: 44 0f b6 1c 0e
+0026: 41 83 fb 04
+002a: 75 06
+002c: c6 04 0f 00
+0030: eb 6e
+0032: 41 83 f9 02
+0036: 74 0c
+0038: 41 83 f9 03
+003c: 74 06
+003e: 41 83 f9 05
+0042: 75 35
+0044: 41 8d 43 ff
+0048: 83 f8 02
+004b: 77 2c
+004d: 49 39 d0
+0050: 73 18
+0052: 41 83 fa 01
+0056: 75 07
+0058: 42 c6 04 07 02
+005d: eb 0b
+005f: 41 83 fa 04
+0063: 75 05
+0065: 42 c6 04 07 03
+006a: 31 c0
+006c: 41 83 fb 03
+0070: 74 22
+0072: b8 04 00 00 00
+0077: eb 1b
+0079: 41 83 fb 01
+007d: 74 10
+007f: 41 83 fb 02
+0083: 74 0a
+0085: 41 83 fb 05
+0089: 74 04
+008b: 31 c0
+008d: eb 05
+008f: b8 01 00 00 00
+0094: 88 04 0f
+0097: 49 89 c8
+009a: 45 89 d9
+009d: 41 89 c2
+00a0: 48 ff c1
+00a3: e9 70 ff ff ff
+00a8: 48 89 d0
+00ab: c3
+00ac: 48 c7 c0 ff ff ff ff
+00b3: c3

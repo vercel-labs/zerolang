@@ -122,6 +122,12 @@ same string.
   </svg>
 </Figure>
 
+## Authoring `code.hex`
+
+Write intent section headers (such as `; === ... ===`) that describe what a block does. Do not write
+per-instruction assembly comments on instruction lines. Run `zero disassemble --file <arch>/code.hex --raw`
+to read decoded instructions directly from the bytes.
+
 ## Check a bundle
 
 [Validate the bundle](/docs/cli/verifier-and-catalog#zero-catalog-validate) to check its files,

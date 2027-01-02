@@ -1,23 +1,23 @@
-0000: 05 00 80 d2                ; mov x5, #0            ; woken = 0
-0004: 06 00 80 d2                ; mov x6, #0            ; i = 0
-0008: df 00 03 eb                ; loop: cmp x6, x3      ; i < n_ev?
-000c: 42 02 00 54                ; b.hs done
-0010: 07 78 66 b8                ; ldr w7, [x0, x6, lsl #2] ; fd_events[i]
-0014: c7 01 00 34                ; cbz w7, next
-0018: 27 78 66 b8                ; ldr w7, [x1, x6, lsl #2] ; tid = fd_tasks[i]
-001c: ff 00 04 f1                ; cmp x7, #256          ; tid < 256?
-0020: 62 01 00 54                ; b.hs next
-0024: e7 1c 40 92                ; and x7, x7, #255      ; prove tid in [0..255]
-0028: ff 00 04 eb                ; cmp x7, x4            ; tid < n_tasks?
-002c: 02 01 00 54                ; b.hs next
-0030: 48 68 67 38                ; ldrb w8, [x2, x7]     ; s = states[tid]
-0034: 08 19 00 12                ; and w8, w8, #0x7f     ; ignore TIMER_ARMED bit 7
-0038: 1f 0d 00 71                ; cmp w8, #3            ; WAITING (3)?
-003c: 81 00 00 54                ; b.ne next
-0040: 28 00 80 52                ; mov w8, #1            ; READY (1), disarm timer
-0044: 48 68 27 38                ; strb w8, [x2, x7]
-0048: a5 04 00 91                ; add x5, x5, #1        ; woken++
-004c: c6 04 00 91                ; next: add x6, x6, #1
-0050: ee ff ff 17                ; b loop
-0054: e0 03 05 aa                ; done: mov x0, x5
-0058: c0 03 5f d6                ; ret
+0000: 05 00 80 d2
+0004: 06 00 80 d2
+0008: df 00 03 eb
+000c: 42 02 00 54
+0010: 07 78 66 b8
+0014: c7 01 00 34
+0018: 27 78 66 b8
+001c: ff 00 04 f1
+0020: 62 01 00 54
+0024: e7 1c 40 92
+0028: ff 00 04 eb
+002c: 02 01 00 54
+0030: 48 68 67 38
+0034: 08 19 00 12
+0038: 1f 0d 00 71
+003c: 81 00 00 54
+0040: 28 00 80 52
+0044: 48 68 27 38
+0048: a5 04 00 91
+004c: c6 04 00 91
+0050: ee ff ff 17
+0054: e0 03 05 aa
+0058: c0 03 5f d6

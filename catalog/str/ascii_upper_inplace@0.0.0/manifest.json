@@ -275,12 +275,12 @@
       },
       "files": {
         "intent.md": "sha256:615f5b4028a4e171a1a89c28cbeec2d54834f6aaa2f3826668e4ca15acd406fd",
-        "wasm32/code.hex": "sha256:a0c2c66a97e3fdfa1fc4a03e922d0423a5f7d86d8b515a33760f73dcfe6f3204",
+        "wasm32/code.hex": "sha256:1278be78e1b0b331ae8d713d313acfb2f74174dd3c954b692d8245900fb0978d",
         "wasm32/proof.json": "sha256:207cdd8f7b27640c61a70661bc629e705a90dfc5d797fee5ce6995620fa3dafd",
         "wasm32/spec.json": "sha256:a1ecc01be3fa5ddc81a90e3da3270ed1eb344a56d9d2bc64490a102748c1476e",
         "wasm32/tests/public.json": "sha256:6041d5870c9b2e9453d229a295aaecd521353f86e9a0cc94d2e8505fa2580cb2"
       },
-      "bundle_digest": "sha256:bc2380566adbb24ff3f8bc3f9a51f5e10c0ef190f872142db3b31144b388d1aa",
+      "bundle_digest": "sha256:9d0c5871fbc77df264ef1eccfe97f73be1f5b278e434abd2f143bfd8567754f5",
       "tests_digest": "sha256:adf4a82e4202e0555847c89834513e64a2bab2e077809be0a39c70a11a43ef4b",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): in-place ASCII lowercase-to-uppercase — exact written==len (0 + mem_unchanged_all on OOB/empty), bit-exact buf[0] & buf[len-1] conversion, and frame_outside(buf, 0, len)."
     }

@@ -1,23 +1,23 @@
 ; grpc/is_grpc_content_type (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if [buf, buf + len) is "application/grpc" optionally followed by '+' or ';', else 0
-0000: 48 83 fe 10                   ; cmp rsi, 16
-0004: 72 3a                         ; jb ret0 (0040)
-0006: 48 b8 61 70 70 6c 69 63 61 74 ; movabs rax, 0x746163696c707061
-0010: 48 39 07                      ; cmp qword ptr [rdi], rax
-0013: 75 2b                         ; jne ret0 (0040)
-0015: 48 b8 69 6f 6e 2f 67 72 70 63 ; movabs rax, 0x637072672f6e6f69
-001f: 48 39 47 08                   ; cmp qword ptr [rdi + 8], rax
-0023: 75 1b                         ; jne ret0 (0040)
-0025: 48 83 fe 10                   ; cmp rsi, 16
-0029: 74 0f                         ; je ret1 (003a)
-002b: 0f b6 47 10                   ; movzx eax, byte ptr [rdi + 16]
-002f: 3c 2b                         ; cmp al, 0x2b
-0031: 74 07                         ; je ret1 (003a)
-0033: 3c 3b                         ; cmp al, 0x3b
-0035: 74 03                         ; je ret1 (003a)
-0037: 31 c0                         ; xor eax, eax
-0039: c3                            ; ret
-003a: b8 01 00 00 00                ; ret1: mov eax, 1
-003f: c3                            ; ret
-0040: 31 c0                         ; ret0: xor eax, eax
-0042: c3                            ; ret
+0000: 48 83 fe 10
+0004: 72 3a
+0006: 48 b8 61 70 70 6c 69 63 61 74
+0010: 48 39 07
+0013: 75 2b
+0015: 48 b8 69 6f 6e 2f 67 72 70 63
+001f: 48 39 47 08
+0023: 75 1b
+0025: 48 83 fe 10
+0029: 74 0f
+002b: 0f b6 47 10
+002f: 3c 2b
+0031: 74 07
+0033: 3c 3b
+0035: 74 03
+0037: 31 c0
+0039: c3
+003a: b8 01 00 00 00
+003f: c3
+0040: 31 c0
+0042: c3

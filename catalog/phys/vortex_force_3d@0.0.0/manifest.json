@@ -448,10 +448,10 @@
       },
       "files": {
         "intent.md": "sha256:3138637d3c9c4cca3046b917782dc2489b260a9da9507be5207ffd5a6b1891fd",
-        "wasm32/code.hex": "sha256:84fbda04960a6d4eba57583b7e68a20a588aff868c7afc0fbb1a7ce2c182aca2",
+        "wasm32/code.hex": "sha256:24b89d0595d2b53b22c1d5fa4489ee4a333e993b6a8322a4c81aaeb34f1db121",
         "wasm32/tests/public.json": "sha256:4a3b0d5c75182de923ac1987e33e6df9cb2e67baeaa42d42deac27d50c27d5a3"
       },
-      "bundle_digest": "sha256:14cba9ec0f449afa95a2f0fb2021a5ac2aefeed30e66e981b3f5f045b6796222",
+      "bundle_digest": "sha256:7a17a55fc757c776d589796b7285b7c411693094fce93e17a4952c62030df949",
       "tests_digest": "sha256:2ce13519e07f8f47a49bbca5414d63e069302958e18dc6cc685258ee4061c14e"
     }
   }

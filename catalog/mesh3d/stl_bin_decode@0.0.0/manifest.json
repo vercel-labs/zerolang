@@ -150,9 +150,9 @@
       "files": {
         "intent.md": "sha256:a107d01f009c6e42f9e72b97351ee1c4e36a3b5ba67a84b78d8b5c320013d1b8",
         "tests/public.json": "sha256:549db475a065a7c6b9bdb565bfa7ecda440238b3e253d170f5cbc55240874378",
-        "x86_64/code.hex": "sha256:07e7fab23452bbe9f72a73df869129d26e5f34a088916f866dd9024e80eb3007"
+        "x86_64/code.hex": "sha256:c93ef43fd3d7afe5c44b69ee936d1aebbb3d54c9565f2405f0de35febee74043"
       },
-      "bundle_digest": "sha256:b530cbdf4067f1b6a4982ed670a771d96c2f8ebfa57643e5ca2b6325cde76b32",
+      "bundle_digest": "sha256:57f7395022c50027fb4f5f03952b27c26a6c0b79ccfdadbce97b1934f5b3053d",
       "tests_digest": "sha256:2e592c419d8b7abbf07c87c707603c47e048a81d1567e847f8a8273ead952928"
     },
     "arm64": {
@@ -314,13 +314,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:6b210ef28342d474d3851a2b976e963d8cee203710f94582b02a2308ded0d44f",
+        "arm64/code.hex": "sha256:508c886ba4d694feb933cf57cb050486331fca3f791861efb76a4e707d0c85c1",
         "arm64/proof.json": "sha256:9fd413c2b1bddc805e8e8cda35715fd94cd222c36446a0221e65282a15148676",
         "arm64/spec.json": "sha256:75bbb791372187aba2aeb75dfcffa01d9031b218f66d8d867a2e989179bfc9c8",
         "intent.md": "sha256:a107d01f009c6e42f9e72b97351ee1c4e36a3b5ba67a84b78d8b5c320013d1b8",
         "tests/public.json": "sha256:549db475a065a7c6b9bdb565bfa7ecda440238b3e253d170f5cbc55240874378"
       },
-      "bundle_digest": "sha256:a1351728c0fb4cf00a9dfa3da14b0a0aceeae65bd33b3b908aa2813291e73b73",
+      "bundle_digest": "sha256:348ea6528ca520caf9f387f7ab41176c970023c8f0a2d26b86925e559af0af23",
       "tests_digest": "sha256:2e592c419d8b7abbf07c87c707603c47e048a81d1567e847f8a8273ead952928",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free linux-aarch64, zero stack, requires disjoint out_verts/out_meta/stl): status in {-1, 0..max_tris}, invalid header/OOB -> -1 + mem_unchanged_all, exact 1-triangle binary STL unpack witness (normal[0], attr u16->u32, vert[0] bit-exact), and termination of triangle/vertex loops; multi-triangle meshes are additionally verified by the concrete test suite."
     },

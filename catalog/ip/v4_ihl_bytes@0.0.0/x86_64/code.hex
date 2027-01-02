@@ -1,13 +1,13 @@
 ; ip/v4_ihl_bytes (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = RFC 791 §3.1 IPv4 header byte length (20..60) if len >= 20, ver == 4, and IHL >= 5, else 0
-0000: 48 83 fe 14 ; cmp rsi, 20
-0004: 72 12       ; jb ret0
-0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
-0009: 83 e8 45    ; sub eax, 0x45
-000c: 83 f8 0a    ; cmp eax, 10
-000f: 77 07       ; ja ret0
-0011: 83 c0 05    ; add eax, 5
-0014: c1 e0 02    ; shl eax, 2
-0017: c3          ; ret
-0018: 31 c0       ; ret0: xor eax, eax
-001a: c3          ; ret
+0000: 48 83 fe 14
+0004: 72 12
+0006: 0f b6 07
+0009: 83 e8 45
+000c: 83 f8 0a
+000f: 77 07
+0011: 83 c0 05
+0014: c1 e0 02
+0017: c3
+0018: 31 c0
+001a: c3

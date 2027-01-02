@@ -1,29 +1,29 @@
-0000: 89 c9                 ; mov ecx, ecx                ; n
-0002: 45 31 c9              ; xor r9d, r9d                ; i = 0
-0005: 49 39 c9              ; loop: cmp r9, rcx
-0008: 73 46                 ; jae done                    ; -> 0x50
-000a: 42 0f b6 04 0e        ; movzx eax, byte [rsi+r9]    ; a[i]
-000f: 46 0f b6 14 0a        ; movzx r10d, byte [rdx+r9]   ; b[i]
-0014: 41 83 f8 01           ; cmp r8d, 1
-0018: 77 14                 ; ja op_2_3                   ; -> 0x2e
-001a: 74 09                 ; je op_1                     ; -> 0x25
-001c: 44 39 d0              ; cmp eax, r10d               ; op 0: max
-001f: 41 0f 42 c2           ; cmovb eax, r10d
-0023: eb 22                 ; jmp store                   ; -> 0x47
-0025: 44 39 d0              ; op_1: cmp eax, r10d         ; op 1: min
-0028: 41 0f 47 c2           ; cmova eax, r10d
-002c: eb 19                 ; jmp store                   ; -> 0x47
-002e: 41 83 f8 02           ; op_2_3: cmp r8d, 2
-0032: 75 0c                 ; jne op_3                    ; -> 0x40
-0034: 45 31 db              ; op_2: xor r11d, r11d        ; op 2: sat_sub
-0037: 44 29 d0              ; sub eax, r10d
-003a: 41 0f 42 c3           ; cmovb eax, r11d
-003e: eb 07                 ; jmp store                   ; -> 0x47
-0040: 44 29 d0              ; op_3: sub eax, r10d         ; op 3: |a - b|
-0043: 73 02                 ; jnc store                   ; -> 0x47
-0045: f7 d8                 ; neg eax
-0047: 42 88 04 0f           ; store: mov byte [rdi+r9], al
-004b: 49 ff c1              ; inc r9
-004e: eb b5                 ; jmp loop                    ; -> 0x05
-0050: 31 c0                 ; done: xor eax, eax
-0052: c3                    ; ret
+0000: 89 c9
+0002: 45 31 c9
+0005: 49 39 c9
+0008: 73 46
+000a: 42 0f b6 04 0e
+000f: 46 0f b6 14 0a
+0014: 41 83 f8 01
+0018: 77 14
+001a: 74 09
+001c: 44 39 d0
+001f: 41 0f 42 c2
+0023: eb 22
+0025: 44 39 d0
+0028: 41 0f 47 c2
+002c: eb 19
+002e: 41 83 f8 02
+0032: 75 0c
+0034: 45 31 db
+0037: 44 29 d0
+003a: 41 0f 42 c3
+003e: eb 07
+0040: 44 29 d0
+0043: 73 02
+0045: f7 d8
+0047: 42 88 04 0f
+004b: 49 ff c1
+004e: eb b5
+0050: 31 c0
+0052: c3

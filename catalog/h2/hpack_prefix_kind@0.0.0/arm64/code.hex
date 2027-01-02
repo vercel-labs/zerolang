@@ -1,17 +1,17 @@
 ; h2-arm64/hpack_prefix_kind (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = b (0..255) -> x0 = HPACK representation kind (1=indexed, 2=inc, 3=size_update, 4=never_idx, 0=without_idx)
-0000: 00 1c 00 12 ; and w0, w0, #0xff
-0004: c0 00 38 37 ; tbnz w0, #7, ret1 (001c)
-0008: e0 00 30 37 ; tbnz w0, #6, ret2 (0024)
-000c: 00 01 28 37 ; tbnz w0, #5, ret3 (002c)
-0010: 20 01 20 37 ; tbnz w0, #4, ret4 (0034)
-0014: 00 00 80 d2 ; movz x0, #0
-0018: c0 03 5f d6 ; ret
-001c: 20 00 80 d2 ; ret1: movz x0, #1
-0020: c0 03 5f d6 ; ret
-0024: 40 00 80 d2 ; ret2: movz x0, #2
-0028: c0 03 5f d6 ; ret
-002c: 60 00 80 d2 ; ret3: movz x0, #3
-0030: c0 03 5f d6 ; ret
-0034: 80 00 80 d2 ; ret4: movz x0, #4
-0038: c0 03 5f d6 ; ret
+0000: 00 1c 00 12
+0004: c0 00 38 37
+0008: e0 00 30 37
+000c: 00 01 28 37
+0010: 20 01 20 37
+0014: 00 00 80 d2
+0018: c0 03 5f d6
+001c: 20 00 80 d2
+0020: c0 03 5f d6
+0024: 40 00 80 d2
+0028: c0 03 5f d6
+002c: 60 00 80 d2
+0030: c0 03 5f d6
+0034: 80 00 80 d2
+0038: c0 03 5f d6

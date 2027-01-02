@@ -1,62 +1,62 @@
 ; yaml/block_scalar_hdr (linux-x86_64, zerolang-func-v2)
 ; rdi = buf, rsi = len -> rax = (style<<8)|(chomp<<4)|indent (0x100..0x229), or -1
 ; rax=hdr, rcx=i, r8d=st (0=mods, 1=trail_ws), edx=c
-0000: 48 85 f6             ; test rsi, rsi
-0003: 0f 84 8d 00 00 00    ; jz fail
-0009: 0f b6 17             ; movzx edx, byte ptr [rdi]
-000c: b8 00 01 00 00       ; mov eax, 0x100
-0011: 83 fa 7c             ; cmp edx, 0x7c
-0014: 74 0a                ; je start
-0016: b8 00 02 00 00       ; mov eax, 0x200
-001b: 83 fa 3e             ; cmp edx, 0x3e
-001e: 75 76                ; jne fail
-0020: b9 01 00 00 00       ; start: mov ecx, 1
-0025: 45 31 c0             ; xor r8d, r8d
-0028: 48 39 f1             ; loop: cmp rcx, rsi
-002b: 73 63                ; jae done
-002d: 0f b6 14 0f          ; movzx edx, byte ptr [rdi + rcx]
-0031: 45 85 c0             ; test r8d, r8d
-0034: 75 41                ; jnz trail
-0036: 83 fa 2d             ; cmp edx, 0x2d
-0039: 75 08                ; jne chk_plus
-003b: a8 30                ; test al, 0x30
-003d: 75 57                ; jnz fail
-003f: 0c 10                ; or al, 0x10
-0041: eb 4e                ; jmp next
-0043: 83 fa 2b             ; chk_plus: cmp edx, 0x2b
-0046: 75 08                ; jne chk_dig
-0048: a8 30                ; test al, 0x30
-004a: 75 4a                ; jnz fail
-004c: 0c 20                ; or al, 0x20
-004e: eb 41                ; jmp next
-0050: 8d 52 cf             ; chk_dig: lea edx, [rdx - 0x31]
-0053: 83 fa 08             ; cmp edx, 8
-0056: 77 0a                ; ja chk_mod_end
-0058: a8 0f                ; test al, 0x0f
-005a: 75 3a                ; jnz fail
-005c: ff c2                ; inc edx
-005e: 08 d0                ; or al, dl
-0060: eb 2f                ; jmp next
-0062: 0f b6 14 0f          ; chk_mod_end: movzx edx, byte ptr [rdi + rcx]
-0066: 83 fa 20             ; cmp edx, 0x20
-0069: 74 07                ; je set_ws
-006b: 83 fa 09             ; cmp edx, 0x09
-006e: 74 02                ; je set_ws
-0070: eb 14                ; jmp chk_eol
-0072: 41 ff c0             ; set_ws: inc r8d
-0075: eb 1a                ; jmp next
-0077: 83 fa 20             ; trail: cmp edx, 0x20
-007a: 74 15                ; je next
-007c: 83 fa 09             ; cmp edx, 0x09
-007f: 74 10                ; je next
-0081: 83 fa 23             ; cmp edx, 0x23
-0084: 74 0a                ; je done
-0086: 83 fa 0a             ; chk_eol: cmp edx, 0x0a
-0089: 74 05                ; je done
-008b: 83 fa 0d             ; cmp edx, 0x0d
-008e: 75 06                ; jne fail
-0090: c3                   ; done: ret
-0091: 48 ff c1             ; next: inc rcx
-0094: eb 92                ; jmp loop
-0096: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-009d: c3                   ; ret
+0000: 48 85 f6
+0003: 0f 84 8d 00 00 00
+0009: 0f b6 17
+000c: b8 00 01 00 00
+0011: 83 fa 7c
+0014: 74 0a
+0016: b8 00 02 00 00
+001b: 83 fa 3e
+001e: 75 76
+0020: b9 01 00 00 00
+0025: 45 31 c0
+0028: 48 39 f1
+002b: 73 63
+002d: 0f b6 14 0f
+0031: 45 85 c0
+0034: 75 41
+0036: 83 fa 2d
+0039: 75 08
+003b: a8 30
+003d: 75 57
+003f: 0c 10
+0041: eb 4e
+0043: 83 fa 2b
+0046: 75 08
+0048: a8 30
+004a: 75 4a
+004c: 0c 20
+004e: eb 41
+0050: 8d 52 cf
+0053: 83 fa 08
+0056: 77 0a
+0058: a8 0f
+005a: 75 3a
+005c: ff c2
+005e: 08 d0
+0060: eb 2f
+0062: 0f b6 14 0f
+0066: 83 fa 20
+0069: 74 07
+006b: 83 fa 09
+006e: 74 02
+0070: eb 14
+0072: 41 ff c0
+0075: eb 1a
+0077: 83 fa 20
+007a: 74 15
+007c: 83 fa 09
+007f: 74 10
+0081: 83 fa 23
+0084: 74 0a
+0086: 83 fa 0a
+0089: 74 05
+008b: 83 fa 0d
+008e: 75 06
+0090: c3
+0091: 48 ff c1
+0094: eb 92
+0096: 48 c7 c0 ff ff ff ff
+009d: c3

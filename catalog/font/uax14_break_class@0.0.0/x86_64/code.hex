@@ -1,100 +1,100 @@
 ; font/uax14_break_class (linux-x86_64, zerolang-func-v2)
 ; rdi = cp (u32) -> rax = UAX#14 subset break class (0..8)
-0000: 83 ff 0a                ; cmp edi, 0x0a
-0003: 74 1d                   ; je ret2
-0005: 83 ff 0c                ; cmp edi, 0x0c
-0008: 74 18                   ; je ret2
-000a: 83 ff 0d                ; cmp edi, 0x0d
-000d: 74 13                   ; je ret2
-000f: 81 ff 85 00 00 00       ; cmp edi, 0x85
-0015: 74 0b                   ; je ret2
-0017: 8d 87 d8 df ff ff       ; lea eax, [rdi - 0x2028]
-001d: 83 f8 01                ; cmp eax, 1
-0020: 77 06                   ; ja chk_sp
-0022: b8 02 00 00 00          ; ret2: mov eax, 2
-0027: c3                      ; ret
-0028: 83 ff 20                ; chk_sp: cmp edi, 0x20
-002b: 74 05                   ; je ret1
-002d: 83 ff 09                ; cmp edi, 0x09
-0030: 75 06                   ; jne chk_gl
-0032: b8 01 00 00 00          ; ret1: mov eax, 1
-0037: c3                      ; ret
-0038: 81 ff a0 00 00 00       ; chk_gl: cmp edi, 0xa0
-003e: 74 20                   ; je ret7
-0040: 81 ff 11 20 00 00       ; cmp edi, 0x2011
-0046: 74 18                   ; je ret7
-0048: 81 ff 2f 20 00 00       ; cmp edi, 0x202f
-004e: 74 10                   ; je ret7
-0050: 81 ff 60 20 00 00       ; cmp edi, 0x2060
-0056: 74 08                   ; je ret7
-0058: 81 ff ff fe 00 00       ; cmp edi, 0xfeff
-005e: 75 06                   ; jne chk_ba
-0060: b8 07 00 00 00          ; ret7: mov eax, 7
-0065: c3                      ; ret
-0066: 83 ff 2d                ; chk_ba: cmp edi, 0x2d
-0069: 74 28                   ; je ret3
-006b: 83 ff 2f                ; cmp edi, 0x2f
-006e: 74 23                   ; je ret3
-0070: 81 ff ad 00 00 00       ; cmp edi, 0xad
-0076: 74 1b                   ; je ret3
-0078: 81 ff 0b 20 00 00       ; cmp edi, 0x200b
-007e: 74 13                   ; je ret3
-0080: 81 ff 10 20 00 00       ; cmp edi, 0x2010
-0086: 74 0b                   ; je ret3
-0088: 8d 87 ed df ff ff       ; lea eax, [rdi - 0x2013]
-008e: 83 f8 01                ; cmp eax, 1
-0091: 77 06                   ; ja chk_op
-0093: b8 03 00 00 00          ; ret3: mov eax, 3
-0098: c3                      ; ret
-0099: 83 ff 28                ; chk_op: cmp edi, 0x28
-009c: 74 22                   ; je ret4
-009e: 83 ff 5b                ; cmp edi, 0x5b
-00a1: 74 1d                   ; je ret4
-00a3: 83 ff 7b                ; cmp edi, 0x7b
-00a6: 74 18                   ; je ret4
-00a8: 81 ff ab 00 00 00       ; cmp edi, 0xab
-00ae: 74 10                   ; je ret4
-00b0: 81 ff 18 20 00 00       ; cmp edi, 0x2018
-00b6: 74 08                   ; je ret4
-00b8: 81 ff 1c 20 00 00       ; cmp edi, 0x201c
-00be: 75 06                   ; jne chk_cl
-00c0: b8 04 00 00 00          ; ret4: mov eax, 4
-00c5: c3                      ; ret
-00c6: 83 ff 29                ; chk_cl: cmp edi, 0x29
-00c9: 74 22                   ; je ret5
-00cb: 83 ff 5d                ; cmp edi, 0x5d
-00ce: 74 1d                   ; je ret5
-00d0: 83 ff 7d                ; cmp edi, 0x7d
-00d3: 74 18                   ; je ret5
-00d5: 81 ff bb 00 00 00       ; cmp edi, 0xbb
-00db: 74 10                   ; je ret5
-00dd: 81 ff 19 20 00 00       ; cmp edi, 0x2019
-00e3: 74 08                   ; je ret5
-00e5: 81 ff 1d 20 00 00       ; cmp edi, 0x201d
-00eb: 75 06                   ; jne chk_ex
-00ed: b8 05 00 00 00          ; ret5: mov eax, 5
-00f2: c3                      ; ret
-00f3: 83 ff 21                ; chk_ex: cmp edi, 0x21
-00f6: 74 19                   ; je ret6
-00f8: 83 ff 2c                ; cmp edi, 0x2c
-00fb: 74 14                   ; je ret6
-00fd: 83 ff 2e                ; cmp edi, 0x2e
-0100: 74 0f                   ; je ret6
-0102: 83 ff 3a                ; cmp edi, 0x3a
-0105: 74 0a                   ; je ret6
-0107: 83 ff 3b                ; cmp edi, 0x3b
-010a: 74 05                   ; je ret6
-010c: 83 ff 3f                ; cmp edi, 0x3f
-010f: 75 06                   ; jne chk_id
-0111: b8 06 00 00 00          ; ret6: mov eax, 6
-0116: c3                      ; ret
-0117: 8d 87 c0 cf ff ff       ; chk_id: lea eax, [rdi - 0x3040]
-011d: 3d bf 00 00 00          ; cmp eax, 0xbf
-0122: 76 10                   ; jbe ret8
-0124: 8d 87 00 b2 ff ff       ; lea eax, [rdi - 0x4e00]
-012a: 3d ff 51 00 00          ; cmp eax, 0x51ff
-012f: 76 03                   ; jbe ret8
-0131: 31 c0                   ; xor eax, eax
-0133: c3                      ; ret
-0134: b8 08 00 00 00          ; ret8: mov eax, 8
-0139: c3                      ; ret
+0000: 83 ff 0a
+0003: 74 1d
+0005: 83 ff 0c
+0008: 74 18
+000a: 83 ff 0d
+000d: 74 13
+000f: 81 ff 85 00 00 00
+0015: 74 0b
+0017: 8d 87 d8 df ff ff
+001d: 83 f8 01
+0020: 77 06
+0022: b8 02 00 00 00
+0027: c3
+0028: 83 ff 20
+002b: 74 05
+002d: 83 ff 09
+0030: 75 06
+0032: b8 01 00 00 00
+0037: c3
+0038: 81 ff a0 00 00 00
+003e: 74 20
+0040: 81 ff 11 20 00 00
+0046: 74 18
+0048: 81 ff 2f 20 00 00
+004e: 74 10
+0050: 81 ff 60 20 00 00
+0056: 74 08
+0058: 81 ff ff fe 00 00
+005e: 75 06
+0060: b8 07 00 00 00
+0065: c3
+0066: 83 ff 2d
+0069: 74 28
+006b: 83 ff 2f
+006e: 74 23
+0070: 81 ff ad 00 00 00
+0076: 74 1b
+0078: 81 ff 0b 20 00 00
+007e: 74 13
+0080: 81 ff 10 20 00 00
+0086: 74 0b
+0088: 8d 87 ed df ff ff
+008e: 83 f8 01
+0091: 77 06
+0093: b8 03 00 00 00
+0098: c3
+0099: 83 ff 28
+009c: 74 22
+009e: 83 ff 5b
+00a1: 74 1d
+00a3: 83 ff 7b
+00a6: 74 18
+00a8: 81 ff ab 00 00 00
+00ae: 74 10
+00b0: 81 ff 18 20 00 00
+00b6: 74 08
+00b8: 81 ff 1c 20 00 00
+00be: 75 06
+00c0: b8 04 00 00 00
+00c5: c3
+00c6: 83 ff 29
+00c9: 74 22
+00cb: 83 ff 5d
+00ce: 74 1d
+00d0: 83 ff 7d
+00d3: 74 18
+00d5: 81 ff bb 00 00 00
+00db: 74 10
+00dd: 81 ff 19 20 00 00
+00e3: 74 08
+00e5: 81 ff 1d 20 00 00
+00eb: 75 06
+00ed: b8 05 00 00 00
+00f2: c3
+00f3: 83 ff 21
+00f6: 74 19
+00f8: 83 ff 2c
+00fb: 74 14
+00fd: 83 ff 2e
+0100: 74 0f
+0102: 83 ff 3a
+0105: 74 0a
+0107: 83 ff 3b
+010a: 74 05
+010c: 83 ff 3f
+010f: 75 06
+0111: b8 06 00 00 00
+0116: c3
+0117: 8d 87 c0 cf ff ff
+011d: 3d bf 00 00 00
+0122: 76 10
+0124: 8d 87 00 b2 ff ff
+012a: 3d ff 51 00 00
+012f: 76 03
+0131: 31 c0
+0133: c3
+0134: b8 08 00 00 00
+0139: c3

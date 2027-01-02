@@ -1,93 +1,93 @@
 ; color/icc_tag_table_parse@0.0.0 — linux-x86_64 (zerolang-simd-v1)
 ; rdi=icc(icc_len), rsi=icc_len(132..16384), rdx=out_tags(768B) -> rax (tag_count 1..64, -1 err, -2 ovf)
 ; Regs: r8=prof_sz, r9=tag_cnt, r10=data_start, r11=i, r12=off, r13=sig, r14=toff, r15=tsz
-0000: 53                            ; push rbx
-0001: 41 54                         ; push r12
-0003: 41 55                         ; push r13
-0005: 41 56                         ; push r14
-0007: 41 57                         ; push r15
+0000: 53
+0001: 41 54
+0003: 41 55
+0005: 41 56
+0007: 41 57
 ; Validate icc_len in [132..16384]
-0009: 48 81 fe 84 00 00 00          ; cmp rsi, 132
-0010: 0f 82 3d 01 00 00             ; jb ret_err ; -> 0x153
-0016: 48 81 fe 00 40 00 00          ; cmp rsi, 16384
-001d: 0f 87 30 01 00 00             ; ja ret_err ; -> 0x153
+0009: 48 81 fe 84 00 00 00
+0010: 0f 82 3d 01 00 00
+0016: 48 81 fe 00 40 00 00
+001d: 0f 87 30 01 00 00
 ; profileSize(r8) = BE_u32(icc[0..3]) in [132..icc_len]
-0023: 44 8b 07                      ; mov r8d, dword [rdi]
-0026: 66 41 c1 c0 08                ; rol r8w, 8
-002b: 41 c1 c0 10                   ; rol r8d, 16
-002f: 66 41 c1 c0 08                ; rol r8w, 8
-0034: 49 81 f8 84 00 00 00          ; cmp r8, 132
-003b: 0f 82 12 01 00 00             ; jb ret_err ; -> 0x153
-0041: 49 39 f0                      ; cmp r8, rsi
-0044: 0f 87 09 01 00 00             ; ja ret_err ; -> 0x153
+0023: 44 8b 07
+0026: 66 41 c1 c0 08
+002b: 41 c1 c0 10
+002f: 66 41 c1 c0 08
+0034: 49 81 f8 84 00 00 00
+003b: 0f 82 12 01 00 00
+0041: 49 39 f0
+0044: 0f 87 09 01 00 00
 ; Magic 'acsp' (LE bytes 61 63 73 70 -> dword 0x70736361) at icc[36..39]
-004a: 8b 47 24                      ; mov eax, dword [rdi+36]
-004d: 3d 61 63 73 70                ; cmp eax, 0x70736361 ; 'acsp'
-0052: 0f 85 fb 00 00 00             ; jne ret_err ; -> 0x153
+004a: 8b 47 24
+004d: 3d 61 63 73 70
+0052: 0f 85 fb 00 00 00
 ; tagCount(r9) = BE_u32(icc[128..131])
-0058: 44 8b 8f 80 00 00 00          ; mov r9d, dword [rdi+128]
-005f: 66 41 c1 c1 08                ; rol r9w, 8
-0064: 41 c1 c1 10                   ; rol r9d, 16
-0068: 66 41 c1 c1 08                ; rol r9w, 8
-006d: 4d 85 c9                      ; test r9, r9
-0070: 0f 84 dd 00 00 00             ; jz ret_err ; -> 0x153
-0076: 49 83 f9 40                   ; cmp r9, 64
-007a: 0f 87 dc 00 00 00             ; ja ret_ovf ; -> 0x15c
+0058: 44 8b 8f 80 00 00 00
+005f: 66 41 c1 c1 08
+0064: 41 c1 c1 10
+0068: 66 41 c1 c1 08
+006d: 4d 85 c9
+0070: 0f 84 dd 00 00 00
+0076: 49 83 f9 40
+007a: 0f 87 dc 00 00 00
 ; data_start(r10) = 132 + tag_cnt * 12 <= prof_sz
-0080: 4d 6b d1 0c                   ; imul r10, r9, 12
-0084: 49 81 c2 84 00 00 00          ; add r10, 132
-008b: 4d 39 c2                      ; cmp r10, r8
-008e: 0f 87 bf 00 00 00             ; ja ret_err ; -> 0x153
+0080: 4d 6b d1 0c
+0084: 49 81 c2 84 00 00 00
+008b: 4d 39 c2
+008e: 0f 87 bf 00 00 00
 ; === PARSE TAGS: r11 = i = 0 .. tag_cnt - 1 ===
-0094: 45 31 db                      ; xor r11d, r11d
-0097: 4d 39 cb                      ; lp: cmp r11, r9
-009a: 0f 83 a6 00 00 00             ; jae ret_ok ; -> 0x146
-00a0: 49 83 fb 40                   ; cmp r11, 64
-00a4: 0f 83 9c 00 00 00             ; jae ret_ok ; -> 0x146
-00aa: 4d 6b e3 0c                   ; imul r12, r11, 12
-00ae: 49 81 c4 84 00 00 00          ; add r12, 132 ; off
-00b5: 41 81 e4 ff 3f 00 00          ; and r12d, 0x3fff ; tag="int" [0..16383]
-00bc: 48 8d 5e f4                   ; lea rbx, [rsi-12]
-00c0: 49 39 dc                      ; cmp r12, rbx
-00c3: 0f 87 8a 00 00 00             ; ja ret_err ; -> 0x153
-00c9: 46 8b 2c 27                   ; mov r13d, dword [rdi+r12]
-00cd: 66 41 c1 c5 08                ; rol r13w, 8
-00d2: 41 c1 c5 10                   ; rol r13d, 16
-00d6: 66 41 c1 c5 08                ; rol r13w, 8 ; sig
-00db: 46 8b 74 27 04                ; mov r14d, dword [rdi+r12+4]
-00e0: 66 41 c1 c6 08                ; rol r14w, 8
-00e5: 41 c1 c6 10                   ; rol r14d, 16
-00e9: 66 41 c1 c6 08                ; rol r14w, 8 ; toff
-00ee: 46 8b 7c 27 08                ; mov r15d, dword [rdi+r12+8]
-00f3: 66 41 c1 c7 08                ; rol r15w, 8
-00f8: 41 c1 c7 10                   ; rol r15d, 16
-00fc: 66 41 c1 c7 08                ; rol r15w, 8 ; tsz
+0094: 45 31 db
+0097: 4d 39 cb
+009a: 0f 83 a6 00 00 00
+00a0: 49 83 fb 40
+00a4: 0f 83 9c 00 00 00
+00aa: 4d 6b e3 0c
+00ae: 49 81 c4 84 00 00 00
+00b5: 41 81 e4 ff 3f 00 00
+00bc: 48 8d 5e f4
+00c0: 49 39 dc
+00c3: 0f 87 8a 00 00 00
+00c9: 46 8b 2c 27
+00cd: 66 41 c1 c5 08
+00d2: 41 c1 c5 10
+00d6: 66 41 c1 c5 08
+00db: 46 8b 74 27 04
+00e0: 66 41 c1 c6 08
+00e5: 41 c1 c6 10
+00e9: 66 41 c1 c6 08
+00ee: 46 8b 7c 27 08
+00f3: 66 41 c1 c7 08
+00f8: 41 c1 c7 10
+00fc: 66 41 c1 c7 08
 ; Validate: toff >= data_start, toff <= prof_sz, tsz >= 4, tsz <= prof_sz - toff
-0101: 4d 39 d6                      ; cmp r14, r10
-0104: 0f 82 49 00 00 00             ; jb ret_err ; -> 0x153
-010a: 4d 39 c6                      ; cmp r14, r8
-010d: 0f 87 40 00 00 00             ; ja ret_err ; -> 0x153
-0113: 49 83 ff 04                   ; cmp r15, 4
-0117: 0f 82 36 00 00 00             ; jb ret_err ; -> 0x153
-011d: 4c 89 c0                      ; mov rax, r8
-0120: 4c 29 f0                      ; sub rax, r14 ; prof_sz - toff
-0123: 49 39 c7                      ; cmp r15, rax
-0126: 0f 87 27 00 00 00             ; ja ret_err ; -> 0x153
+0101: 4d 39 d6
+0104: 0f 82 49 00 00 00
+010a: 4d 39 c6
+010d: 0f 87 40 00 00 00
+0113: 49 83 ff 04
+0117: 0f 82 36 00 00 00
+011d: 4c 89 c0
+0120: 4c 29 f0
+0123: 49 39 c7
+0126: 0f 87 27 00 00 00
 ; Store {sig, toff, tsz} at out_tags + i*12
-012c: 49 6b c3 0c                   ; imul rax, r11, 12
-0130: 44 89 2c 02                   ; mov dword [rdx+rax], r13d
-0134: 44 89 74 02 04                ; mov dword [rdx+rax+4], r14d
-0139: 44 89 7c 02 08                ; mov dword [rdx+rax+8], r15d
-013e: 49 ff c3                      ; inc r11
-0141: e9 51 ff ff ff                ; jmp lp ; -> 0x097
-0146: 4c 89 c8                      ; ret_ok: mov rax, r9
-0149: 41 5f                         ; ret_cmn: pop r15
-014b: 41 5e                         ; pop r14
-014d: 41 5d                         ; pop r13
-014f: 41 5c                         ; pop r12
-0151: 5b                            ; pop rbx
-0152: c3                            ; ret
-0153: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-015a: eb ed                         ; jmp ret_cmn ; -> 0x149
-015c: 48 c7 c0 fe ff ff ff          ; ret_ovf: mov rax, -2
-0163: eb e4                         ; jmp ret_cmn ; -> 0x149
+012c: 49 6b c3 0c
+0130: 44 89 2c 02
+0134: 44 89 74 02 04
+0139: 44 89 7c 02 08
+013e: 49 ff c3
+0141: e9 51 ff ff ff
+0146: 4c 89 c8
+0149: 41 5f
+014b: 41 5e
+014d: 41 5d
+014f: 41 5c
+0151: 5b
+0152: c3
+0153: 48 c7 c0 ff ff ff ff
+015a: eb ed
+015c: 48 c7 c0 fe ff ff ff
+0163: eb e4

@@ -164,9 +164,9 @@
       "files": {
         "intent.md": "sha256:f96f0d5baf8970bd952a216f9d51a2942e8358e7660dd5609101387408849baa",
         "tests/public.json": "sha256:dbf18a2756e2b86ec862f7cb41ca9a632af37de0dff7c43886589da48e24a21b",
-        "x86_64/code.hex": "sha256:ed67da1195966adc8d9f277418a239d4898bc39bc78aa326712b63e494747407"
+        "x86_64/code.hex": "sha256:2f02264727e30d0bf43f6e973ea113ea3a15abff571e946dceeac2a3b2fefdbf"
       },
-      "bundle_digest": "sha256:e7d71fb775b1249253ae7a5e6c34ef1219375e603a96f6be2d441f1b3230e83f",
+      "bundle_digest": "sha256:d293f2a6ede4b11bdfbadf1f936ca3123b2130d8448c18b6cd7868da703d3b15",
       "tests_digest": "sha256:06af43ed25804bd88e35e3b66cf3e18485a34a822b34edbab4f7a312f292a316"
     },
     "arm64": {
@@ -342,11 +342,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:62f4c405e8ae91aac8d04b04123133a44aa599843f9e00e9e76d5fdcabb6edc2",
+        "arm64/code.hex": "sha256:2e7e1b234d894904a0369ed9660f58418386be5f815569d532b990fc7753d24a",
         "intent.md": "sha256:f96f0d5baf8970bd952a216f9d51a2942e8358e7660dd5609101387408849baa",
         "tests/public.json": "sha256:dbf18a2756e2b86ec862f7cb41ca9a632af37de0dff7c43886589da48e24a21b"
       },
-      "bundle_digest": "sha256:75b303353b0b1395bacae2d1b846923ed9d55d9f96ebdbae2716be1ad4655f22",
+      "bundle_digest": "sha256:578acef00b0a16bd31ae500f0e213c9a9c598b13c1fa4927620b6fb1c624ec07",
       "tests_digest": "sha256:06af43ed25804bd88e35e3b66cf3e18485a34a822b34edbab4f7a312f292a316"
     },
     "wasm32": {
@@ -405,12 +405,12 @@
       },
       "files": {
         "intent.md": "sha256:f96f0d5baf8970bd952a216f9d51a2942e8358e7660dd5609101387408849baa",
-        "wasm32/code.hex": "sha256:15485d09d4de243000669fc082f793146decbbc91890a583e8a16177f87d4c5f",
+        "wasm32/code.hex": "sha256:ff1e845c855024dde8250beb330ca1e274400373810d3aa0e692971235265a9e",
         "wasm32/proof.json": "sha256:4c7f0660cf055b6846e466de3bbf11e9e6358ab82cad2c928b42c00c035ea918",
         "wasm32/spec.json": "sha256:ffa468b4b8596087fe7bd932b177927aa7ac750c8e49556c28923f4023b2b8d9",
         "wasm32/tests/public.json": "sha256:df153150eee713fef8611c3c441d0b6b7f247ade22dc32bcfa63984f0e98de22"
       },
-      "bundle_digest": "sha256:c74dd1d0d8fe266930f8a1ac2dbf1a541ab8b78c36c8c129f0c15632967562df",
+      "bundle_digest": "sha256:734d6e066603dcf05043f0d47d98f8d4ab34aaf6551f58188169eff28a65862d",
       "tests_digest": "sha256:5ee2de82e435767ac2d1a53f94c1ee911d3a5bda8d1cd9d9999e8133669eea6a",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src/mat): status in {-1, 0}, OOB -> -1 + mem_unchanged_all, npixels == 0 -> 0 + mem_unchanged_all, exact 1-pixel Q14 matrix witness (src=[1,0,0], mat[0,0]=16384 -> dst=[1,0,0]), and termination of nested pixel/row loops; arbitrary matrices and saturation clamping are additionally verified by the concrete test suite."
     }

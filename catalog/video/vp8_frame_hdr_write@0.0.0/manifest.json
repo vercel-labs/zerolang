@@ -105,10 +105,10 @@
       "files": {
         "intent.md": "sha256:30820bf2a707fc96332e3ed9a4d8b86df2c05d55fbad2b27a0538ad6dbe5a014",
         "tests/public.json": "sha256:b15824ff8bdc64c91e2c461b67803c80587cbedc1ed5b3ef27709dc1beb98d51",
-        "x86_64/code.hex": "sha256:64adf561516b17e9790446cbf3e0380d09170403f2756fef732f1ce05fd18bbd",
+        "x86_64/code.hex": "sha256:c72a3ff2c9820448c55baff642cb0e83cd7f625b3875bbe3227c7ed64ba51742",
         "x86_64/spec.json": "sha256:96448b618d6418a6db6b0dc932f5dedd1cc5299b4b6559ab0931fc54c072c3b5"
       },
-      "bundle_digest": "sha256:9a9ce1c322727867ef1fe41f67dc88ab213053fd1ba85e0364c1494dd46a2208",
+      "bundle_digest": "sha256:62c9007d99892c3cf8e0bfbe9f1e8345b726adcf3a1295970a40831359c3f0cb",
       "tests_digest": "sha256:284f810c273de810c1dfa4425b501247570819c13b4cbbbef2870eaf10c38f5a",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, linux-x86_64): status in {-1, 3, 10}, frame_outside(out_buf, 0, 10), exact RFC 6386 s9.1 10-byte keyframe witness (320x240, show=1, part0=100 -> magic 9d 01 2a + tag + dims, status=10), and exact 3-byte inter-frame witness (status=3; 0 loops)."
     },
@@ -226,12 +226,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:7ff1f3e6caefe6d8390c96a518a0f054c33bbeb1eed9bd71681e3d4492203283",
+        "arm64/code.hex": "sha256:5dadefb833cfcf46d32753dceb43e2750a8b44b77412acfb6f90c4fa0977b840",
         "arm64/spec.json": "sha256:96448b618d6418a6db6b0dc932f5dedd1cc5299b4b6559ab0931fc54c072c3b5",
         "intent.md": "sha256:30820bf2a707fc96332e3ed9a4d8b86df2c05d55fbad2b27a0538ad6dbe5a014",
         "tests/public.json": "sha256:b15824ff8bdc64c91e2c461b67803c80587cbedc1ed5b3ef27709dc1beb98d51"
       },
-      "bundle_digest": "sha256:92ac8d458705164c2639280668c75062c26b0caa5366bff1f9a7f73a149917a4",
+      "bundle_digest": "sha256:cb03ff6f984ea6c99978238cd30a2554787c6aa627a031bc892c84d584e78464",
       "tests_digest": "sha256:284f810c273de810c1dfa4425b501247570819c13b4cbbbef2870eaf10c38f5a",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, linux-aarch64): status in {-1, 3, 10}, frame_outside(out_buf, 0, 10), exact RFC 6386 s9.1 10-byte keyframe witness (320x240, show=1, part0=100 -> magic 9d 01 2a + tag + dims, status=10), and exact 3-byte inter-frame witness (status=3; 0 loops)."
     },

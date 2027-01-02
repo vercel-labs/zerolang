@@ -1,46 +1,46 @@
-0000: 53                            ; push rbx
-0001: 55                            ; push rbp
-0002: 41 54                         ; push r12
-0004: 41 55                         ; push r13
-0006: 41 56                         ; push r14
-0008: 41 57                         ; push r15
-000a: 4c 63 0e                      ; movsxd r9, dword [rsi]      ; delta_x = dx0
-000d: 4c 63 56 04                   ; movsxd r10, dword [rsi+4]   ; dy0
-0011: 4d 0f af d2                   ; imul r10, r10               ; dy2 = dy0*dy0
-0015: 4c 63 5e 08                   ; movsxd r11, dword [rsi+8]   ; dstep_x
-0019: 4c 63 66 0c                   ; movsxd r12, dword [rsi+12]  ; r0
-001d: 4c 63 6e 10                   ; movsxd r13, dword [rsi+16]  ; inv_dr_q20
-0021: 45 31 c0                      ; xor r8d, r8d                ; i = 0
-0024: 49 39 d0                      ; ploop: cmp r8, rdx
-0027: 73 50                         ; jae done                    ; -> 0x79
-0029: 4c 89 c8                      ; mov rax, r9                 ; delta_x
-002c: 48 0f af c0                   ; imul rax, rax               ; delta_x^2
-0030: 4c 01 d0                      ; add rax, r10                ; s = delta_x^2 + dy2
-0033: 49 be 00 00 00 00 00 00 00 40 ; mov r14, 0x4000000000000000 ; bit = 1 << 62
-003d: 31 db                         ; xor ebx, ebx                ; res = 0
-003f: b9 20 00 00 00                ; mov ecx, 32                 ; k = 32
-0044: 4a 8d 2c 33                   ; sloop: lea rbp, [rbx+r14]   ; tmp = res + bit
-0048: 48 d1 eb                      ; shr rbx, 1                  ; res >>= 1
-004b: 48 39 e8                      ; cmp rax, rbp                ; s >= tmp?
-004e: 72 06                         ; jb sskip
-0050: 48 29 e8                      ; sub rax, rbp                ; s -= tmp
-0053: 4c 01 f3                      ; add rbx, r14                ; res += bit
-0056: 49 c1 ee 02                   ; sskip: shr r14, 2           ; bit >>= 2
-005a: ff c9                         ; dec ecx
-005c: 75 e6                         ; jnz sloop                   ; 0x44 - 0x5e = -0x1a = 0xe6
-005e: 4c 29 e3                      ; sub rbx, r12                ; dist - r0
-0061: 49 0f af dd                   ; imul rbx, r13               ; * inv_dr_q20
-0065: 48 83 c3 08                   ; add rbx, 8
-0069: 48 c1 fb 04                   ; sar rbx, 4                  ; >> 4
-006d: 42 89 1c 87                   ; mov dword [rdi+r8*4], ebx
-0071: 4d 01 d9                      ; add r9, r11                 ; delta_x += dstep_x
-0074: 49 ff c0                      ; inc r8
-0077: eb ab                         ; jmp ploop                   ; 0x24 - 0x79 = -0x55 = 0xab
-0079: 31 c0                         ; done: xor eax, eax
-007b: 41 5f                         ; pop r15
-007d: 41 5e                         ; pop r14
-007f: 41 5d                         ; pop r13
-0081: 41 5c                         ; pop r12
-0083: 5d                            ; pop rbp
-0084: 5b                            ; pop rbx
-0085: c3                            ; ret
+0000: 53
+0001: 55
+0002: 41 54
+0004: 41 55
+0006: 41 56
+0008: 41 57
+000a: 4c 63 0e
+000d: 4c 63 56 04
+0011: 4d 0f af d2
+0015: 4c 63 5e 08
+0019: 4c 63 66 0c
+001d: 4c 63 6e 10
+0021: 45 31 c0
+0024: 49 39 d0
+0027: 73 50
+0029: 4c 89 c8
+002c: 48 0f af c0
+0030: 4c 01 d0
+0033: 49 be 00 00 00 00 00 00 00 40
+003d: 31 db
+003f: b9 20 00 00 00
+0044: 4a 8d 2c 33
+0048: 48 d1 eb
+004b: 48 39 e8
+004e: 72 06
+0050: 48 29 e8
+0053: 4c 01 f3
+0056: 49 c1 ee 02
+005a: ff c9
+005c: 75 e6
+005e: 4c 29 e3
+0061: 49 0f af dd
+0065: 48 83 c3 08
+0069: 48 c1 fb 04
+006d: 42 89 1c 87
+0071: 4d 01 d9
+0074: 49 ff c0
+0077: eb ab
+0079: 31 c0
+007b: 41 5f
+007d: 41 5e
+007f: 41 5d
+0081: 41 5c
+0083: 5d
+0084: 5b
+0085: c3

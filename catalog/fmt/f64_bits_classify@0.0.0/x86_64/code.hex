@@ -1,32 +1,32 @@
 ; fmt/f64_bits_classify (linux-x86_64, zerolang-leaf-v1)
 ; rdi = bits (u64) -> rax = class (0..9)
-0000: 48 89 f8          ; mov rax, rdi
-0003: 48 c1 e8 3f       ; shr rax, 63
-0007: 83 e0 01          ; and eax, 1
-000a: 48 89 f9          ; mov rcx, rdi
-000d: 48 c1 e9 34       ; shr rcx, 52
-0011: 81 e1 ff 07 00 00 ; and ecx, 0x7ff
-0017: 48 89 fa          ; mov rdx, rdi
-001a: 48 c1 e2 0c       ; shl rdx, 12
-001e: 48 c1 ea 0c       ; shr rdx, 12
-0022: 85 c9             ; test ecx, ecx
-0024: 75 09             ; jne not_zero
-0026: 48 85 d2          ; test rdx, rdx
-0029: 74 03             ; je done_z
-002b: 83 c0 02          ; add eax, 2
-002e: c3                ; done_z: ret
-002f: 81 f9 ff 07 00 00 ; not_zero: cmp ecx, 0x7ff
-0035: 74 04             ; je is_max
-0037: 83 c0 04          ; add eax, 4
-003a: c3                ; ret
-003b: 48 85 d2          ; is_max: test rdx, rdx
-003e: 75 04             ; jne is_nan
-0040: 83 c0 06          ; add eax, 6
-0043: c3                ; ret
-0044: 48 c1 ea 33       ; is_nan: shr rdx, 51
-0048: 85 d2             ; test edx, edx
-004a: 74 06             ; je is_snan
-004c: b8 08 00 00 00    ; mov eax, 8
-0051: c3                ; ret
-0052: b8 09 00 00 00    ; is_snan: mov eax, 9
-0057: c3                ; ret
+0000: 48 89 f8
+0003: 48 c1 e8 3f
+0007: 83 e0 01
+000a: 48 89 f9
+000d: 48 c1 e9 34
+0011: 81 e1 ff 07 00 00
+0017: 48 89 fa
+001a: 48 c1 e2 0c
+001e: 48 c1 ea 0c
+0022: 85 c9
+0024: 75 09
+0026: 48 85 d2
+0029: 74 03
+002b: 83 c0 02
+002e: c3
+002f: 81 f9 ff 07 00 00
+0035: 74 04
+0037: 83 c0 04
+003a: c3
+003b: 48 85 d2
+003e: 75 04
+0040: 83 c0 06
+0043: c3
+0044: 48 c1 ea 33
+0048: 85 d2
+004a: 74 06
+004c: b8 08 00 00 00
+0051: c3
+0052: b8 09 00 00 00
+0057: c3

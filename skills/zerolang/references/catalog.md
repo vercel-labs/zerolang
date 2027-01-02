@@ -18,6 +18,11 @@ zero catalog place --project app (--bundle catalog/core/find_byte@0.0.0 | --id c
 - `zero verify` re-verifies placed bundles and checks caller preconditions against `contract.json`. `catalog verify` checks memory alignment, span-bounded AArch64 NEON loops, and AAPCS64 callee-saved SIMD registers (`v8`..`v15`).
 - `verify-elf` enforces ISA profiles, `GNU_PROPERTY` notes, pinned CPUID/XGETBV gates, and optional `allowed_syscalls` (up to 128 Linux names in `project.json`). Use `zero project-abi` to change a raw-range project's profile.
 
+## Authoring catalog `code.hex`
+
+- Write intent section headers (`; === ... ===`) that describe what a block does. Do not write per-instruction assembly comments on instruction lines.
+- Use `zero disassemble --file <arch>/code.hex [--target <id>] --raw` to read decoded instructions from the bytes.
+
 ## Calling a placed x86-64 bundle
 
 Compute direct `call rel32` (`e8 <le32>`): `rel32 = callee_offset - (caller_offset + call_insn_offset + 5)`.

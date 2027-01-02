@@ -1,38 +1,38 @@
-0000: 48 85 d2              ; test rdx, rdx
-0003: 74 67                 ; jz fail
-0005: 48 83 f9 01           ; cmp rcx, 1
-0009: 77 61                 ; ja fail
-000b: 0f b6 06              ; movzx eax, byte [rsi]
-000e: 85 c0                 ; test eax, eax
-0010: 74 5a                 ; jz fail
-0012: 41 b8 01 00 00 00     ; mov r8d, 1
-0018: 41 b9 80 00 00 00     ; mov r9d, 0x80
-001e: 44 85 c8              ; find_len: test eax, r9d
-0021: 75 0e                 ; jnz got_len
-0023: 49 83 f8 08           ; cmp r8, 8
-0027: 73 43                 ; jae fail
-0029: 41 d1 e9              ; shr r9d, 1
-002c: 49 ff c0              ; inc r8
-002f: eb ed                 ; jmp find_len
-0031: 49 39 d0              ; got_len: cmp r8, rdx
-0034: 77 36                 ; ja fail
-0036: 48 85 c9              ; test rcx, rcx
-0039: 74 06                 ; jz init_loop
-003b: 41 ff c9              ; dec r9d
-003e: 44 21 c8              ; and eax, r9d
-0041: 41 b9 01 00 00 00     ; init_loop: mov r9d, 1
-0047: 4d 39 c1              ; acc_loop: cmp r9, r8
-004a: 73 16                 ; jae done
-004c: 49 39 d1              ; cmp r9, rdx
-004f: 73 1b                 ; jae fail
-0051: 48 c1 e0 08           ; shl rax, 8
-0055: 46 0f b6 14 0e        ; movzx r10d, byte [rsi+r9]
-005a: 4c 09 d0              ; or rax, r10
-005d: 49 ff c1              ; inc r9
-0060: eb e5                 ; jmp acc_loop
-0062: 48 89 07              ; done: mov qword [rdi], rax
-0065: 4c 89 47 08           ; mov qword [rdi+8], r8
-0069: 31 c0                 ; xor eax, eax
-006b: c3                    ; ret
-006c: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
-0073: c3                    ; ret
+0000: 48 85 d2
+0003: 74 67
+0005: 48 83 f9 01
+0009: 77 61
+000b: 0f b6 06
+000e: 85 c0
+0010: 74 5a
+0012: 41 b8 01 00 00 00
+0018: 41 b9 80 00 00 00
+001e: 44 85 c8
+0021: 75 0e
+0023: 49 83 f8 08
+0027: 73 43
+0029: 41 d1 e9
+002c: 49 ff c0
+002f: eb ed
+0031: 49 39 d0
+0034: 77 36
+0036: 48 85 c9
+0039: 74 06
+003b: 41 ff c9
+003e: 44 21 c8
+0041: 41 b9 01 00 00 00
+0047: 4d 39 c1
+004a: 73 16
+004c: 49 39 d1
+004f: 73 1b
+0051: 48 c1 e0 08
+0055: 46 0f b6 14 0e
+005a: 4c 09 d0
+005d: 49 ff c1
+0060: eb e5
+0062: 48 89 07
+0065: 4c 89 47 08
+0069: 31 c0
+006b: c3
+006c: 48 c7 c0 ff ff ff ff
+0073: c3

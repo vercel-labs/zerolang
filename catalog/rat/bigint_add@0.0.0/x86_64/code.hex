@@ -1,20 +1,20 @@
 ; rat/bigint_add (linux-x86_64, zerolang-leaf-v1)
 ; rdi=a, rsi=b, rdx=dst, rcx=len, r8=cin -> rax = cout (0|1) or -1
-0000: 49 83 f8 01       ; cmp r8, 1
-0004: 77 28             ; ja fail
-0006: 45 31 c9          ; xor r9d, r9d
-0009: 4c 89 c0          ; mov rax, r8
-000c: 49 39 c9          ; loop: cmp r9, rcx
-000f: 73 1c             ; jae done
-0011: 46 0f b6 14 0f    ; movzx r10d, byte ptr [rdi + r9]
-0016: 46 0f b6 1c 0e    ; movzx r11d, byte ptr [rsi + r9]
-001b: 44 01 d0          ; add eax, r10d
-001e: 44 01 d8          ; add eax, r11d
-0021: 42 88 04 0a       ; mov byte ptr [rdx + r9], al
-0025: c1 e8 08          ; shr eax, 8
-0028: 49 ff c1          ; inc r9
-002b: eb df             ; jmp loop
-002d: c3                ; done: ret
-002e: 31 c0             ; fail: xor eax, eax
-0030: 48 ff c8          ; dec rax
-0033: c3                ; ret
+0000: 49 83 f8 01
+0004: 77 28
+0006: 45 31 c9
+0009: 4c 89 c0
+000c: 49 39 c9
+000f: 73 1c
+0011: 46 0f b6 14 0f
+0016: 46 0f b6 1c 0e
+001b: 44 01 d0
+001e: 44 01 d8
+0021: 42 88 04 0a
+0025: c1 e8 08
+0028: 49 ff c1
+002b: eb df
+002d: c3
+002e: 31 c0
+0030: 48 ff c8
+0033: c3

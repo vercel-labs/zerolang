@@ -1,78 +1,78 @@
 ; log/level_parse (linux-x86_64, zerolang-func-v2)
 ; rdi = buf, rsi = len -> rax = canonical level (0,10,20,30,40,50) or -1
-0000: 48 83 fe 03          ; cmp rsi, 3
-0004: 74 1a                ; je len3 (0020)
-0006: 48 83 fe 04          ; cmp rsi, 4
-000a: 74 3d                ; je len4 (0049)
-000c: 48 83 fe 07          ; cmp rsi, 7
-0010: 74 5f                ; je len7 (0071)
-0012: 48 83 fe 05          ; cmp rsi, 5
-0016: 74 7c                ; je len5 (0094)
-0018: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-001f: c3                   ; ret
-0020: 0f b6 07             ; len3: movzx eax, byte ptr [rdi]
-0023: 83 c8 20             ; or eax, 0x20
-0026: 83 f8 65             ; cmp eax, 'e'
-0029: 75 ed                ; jne fail (0018)
-002b: 0f b6 47 01          ; movzx eax, byte ptr [rdi + 1]
-002f: 83 c8 20             ; or eax, 0x20
-0032: 83 f8 72             ; cmp eax, 'r'
-0035: 75 e1                ; jne fail (0018)
-0037: 0f b6 47 02          ; movzx eax, byte ptr [rdi + 2]
-003b: 83 c8 20             ; or eax, 0x20
-003e: 83 f8 72             ; cmp eax, 'r'
-0041: 75 d5                ; jne fail (0018)
-0043: b8 28 00 00 00       ; mov eax, 40
-0048: c3                   ; ret
-0049: 8b 07                ; len4: mov eax, dword ptr [rdi]
-004b: 0d 20 20 20 20       ; or eax, 0x20202020
-0050: 3d 69 6e 66 6f       ; cmp eax, "info"
-0055: 74 14                ; je ret20 (006b)
-0057: 3d 77 61 72 6e       ; cmp eax, "warn"
-005c: 74 30                ; je ret30 (008e)
-005e: 3d 63 72 69 74       ; cmp eax, "crit"
-0063: 75 b3                ; jne fail (0018)
-0065: b8 32 00 00 00       ; ret50: mov eax, 50
-006a: c3                   ; ret
-006b: b8 14 00 00 00       ; ret20: mov eax, 20
-0070: c3                   ; ret
-0071: 8b 07                ; len7: mov eax, dword ptr [rdi]
-0073: 0d 20 20 20 20       ; or eax, 0x20202020
-0078: 3d 77 61 72 6e       ; cmp eax, "warn"
-007d: 75 99                ; jne fail (0018)
-007f: 8b 47 03             ; mov eax, dword ptr [rdi + 3]
-0082: 0d 20 20 20 20       ; or eax, 0x20202020
-0087: 3d 6e 69 6e 67       ; cmp eax, "ning"
-008c: 75 8a                ; jne fail (0018)
-008e: b8 1e 00 00 00       ; ret30: mov eax, 30
-0093: c3                   ; ret
-0094: 8b 07                ; len5: mov eax, dword ptr [rdi]
-0096: 0d 20 20 20 20       ; or eax, 0x20202020
-009b: 0f b6 4f 04          ; movzx ecx, byte ptr [rdi + 4]
-009f: 83 c9 20             ; or ecx, 0x20
-00a2: 3d 74 72 61 63       ; cmp eax, "trac"
-00a7: 75 08                ; jne l5_d (00b1)
-00a9: 83 f9 65             ; cmp ecx, 'e'
-00ac: 75 39                ; jne fail2 (00e7)
-00ae: 31 c0                ; xor eax, eax
-00b0: c3                   ; ret
-00b1: 3d 64 65 62 75       ; l5_d: cmp eax, "debu"
-00b6: 75 0b                ; jne l5_e (00c3)
-00b8: 83 f9 67             ; cmp ecx, 'g'
-00bb: 75 2a                ; jne fail2 (00e7)
-00bd: b8 0a 00 00 00       ; mov eax, 10
-00c2: c3                   ; ret
-00c3: 3d 65 72 72 6f       ; l5_e: cmp eax, "erro"
-00c8: 75 0b                ; jne l5_f (00d5)
-00ca: 83 f9 72             ; cmp ecx, 'r'
-00cd: 75 18                ; jne fail2 (00e7)
-00cf: b8 28 00 00 00       ; mov eax, 40
-00d4: c3                   ; ret
-00d5: 3d 66 61 74 61       ; l5_f: cmp eax, "fata"
-00da: 75 0b                ; jne fail2 (00e7)
-00dc: 83 f9 6c             ; cmp ecx, 'l'
-00df: 75 06                ; jne fail2 (00e7)
-00e1: b8 32 00 00 00       ; mov eax, 50
-00e6: c3                   ; ret
-00e7: 48 c7 c0 ff ff ff ff ; fail2: mov rax, -1
-00ee: c3                   ; ret
+0000: 48 83 fe 03
+0004: 74 1a
+0006: 48 83 fe 04
+000a: 74 3d
+000c: 48 83 fe 07
+0010: 74 5f
+0012: 48 83 fe 05
+0016: 74 7c
+0018: 48 c7 c0 ff ff ff ff
+001f: c3
+0020: 0f b6 07
+0023: 83 c8 20
+0026: 83 f8 65
+0029: 75 ed
+002b: 0f b6 47 01
+002f: 83 c8 20
+0032: 83 f8 72
+0035: 75 e1
+0037: 0f b6 47 02
+003b: 83 c8 20
+003e: 83 f8 72
+0041: 75 d5
+0043: b8 28 00 00 00
+0048: c3
+0049: 8b 07
+004b: 0d 20 20 20 20
+0050: 3d 69 6e 66 6f
+0055: 74 14
+0057: 3d 77 61 72 6e
+005c: 74 30
+005e: 3d 63 72 69 74
+0063: 75 b3
+0065: b8 32 00 00 00
+006a: c3
+006b: b8 14 00 00 00
+0070: c3
+0071: 8b 07
+0073: 0d 20 20 20 20
+0078: 3d 77 61 72 6e
+007d: 75 99
+007f: 8b 47 03
+0082: 0d 20 20 20 20
+0087: 3d 6e 69 6e 67
+008c: 75 8a
+008e: b8 1e 00 00 00
+0093: c3
+0094: 8b 07
+0096: 0d 20 20 20 20
+009b: 0f b6 4f 04
+009f: 83 c9 20
+00a2: 3d 74 72 61 63
+00a7: 75 08
+00a9: 83 f9 65
+00ac: 75 39
+00ae: 31 c0
+00b0: c3
+00b1: 3d 64 65 62 75
+00b6: 75 0b
+00b8: 83 f9 67
+00bb: 75 2a
+00bd: b8 0a 00 00 00
+00c2: c3
+00c3: 3d 65 72 72 6f
+00c8: 75 0b
+00ca: 83 f9 72
+00cd: 75 18
+00cf: b8 28 00 00 00
+00d4: c3
+00d5: 3d 66 61 74 61
+00da: 75 0b
+00dc: 83 f9 6c
+00df: 75 06
+00e1: b8 32 00 00 00
+00e6: c3
+00e7: 48 c7 c0 ff ff ff ff
+00ee: c3

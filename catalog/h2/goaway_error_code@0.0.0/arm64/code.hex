@@ -1,14 +1,14 @@
 ; h2-arm64/goaway_error_code (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = payload, x1 = len -> x0 = big-endian u32 RFC 9113 §6.8 GOAWAY error code at payload[4..8), or -1 if len < 8
-0000: 3f 20 00 f1 ; cmp x1, #8
-0004: 23 01 00 54 ; b.lo fail (0028)
-0008: 02 10 40 39 ; ldrb w2, [x0, #4]
-000c: 03 14 40 39 ; ldrb w3, [x0, #5]
-0010: 04 18 40 39 ; ldrb w4, [x0, #6]
-0014: 00 1c 40 39 ; ldrb w0, [x0, #7]
-0018: 00 20 04 2a ; orr w0, w0, w4, lsl #8
-001c: 00 40 03 2a ; orr w0, w0, w3, lsl #16
-0020: 00 60 02 2a ; orr w0, w0, w2, lsl #24
-0024: c0 03 5f d6 ; ret
-0028: 00 00 80 92 ; fail: movn x0, #0
-002c: c0 03 5f d6 ; ret
+0000: 3f 20 00 f1
+0004: 23 01 00 54
+0008: 02 10 40 39
+000c: 03 14 40 39
+0010: 04 18 40 39
+0014: 00 1c 40 39
+0018: 00 20 04 2a
+001c: 00 40 03 2a
+0020: 00 60 02 2a
+0024: c0 03 5f d6
+0028: 00 00 80 92
+002c: c0 03 5f d6

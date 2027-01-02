@@ -1,13 +1,13 @@
 ; csv/has_utf8_bom (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 3 and buf[0..3] == 0xEF 0xBB 0xBF, else 0
-0000: 48 83 fe 03    ; cmp rsi, 3
-0004: 72 16          ; jb ret0 (001c)
-0006: 0f b7 07       ; movzx eax, word ptr [rdi]
-0009: 3d ef bb 00 00 ; cmp eax, 0xbbef
-000e: 75 0c          ; jne ret0 (001c)
-0010: 80 7f 02 bf    ; cmp byte ptr [rdi + 2], 0xbf
-0014: 75 06          ; jne ret0 (001c)
-0016: b8 01 00 00 00 ; mov eax, 1
-001b: c3             ; ret
-001c: 31 c0          ; ret0: xor eax, eax
-001e: c3             ; ret
+0000: 48 83 fe 03
+0004: 72 16
+0006: 0f b7 07
+0009: 3d ef bb 00 00
+000e: 75 0c
+0010: 80 7f 02 bf
+0014: 75 06
+0016: b8 01 00 00 00
+001b: c3
+001c: 31 c0
+001e: c3

@@ -171,9 +171,9 @@
       "files": {
         "intent.md": "sha256:199e121b8ee9a1dd25a65c4c8752c775706e751e015a11373ab709d386dd6edc",
         "tests/public.json": "sha256:d9e016930c5c543bb9ee29f4047c008dc31fe1b7d7c7455f27ed13e6737158f4",
-        "x86_64/code.hex": "sha256:37760999e513f963eb5a4f1fe19ba21ca439a0e3df895435099f43dd57d19397"
+        "x86_64/code.hex": "sha256:f4a8c81033d0da807dc8a457f527b77939f69602dc3b566c689b6b247e45fa65"
       },
-      "bundle_digest": "sha256:775a014810fc73a1cba4b987062623318fad68678dd789d3027ea62d864d2f76",
+      "bundle_digest": "sha256:b22645f3bee1a96ce5656da3cbf500b514e6b7edf2a0a4f1dc3b4d54e8066546",
       "tests_digest": "sha256:7c89b00555f2861296a4ad15166063f599f87205e77729b5b37d04054a94b007"
     },
     "arm64": {
@@ -356,11 +356,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:6a50e76ed05453f58e510858f2dcfa9acbb627373e5b6f830b386ee8d0653273",
+        "arm64/code.hex": "sha256:6192aec650e27908ca7e053fcb81e121115a391c60b839af4e0cfe70a9183197",
         "intent.md": "sha256:199e121b8ee9a1dd25a65c4c8752c775706e751e015a11373ab709d386dd6edc",
         "tests/public.json": "sha256:d9e016930c5c543bb9ee29f4047c008dc31fe1b7d7c7455f27ed13e6737158f4"
       },
-      "bundle_digest": "sha256:ab90c7738489bb03ac53b5aa7cdb5fedf72866cf8980d6046efb729f4c2fa2d1",
+      "bundle_digest": "sha256:db4cf3e10f4b44f68f2330a1d38a55bada70d0ea495c13f7f591fb4bee8e7c60",
       "tests_digest": "sha256:7c89b00555f2861296a4ad15166063f599f87205e77729b5b37d04054a94b007"
     },
     "wasm32": {
@@ -419,12 +419,12 @@
       },
       "files": {
         "intent.md": "sha256:199e121b8ee9a1dd25a65c4c8752c775706e751e015a11373ab709d386dd6edc",
-        "wasm32/code.hex": "sha256:de8153de395b5f07127f96b6a9597223f1eda7e2ee79eebc4acabe4caf76321c",
+        "wasm32/code.hex": "sha256:dd6f36a42a1824b5b8328e88e44a5282fdd5e1a9e8967eb0f84edd133e03ffa7",
         "wasm32/proof.json": "sha256:9c7f9d05f0e4a5b193e09ff76bf37bd1f36acee20511b01c65bc6e878f184573",
         "wasm32/spec.json": "sha256:702ddc09c0841a6816c1941eba903da4e82f7fae4edcde7b86e7637f096aaed7",
         "wasm32/tests/public.json": "sha256:e79b6e390c4c58517c8258c4fbbc1fe35fe47221ae8b2024c843023655079b9b"
       },
-      "bundle_digest": "sha256:b074f5bb70d0cc312fa9a9f0f20bc25a199e1e1a3f5537b16cde841c95945a5c",
+      "bundle_digest": "sha256:2ce5d03c3ae2de1cbbc66eecfae19006cc4cb5dfdcca60ffc699d4021d32f534",
       "tests_digest": "sha256:2895cb505e873f69f5f1724909b1bd253c9cb9441bcf7f6965adb4d345cec4ac",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): rc in {-1, 0}, universal 17x17x17 tetrahedral LUT origin-corner witness (RGB=(0,0,0) -> dst[0..2]=lut[0..2] over all 2^24 corner RGB triples), and 2-loop termination."
     }

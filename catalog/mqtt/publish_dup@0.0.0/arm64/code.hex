@@ -1,10 +1,10 @@
 ; mqtt-arm64/publish_dup (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = b0 (0..255) -> x0 = PUBLISH DUP bit ((b0 >> 3) & 1) if packet type == 3, else -1
-0000: 01 fc 44 d3 ; lsr x1, x0, #4
-0004: 3f 0c 00 f1 ; cmp x1, #3
-0008: 81 00 00 54 ; b.ne fail
-000c: 00 fc 43 d3 ; lsr x0, x0, #3
-0010: 00 00 40 92 ; and x0, x0, #1
-0014: c0 03 5f d6 ; ret
-0018: 00 00 80 92 ; fail: movn x0, #0
-001c: c0 03 5f d6 ; ret
+0000: 01 fc 44 d3
+0004: 3f 0c 00 f1
+0008: 81 00 00 54
+000c: 00 fc 43 d3
+0010: 00 00 40 92
+0014: c0 03 5f d6
+0018: 00 00 80 92
+001c: c0 03 5f d6

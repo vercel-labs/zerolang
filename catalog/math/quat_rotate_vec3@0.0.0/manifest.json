@@ -148,9 +148,9 @@
       "files": {
         "intent.md": "sha256:c157fe460cf307a23d5b34ebe3e98eedc95aaa5cb0320faf5236b87f1f4b74ab",
         "tests/public.json": "sha256:b15fad7a732bc9bb71d025a1cf29e045d37287b89e635d3f34222cd6394ee0db",
-        "x86_64/code.hex": "sha256:49485f28c1b377ab028b11ee6e40d485b503e6f8a9e1820c211478bf389853ce"
+        "x86_64/code.hex": "sha256:46e222cb930e378fb669db098750ebe4a4ce009a3cd3455cf73d36014e8e1db1"
       },
-      "bundle_digest": "sha256:f06dcd3a3ffbf6faa0f8723951be51895f108593c0f85926f365b6d0bd9e1372",
+      "bundle_digest": "sha256:c0d2cbec71ceeab22ad2e41001762346306811d3363f708545f91dc7fc3ebaa3",
       "tests_digest": "sha256:e2bdb499766c0eab879e38a2a216c9ee40386df434105cbfef1101f5ef16dc8e"
     },
     "arm64": {
@@ -326,14 +326,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:5f51f03bfaf32d027874ab49482e82ac4dcd371f2208c9887e23c304fb492e3e",
-        "arm64/spec.json": "sha256:a78cd108d1e1a115c7b91564145c304fbdab00d2399a11f03e0d2dc8b51adb29",
+        "arm64/code.hex": "sha256:451717cbc63e5b7296bfccdfdbc59e9ef28e0f898afff6d5b85927328cde0776",
         "intent.md": "sha256:c157fe460cf307a23d5b34ebe3e98eedc95aaa5cb0320faf5236b87f1f4b74ab",
         "tests/public.json": "sha256:b15fad7a732bc9bb71d025a1cf29e045d37287b89e635d3f34222cd6394ee0db"
       },
-      "bundle_digest": "sha256:6a108510615b9fdab58873a80fbc88be51bc09c81113ed747e323ffd9311f16e",
-      "tests_digest": "sha256:e2bdb499766c0eab879e38a2a216c9ee40386df434105cbfef1101f5ef16dc8e",
-      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): dst_out==dst and bit-exact 96-bit quaternion-vector rotation (identity & 180-deg Z) witnesses via load_u64/load_u8 (0 loops)."
+      "bundle_digest": "sha256:7bd570c7ce2517f354cc29d4f64ed4f81c5f83fdbb3edda053853c91577c8ef2",
+      "tests_digest": "sha256:e2bdb499766c0eab879e38a2a216c9ee40386df434105cbfef1101f5ef16dc8e"
     },
     "wasm32": {
       "id": "math-wasm/quat_rotate_vec3",
@@ -387,11 +385,11 @@
       },
       "files": {
         "intent.md": "sha256:c157fe460cf307a23d5b34ebe3e98eedc95aaa5cb0320faf5236b87f1f4b74ab",
-        "wasm32/code.hex": "sha256:7d97d9f63c8348661d12e04a3a37b16642ce3aa2fe9425dbfe311560b28c531b",
+        "wasm32/code.hex": "sha256:b4934fb6feaf3d5e1158f351596b3bfcc7a82eb2c6913da0ccea9e3363201b15",
         "wasm32/spec.json": "sha256:ddef54b6856e9f131c7b4380ac08b2a622da7a071f668c8eb1465ffeef424dad",
         "wasm32/tests/public.json": "sha256:9ae1f300e732e2433fd9e50c72a93ecfcc43da22ae378c9b8331e29fea7ea333"
       },
-      "bundle_digest": "sha256:dfb32a06e5c5b0b1185ae7cf59d1eec5ad4c697a6710574c7ffb249d61cbcbb6",
+      "bundle_digest": "sha256:e42c67a5b69cff53212dff0b3840a446a71e343f07f86e31ed637944101ddd5b",
       "tests_digest": "sha256:496d2083515940d52a78c90e538334da7b1b59f2fa599ffa81418e53ddc1eefb",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact 96-bit IEEE-754 f32 quaternion-vector rotation witnesses via load_u64/load_u8 (identity q=(0,0,0,1) preserves (1,2,3); 180-deg Z q=(0,0,1,0) maps (1,0,0)->(-1,0,0) with exact zero signs; 0 loops)."
     }

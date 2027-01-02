@@ -109,11 +109,11 @@
       "files": {
         "intent.md": "sha256:845b8d2e9fc27e90f25ef7e2c1ce8bd5226d878cb5a7d430b8749ea0812a6044",
         "tests/public.json": "sha256:b90bc67547bc51f49b7b74c02e1acc41866f05a605abed990808acad90305731",
-        "x86_64/code.hex": "sha256:1e513a2071260cab3c2640c56d24ae5f8a9f045d916c4a910a0bab7316c247a2",
+        "x86_64/code.hex": "sha256:4306cde6daf3fa84b8775cc6aaaa4bc5f2eb83f66f54020e43c77d80f9d2ae27",
         "x86_64/proof.json": "sha256:b65de2645ba90d6383ab7efeaf20e685e0a1aeb61b2d3f5550709f0c813c88c2",
         "x86_64/spec.json": "sha256:d0f4906a8609e553216a2fd35d46a2af0d21911a4a005e2afd44656358afe0f8"
       },
-      "bundle_digest": "sha256:964e0c7a685795c1859631e1e7ace631fa70e1a510e0febd29d55bb76ecc3dc1",
+      "bundle_digest": "sha256:15c2fd6bcb4e9d289458ceaba7a8c6cd61a6a26d8117a02070d808160f0c9683",
       "tests_digest": "sha256:297c24feb648856b045e29d124c47e189260a1f0e44c129f86bf26d9e9b7de31"
     },
     "arm64": {
@@ -234,13 +234,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:2d4c08c975a1fc632d170a62eee216a2439cf366a0e060ac732baf3738df365e",
+        "arm64/code.hex": "sha256:3b936aa847ac6f7a7d93f5b14d2ad9646fadd2d295c72eeec84c39986638562d",
         "arm64/proof.json": "sha256:a47c9b1554f73d0bee2b42fed3161e1a201ff874c877fb8e32d6a4c13699eef0",
         "arm64/spec.json": "sha256:d0f4906a8609e553216a2fd35d46a2af0d21911a4a005e2afd44656358afe0f8",
         "intent.md": "sha256:845b8d2e9fc27e90f25ef7e2c1ce8bd5226d878cb5a7d430b8749ea0812a6044",
         "tests/public.json": "sha256:b90bc67547bc51f49b7b74c02e1acc41866f05a605abed990808acad90305731"
       },
-      "bundle_digest": "sha256:acc5813683dd599f38f151c9dd1cae275597ef0afea3be748471d6a42f7968fa",
+      "bundle_digest": "sha256:b812e60d73fac041a9e800977319f18d8d82cf6b788aad267853b4970ac21be0",
       "tests_digest": "sha256:297c24feb648856b045e29d124c47e189260a1f0e44c129f86bf26d9e9b7de31"
     },
     "wasm32": {
@@ -300,12 +300,12 @@
       },
       "files": {
         "intent.md": "sha256:845b8d2e9fc27e90f25ef7e2c1ce8bd5226d878cb5a7d430b8749ea0812a6044",
-        "wasm32/code.hex": "sha256:119a7353649e1525bebdc809a6d067f30bbdfd7fc48ed279484f28a7856d373b",
+        "wasm32/code.hex": "sha256:c22bebf2981c3a9a0167ecbea005ffa16bbcfb6860c3122bc298f84bc43f80cb",
         "wasm32/proof.json": "sha256:13614a0efc8d4baf37fe08c66b7f6003f4683f57bf512d0eee5d22966e60eb05",
         "wasm32/spec.json": "sha256:48206c1ac0eaa7394fb36e0903de8367d58bcabe02c1da99e94b4ba9067c91b1",
         "wasm32/tests/public.json": "sha256:aac9f030ccd4bf97ac25700b47a6945e4d892033a1c5fa7b503c018b0775043e"
       },
-      "bundle_digest": "sha256:e08180b0d77728a34f1043ab6bc97f753ff8763b7e8371a5636bfb81e41a6dfa",
+      "bundle_digest": "sha256:8b846a5726ecad002d2b22212978f37b5f18068e430eb47da7a4952182135e75",
       "tests_digest": "sha256:ebe281a4111d30be6d13175d839507e0a451d062193026161c6970be24169115",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, loop termination, and exact FNV-1a 64-bit hash witnesses for lengths 0, 1, 2, and 3 (prime 0x100000001b3); arbitrary-length streams are additionally verified by the concrete test suite."
     }

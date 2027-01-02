@@ -1,11 +1,11 @@
 ; font/woff2_has_magic (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 48 and buf[0..4] == "wOF2" (W3C WOFF2 header), else 0
-0000: 48 83 fe 30    ; cmp rsi, 48
-0004: 72 0f          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 77 4f 46 32 ; cmp eax, 0x32464f77
-000d: 75 06          ; jne ret0
-000f: b8 01 00 00 00 ; mov eax, 1
-0014: c3             ; ret
-0015: 31 c0          ; ret0: xor eax, eax
-0017: c3             ; ret
+0000: 48 83 fe 30
+0004: 72 0f
+0006: 8b 07
+0008: 3d 77 4f 46 32
+000d: 75 06
+000f: b8 01 00 00 00
+0014: c3
+0015: 31 c0
+0017: c3

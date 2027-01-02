@@ -156,10 +156,10 @@
       },
       "files": {
         "intent.md": "sha256:4c619d8f76d2a40085fdcdf3b40b2be6e17d231ef2adc17817489bb6e1efe078",
-        "x86_64/code.hex": "sha256:8be7ed79e10f11f2f5f752af6674cd42198563d32db9832962d191f37cff9270",
+        "x86_64/code.hex": "sha256:3b4ef9f9d0d8635487e034e8438da7227a0cde8cf417cb9628a7457a4d8133aa",
         "x86_64/tests/public.json": "sha256:4d84293b13ffeab25a19a5ccf9042618cc24c355af6786ede0d0c006cd737cca"
       },
-      "bundle_digest": "sha256:d9082c259f4f9a45a91de90ad32bb3d17571ba506d1ea52e0795122854580ba5",
+      "bundle_digest": "sha256:bbb6a4ced6d7be5b9a6cb0d59cde1fc00e0fdb492bad82f996bc47b747e27009",
       "tests_digest": "sha256:5d6dbd0627d995622bb57c3cec4c465cf5e9f47bb9aa06695c51fdc60e66e286"
     },
     "arm64": {
@@ -347,11 +347,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:adc86ed2e65dbafbc9bc84a618ae3a70e2a5e3e36ea8fdefd3250abbc4fb974d",
+        "arm64/code.hex": "sha256:185fc5951785d3d340fc90cc4123922175bcbdcf4291adda3b0b346cf4ba17de",
         "arm64/tests/public.json": "sha256:bc0d3a16a8e3b45fd68261b74aa3a111b8897f628fbe75b7c1a7b3541d56da58",
         "intent.md": "sha256:4c619d8f76d2a40085fdcdf3b40b2be6e17d231ef2adc17817489bb6e1efe078"
       },
-      "bundle_digest": "sha256:61f036a3ea3afc0b582dd20be071e8b100d043d1a9474a3fd9af25c8d1d61be3",
+      "bundle_digest": "sha256:dd5e4d794c04ebe89896a92df476ba8fbe122ad7432f9d9a013a5418128563cd",
       "tests_digest": "sha256:8f5e26dff2c7c1ee29782f5b444008e7f8c14e0244568f5a6b6e1b183a051aed"
     },
     "wasm32": {
@@ -410,10 +410,10 @@
       },
       "files": {
         "intent.md": "sha256:4c619d8f76d2a40085fdcdf3b40b2be6e17d231ef2adc17817489bb6e1efe078",
-        "wasm32/code.hex": "sha256:003ea9fbd028b8979dda986e527b7b3c440fd97fd0e916d2ef3524e2a6aab3f4",
+        "wasm32/code.hex": "sha256:db8c523dc0e90ec78f100af865d207a6b87810b95f5864cda5eef73d9f70d73c",
         "wasm32/tests/public.json": "sha256:0a9d35e34e327130e1324ff7ae635b802a5cac62559254bff83ba10f8c29d1ac"
       },
-      "bundle_digest": "sha256:6f76714588ec05ccbdfc4952c972bdb88729d2da86301a80239898289f5a1cbd",
+      "bundle_digest": "sha256:645c030d39e8ddb3fd70d5f70d79eb67747efc56d42d509a56baea8d9d7a3fb3",
       "tests_digest": "sha256:d8cebee8a002e9fbd7d0a0d1529c1c6c1da8b7988bc4f325b3d1aee573d46fa0"
     }
   }

@@ -1,22 +1,22 @@
 ; sh/is_special_param (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if POSIX §2.5.2 special param ('@', '*', '#', '?', '-', '$', '!', '0'), else 0
-0000: 83 ff 40       ; cmp edi, 0x40
-0003: 74 26          ; je ret1 (002b)
-0005: 83 ff 2a       ; cmp edi, 0x2a
-0008: 74 21          ; je ret1 (002b)
-000a: 83 ff 23       ; cmp edi, 0x23
-000d: 74 1c          ; je ret1 (002b)
-000f: 83 ff 3f       ; cmp edi, 0x3f
-0012: 74 17          ; je ret1 (002b)
-0014: 83 ff 2d       ; cmp edi, 0x2d
-0017: 74 12          ; je ret1 (002b)
-0019: 83 ff 24       ; cmp edi, 0x24
-001c: 74 0d          ; je ret1 (002b)
-001e: 83 ff 21       ; cmp edi, 0x21
-0021: 74 08          ; je ret1 (002b)
-0023: 83 ff 30       ; cmp edi, 0x30
-0026: 74 03          ; je ret1 (002b)
-0028: 31 c0          ; xor eax, eax
-002a: c3             ; ret
-002b: b8 01 00 00 00 ; ret1: mov eax, 1
-0030: c3             ; ret
+0000: 83 ff 40
+0003: 74 26
+0005: 83 ff 2a
+0008: 74 21
+000a: 83 ff 23
+000d: 74 1c
+000f: 83 ff 3f
+0012: 74 17
+0014: 83 ff 2d
+0017: 74 12
+0019: 83 ff 24
+001c: 74 0d
+001e: 83 ff 21
+0021: 74 08
+0023: 83 ff 30
+0026: 74 03
+0028: 31 c0
+002a: c3
+002b: b8 01 00 00 00
+0030: c3

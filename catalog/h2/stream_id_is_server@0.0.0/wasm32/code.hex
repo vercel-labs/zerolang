@@ -14,5 +14,5 @@
 003e: 01                                                                ; 1 body
 003f: 1a                                                                ; body size
 0040: 00                                                                ; 0 locals
-0041: 20 00 41 ff ff ff ff 07 71 22 00 45 04 40 41 00 0f 0b             ; s = sid & 0x7fffffff; if s == 0 return 0
-0053: 20 00 41 01 71 45 0b                                              ; return (s & 1) == 0; end
+0041: 20 00 41 ff ff ff ff 07 71 22 00 45 04 40 41 00 0f 0b
+0053: 20 00 41 01 71 45 0b

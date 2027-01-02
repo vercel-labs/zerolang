@@ -1,41 +1,35 @@
 ; font/woff1_table_checksum_verify (linux-x86_64, zerolang-func-v2)
 ; rdi=buf, rsi=len, rdx=expected (u32), rcx=is_head (0..1) -> rax=1 (match), 0 (mismatch), -1 (invalid)
-0000: 48 83 f9 01             ; cmp rcx, 1
-0004: 77 52                   ; ja fail
-0006: 49 89 c9                ; mov r9, rcx
-0009: 4d 85 c9                ; test r9, r9
-000c: 74 06                   ; jz init
-000e: 48 83 fe 0c             ; cmp rsi, 12
-0012: 72 44                   ; jb fail
-; init:
-0014: 45 31 c0                ; xor r8d, r8d          ; r8d = sum = 0
-0017: 45 31 d2                ; xor r10d, r10d        ; r10 = i = 0
-001a: 48 85 f6                ; test rsi, rsi
-001d: 74 30                   ; jz done
-; loop:
-001f: 4d 85 c9                ; test r9, r9
-0022: 74 0c                   ; jz do_byte
-0024: 49 83 fa 08             ; cmp r10, 8
-0028: 72 06                   ; jb do_byte
-002a: 49 83 fa 0c             ; cmp r10, 12
-002e: 72 16                   ; jb next_i
-; do_byte:
-0030: 42 0f b6 04 17          ; movzx eax, byte [rdi+r10]
-0035: 44 89 d1                ; mov ecx, r10d
-0038: 83 e1 03                ; and ecx, 3
-003b: 83 f1 03                ; xor ecx, 3
-003e: c1 e1 03                ; shl ecx, 3
-0041: d3 e0                   ; shl eax, cl
-0043: 41 01 c0                ; add r8d, eax
-; next_i:
-0046: 49 83 c2 01             ; add r10, 1
-004a: 49 39 f2                ; cmp r10, rsi
-004d: 72 d0                   ; jb loop
-; done:
-004f: 31 c0                   ; xor eax, eax
-0051: 41 39 d0                ; cmp r8d, edx
-0054: 0f 94 c0                ; sete al
-0057: c3                      ; ret
-; fail:
-0058: 48 c7 c0 ff ff ff ff    ; mov rax, -1
-005f: c3                      ; ret
+0000: 48 83 f9 01
+0004: 77 52
+0006: 49 89 c9
+0009: 4d 85 c9
+000c: 74 06
+000e: 48 83 fe 0c
+0012: 72 44
+0014: 45 31 c0
+0017: 45 31 d2
+001a: 48 85 f6
+001d: 74 30
+001f: 4d 85 c9
+0022: 74 0c
+0024: 49 83 fa 08
+0028: 72 06
+002a: 49 83 fa 0c
+002e: 72 16
+0030: 42 0f b6 04 17
+0035: 44 89 d1
+0038: 83 e1 03
+003b: 83 f1 03
+003e: c1 e1 03
+0041: d3 e0
+0043: 41 01 c0
+0046: 49 83 c2 01
+004a: 49 39 f2
+004d: 72 d0
+004f: 31 c0
+0051: 41 39 d0
+0054: 0f 94 c0
+0057: c3
+0058: 48 c7 c0 ff ff ff ff
+005f: c3

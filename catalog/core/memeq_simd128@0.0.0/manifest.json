@@ -57,11 +57,11 @@
       "files": {
         "intent.md": "sha256:b4458a5214d03cad7b247b75f7ae91ed4a4db5bfb6af92c308c4f11475fc1ed0",
         "tests/public.json": "sha256:f59cdc9476680002107ff0688304082c1d2eb89bad9fff7e9a8d72631123209c",
-        "wasm32/code.hex": "sha256:9631597ec0f4b06a05e0588f8145ffd4f287621ddc9bad9cf17eef8472f694e9",
+        "wasm32/code.hex": "sha256:cf758b95e4ce6020f3a94e4d0abc297fb3926c9b85592c099e271f8289572d96",
         "wasm32/proof.json": "sha256:5c44c5fa6df95ca08ab2b56a5b964aa28c5cc982f2ff6fd00b9d5a5c0d0f3adc",
         "wasm32/spec.json": "sha256:e254ca0bf70e740454b4863359ebb1e5de2c3f1e6408f0fae212ed1e002b1e54"
       },
-      "bundle_digest": "sha256:c18ddcb529886a256bb1301bb41ad3e4b027d838da5b35bc036831862374fc89",
+      "bundle_digest": "sha256:cc77afd75be4f18ba606c768b6dac9b99ce31087b3bca90af3db852f8f089746",
       "tests_digest": "sha256:81e5d35a2c83bb57c86455d923b8c0627473e3b63744aed81a69f39500489f0e",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+SIMD128, wasm32): mem_unchanged_all, equal in {0, 1}, exact len=0 witness, universal 1-byte scalar witness, universal bit-exact 16-byte SIMD128 equality witness over all 2^256 (a[0..15], b[0..15]) pairs, and 2-loop termination."
     }

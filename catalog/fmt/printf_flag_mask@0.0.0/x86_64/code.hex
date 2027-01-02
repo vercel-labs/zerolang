@@ -1,23 +1,23 @@
 ; fmt/printf_flag_mask (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = printf flag bitmask ('-'=1, '+'=2, ' '=4, '#'=8, '0'=16, else 0)
-0000: 31 c0          ; xor eax, eax
-0002: 83 ff 2d       ; cmp edi, 0x2d
-0005: 75 06          ; jne chk_plus
-0007: b8 01 00 00 00 ; mov eax, 1
-000c: c3             ; ret
-000d: 83 ff 2b       ; chk_plus: cmp edi, 0x2b
-0010: 75 06          ; jne chk_sp
-0012: b8 02 00 00 00 ; mov eax, 2
-0017: c3             ; ret
-0018: 83 ff 20       ; chk_sp: cmp edi, 0x20
-001b: 75 06          ; jne chk_hash
-001d: b8 04 00 00 00 ; mov eax, 4
-0022: c3             ; ret
-0023: 83 ff 23       ; chk_hash: cmp edi, 0x23
-0026: 75 06          ; jne chk_zero
-0028: b8 08 00 00 00 ; mov eax, 8
-002d: c3             ; ret
-002e: 83 ff 30       ; chk_zero: cmp edi, 0x30
-0031: 75 05          ; jne done
-0033: b8 10 00 00 00 ; mov eax, 16
-0038: c3             ; done: ret
+0000: 31 c0
+0002: 83 ff 2d
+0005: 75 06
+0007: b8 01 00 00 00
+000c: c3
+000d: 83 ff 2b
+0010: 75 06
+0012: b8 02 00 00 00
+0017: c3
+0018: 83 ff 20
+001b: 75 06
+001d: b8 04 00 00 00
+0022: c3
+0023: 83 ff 23
+0026: 75 06
+0028: b8 08 00 00 00
+002d: c3
+002e: 83 ff 30
+0031: 75 05
+0033: b8 10 00 00 00
+0038: c3

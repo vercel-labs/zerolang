@@ -175,9 +175,9 @@
       "files": {
         "intent.md": "sha256:96b76f0ef4375b6a84baafa7e46883e86d2781f0b47573ee3d62d5bc389668ac",
         "tests/public.json": "sha256:d4d7df8df8b66ea8383dbccfbd9eb5f650761c9b64649f6cd22509ca0fcbdead",
-        "x86_64/code.hex": "sha256:bbcfbbbdbf9cc66b092ea3d3cce54f98a7ebd715a549a128db6e28c263a7f0e1"
+        "x86_64/code.hex": "sha256:6c5a55b487be13f8eee669b1ecffcc5f0ed6a4fa87636be1baa5052fca3b8e73"
       },
-      "bundle_digest": "sha256:4cb162ee071f6c17ed6ad96e5c5a3f627413e46e44f4013e137393bef7b7150e",
+      "bundle_digest": "sha256:3736327cf22e57eb6a4b541d65c4e41b0bc0b05af8321c8f1d87bed928beb12a",
       "tests_digest": "sha256:a08abc98348f32bfe2dfbb3725150642517d8d2064c0fc2f3e78126e4387f8a8"
     },
     "arm64": {
@@ -364,11 +364,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:5fdb51e4d565d59aee971c1eb27dafa8c99c7ea894a0d63155d265dc5f30e4b9",
+        "arm64/code.hex": "sha256:19fc3942b0c0196ae2cb4937b21a0b4a80c8af7bcdbccdea52f0792d09456885",
         "intent.md": "sha256:96b76f0ef4375b6a84baafa7e46883e86d2781f0b47573ee3d62d5bc389668ac",
         "tests/public.json": "sha256:d4d7df8df8b66ea8383dbccfbd9eb5f650761c9b64649f6cd22509ca0fcbdead"
       },
-      "bundle_digest": "sha256:1d1fe0b48b951d1895148c36366e79487e357bb48b386a4325ac94bf1f62ab5c",
+      "bundle_digest": "sha256:29d9642dcc482a212b7d36b765a13ed97e360a37a21ad0b1399927d1695edf2f",
       "tests_digest": "sha256:a08abc98348f32bfe2dfbb3725150642517d8d2064c0fc2f3e78126e4387f8a8"
     },
     "wasm32": {
@@ -437,12 +437,12 @@
       },
       "files": {
         "intent.md": "sha256:96b76f0ef4375b6a84baafa7e46883e86d2781f0b47573ee3d62d5bc389668ac",
-        "wasm32/code.hex": "sha256:59892d50918d1e501d3d7282efc56069e3bc73d6fb6f5d500d82db95ab934582",
+        "wasm32/code.hex": "sha256:436dfd8253863671b4c5fe7970059907a095005a28bebf5e0d8d57bcae4f7592",
         "wasm32/proof.json": "sha256:107dfea27e684c17550ac4f80fca2c99bd784b29320710c039a0e3ea26cb7f46",
         "wasm32/spec.json": "sha256:fd20a9ebdefee78c3832e63d2f6153335a6c327c564a166ebbebb7cc5274c0bb",
         "wasm32/tests/public.json": "sha256:4d5cd0f137eeb714ce24be89968555e3af8f2b6f5b976c133bc79578446f7c98"
       },
-      "bundle_digest": "sha256:4804ec0200f0b216afba419e7cbd740558853be6d0f597c8d581c7799bff8f2d",
+      "bundle_digest": "sha256:b8c3826447f1c0b2f7f2c8595a7eb69cbd4cddcda8b76dc57ccf5d19b3d4e500",
       "tests_digest": "sha256:05d1dbb6fe6f050f5e7fdb043fb5a23696d69178cf62c070a704ff1ba8702440",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): rc in {-1, 0}, universal 1x1 Q16.16 homography identity witness over all 256 src[0] values (dst[0]=src[0]), universal singular-w=0 witness (dst[0]=0), and 2D loop termination."
     }

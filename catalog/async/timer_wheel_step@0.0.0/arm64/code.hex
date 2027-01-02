@@ -1,19 +1,19 @@
-0000: 04 00 80 d2                ; mov x4, #0            ; fired = 0
-0004: 05 00 80 d2                ; mov x5, #0            ; i = 0
-0008: bf 00 02 eb                ; loop: cmp x5, x2      ; i < n?
-000c: c2 01 00 54                ; b.hs done
-0010: 26 68 65 38                ; ldrb w6, [x1, x5]     ; s = states[i]
-0014: 46 01 38 36                ; tbz w6, #7, next      ; TIMER_ARMED?
-0018: 07 78 65 f8                ; ldr x7, [x0, x5, lsl #3] ; t = deadlines[i]
-001c: ff 00 03 eb                ; cmp x7, x3            ; t <= now_ns?
-0020: e8 00 00 54                ; b.hi next
-0024: c6 18 00 12                ; and w6, w6, #0x7f     ; clear TIMER_ARMED
-0028: df 0c 00 71                ; cmp w6, #3            ; WAITING (3)?
-002c: 41 00 00 54                ; b.ne store_s
-0030: 26 00 80 52                ; mov w6, #1            ; READY (1)
-0034: 26 68 25 38                ; store_s: strb w6, [x1, x5]
-0038: 84 04 00 91                ; add x4, x4, #1        ; fired++
-003c: a5 04 00 91                ; next: add x5, x5, #1
-0040: f2 ff ff 17                ; b loop
-0044: e0 03 04 aa                ; done: mov x0, x4
-0048: c0 03 5f d6                ; ret
+0000: 04 00 80 d2
+0004: 05 00 80 d2
+0008: bf 00 02 eb
+000c: c2 01 00 54
+0010: 26 68 65 38
+0014: 46 01 38 36
+0018: 07 78 65 f8
+001c: ff 00 03 eb
+0020: e8 00 00 54
+0024: c6 18 00 12
+0028: df 0c 00 71
+002c: 41 00 00 54
+0030: 26 00 80 52
+0034: 26 68 25 38
+0038: 84 04 00 91
+003c: a5 04 00 91
+0040: f2 ff ff 17
+0044: e0 03 04 aa
+0048: c0 03 5f d6

@@ -1,20 +1,20 @@
 ; sql/is_punct (linux-x86_64, zerolang-leaf-v1)
 ; rdi = c (0..255) -> rax = 1 if c in {(,),,,;,.,:,?}, else 0
-0000: 83 ff 28       ; cmp edi, 0x28
-0003: 74 22          ; je ret1
-0005: 83 ff 29       ; cmp edi, 0x29
-0008: 74 1d          ; je ret1
-000a: 83 ff 2c       ; cmp edi, 0x2c
-000d: 74 18          ; je ret1
-000f: 83 ff 2e       ; cmp edi, 0x2e
-0012: 74 13          ; je ret1
-0014: 83 ff 3a       ; cmp edi, 0x3a
-0017: 74 0e          ; je ret1
-0019: 83 ff 3b       ; cmp edi, 0x3b
-001c: 74 09          ; je ret1
-001e: 31 c0          ; xor eax, eax
-0020: 83 ff 3f       ; cmp edi, 0x3f
-0023: 0f 94 c0       ; sete al
-0026: c3             ; ret
-0027: b8 01 00 00 00 ; ret1: mov eax, 1
-002c: c3             ; ret
+0000: 83 ff 28
+0003: 74 22
+0005: 83 ff 29
+0008: 74 1d
+000a: 83 ff 2c
+000d: 74 18
+000f: 83 ff 2e
+0012: 74 13
+0014: 83 ff 3a
+0017: 74 0e
+0019: 83 ff 3b
+001c: 74 09
+001e: 31 c0
+0020: 83 ff 3f
+0023: 0f 94 c0
+0026: c3
+0027: b8 01 00 00 00
+002c: c3

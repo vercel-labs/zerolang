@@ -1,18 +1,18 @@
 ; email-arm64/header_colon_off (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = line, x1 = len -> x0 = offset of ':' after valid RFC 5322 ftext field-name (1..len-1), or -1
-0000: 02 00 80 d2 ; movz x2, #0
-0004: 5f 00 01 eb ; loop: cmp x2, x1
-0008: 82 01 00 54 ; b.hs fail (0x38)
-000c: 03 68 62 38 ; ldrb w3, [x0, x2]
-0010: 7f e8 00 71 ; cmp w3, #0x3a
-0014: 81 00 00 54 ; b.ne chk_ftext (0x24)
-0018: 02 01 00 b4 ; cbz x2, fail (0x38)
-001c: e0 03 02 aa ; mov x0, x2
-0020: c0 03 5f d6 ; ret
-0024: 63 84 00 51 ; chk_ftext: sub w3, w3, #0x21
-0028: 7f 74 01 71 ; cmp w3, #0x5d
-002c: 68 00 00 54 ; b.hi fail (0x38)
-0030: 42 04 00 91 ; add x2, x2, #1
-0034: f4 ff ff 17 ; b loop (0x04)
-0038: 00 00 80 92 ; fail: movn x0, #0
-003c: c0 03 5f d6 ; ret
+0000: 02 00 80 d2
+0004: 5f 00 01 eb
+0008: 82 01 00 54
+000c: 03 68 62 38
+0010: 7f e8 00 71
+0014: 81 00 00 54
+0018: 02 01 00 b4
+001c: e0 03 02 aa
+0020: c0 03 5f d6
+0024: 63 84 00 51
+0028: 7f 74 01 71
+002c: 68 00 00 54
+0030: 42 04 00 91
+0034: f4 ff ff 17
+0038: 00 00 80 92
+003c: c0 03 5f d6

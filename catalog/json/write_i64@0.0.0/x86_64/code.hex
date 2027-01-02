@@ -1,75 +1,75 @@
 ; json/write_i64 (linux-x86_64, zerolang-func-v2)
 ; rdi = dst, rsi = cap, rdx = val (signed i64) -> rax = written (1..20) or -1
-0000: 48 85 f6             ; test rsi, rsi
-0003: 0f 84 d6 00 00 00    ; je fail
-0009: 48 85 d2             ; test rdx, rdx
-000c: 75 09                ; jne nonzero
-000e: c6 07 30             ; mov byte ptr [rdi], 0x30
-0011: b8 01 00 00 00       ; mov eax, 1
-0016: c3                   ; ret
-0017: 31 c0                ; nonzero: xor eax, eax
-0019: 45 31 db             ; xor r11d, r11d
-001c: 49 89 d2             ; mov r10, rdx
-001f: 48 85 d2             ; test rdx, rdx
-0022: 79 0e                ; jns emit
-0024: c6 07 2d             ; mov byte ptr [rdi], 0x2d
-0027: b8 01 00 00 00       ; mov eax, 1
-002c: 41 b3 01             ; mov r11b, 1
-002f: 49 f7 da             ; neg r10
-0032: 4d 85 d2             ; emit: test r10, r10
-0035: 74 71                ; je rev_init
-0037: 48 83 f8 14          ; cmp rax, 20
-003b: 73 6b                ; jae rev_init
-003d: 48 39 f0             ; cmp rax, rsi
-0040: 0f 83 99 00 00 00    ; jae fail
-0046: 4d 89 d0             ; mov r8, r10
-0049: 49 d1 e8             ; shr r8, 1
-004c: 4d 89 d1             ; mov r9, r10
-004f: 49 c1 e9 02          ; shr r9, 2
-0053: 4d 01 c8             ; add r8, r9
-0056: 4d 89 c1             ; mov r9, r8
-0059: 49 c1 e9 04          ; shr r9, 4
-005d: 4d 01 c8             ; add r8, r9
-0060: 4d 89 c1             ; mov r9, r8
-0063: 49 c1 e9 08          ; shr r9, 8
-0067: 4d 01 c8             ; add r8, r9
-006a: 4d 89 c1             ; mov r9, r8
-006d: 49 c1 e9 10          ; shr r9, 16
-0071: 4d 01 c8             ; add r8, r9
-0074: 4d 89 c1             ; mov r9, r8
-0077: 49 c1 e9 20          ; shr r9, 32
-007b: 4d 01 c8             ; add r8, r9
-007e: 49 c1 e8 03          ; shr r8, 3
-0082: 4f 8d 0c 80          ; lea r9, [r8 + r8 * 4]
-0086: 4d 01 c9             ; add r9, r9
-0089: 4c 89 d1             ; mov rcx, r10
-008c: 4c 29 c9             ; sub rcx, r9
-008f: 83 f9 0a             ; cmp ecx, 10
-0092: 72 06                ; jb digit_ok
-0094: 49 ff c0             ; inc r8
-0097: 83 e9 0a             ; sub ecx, 10
-009a: 83 c1 30             ; digit_ok: add ecx, 0x30
-009d: 88 0c 07             ; mov byte ptr [rdi + rax], cl
-00a0: 4d 89 c2             ; mov r10, r8
-00a3: 48 ff c0             ; inc rax
-00a6: eb 8a                ; jmp emit
-00a8: 48 83 f8 02          ; rev_init: cmp rax, 2
-00ac: 72 30                ; jb done
-00ae: 4c 89 d9             ; mov rcx, r11
-00b1: 4c 8d 40 ff          ; lea r8, [rax - 1]
-00b5: 4c 39 c1             ; rev: cmp rcx, r8
-00b8: 73 24                ; jae done
-00ba: 48 39 f1             ; cmp rcx, rsi
-00bd: 73 1f                ; jae done
-00bf: 49 39 f0             ; cmp r8, rsi
-00c2: 73 1a                ; jae done
-00c4: 44 0f b6 0c 0f       ; movzx r9d, byte ptr [rdi + rcx]
-00c9: 46 0f b6 14 07       ; movzx r10d, byte ptr [rdi + r8]
-00ce: 44 88 14 0f          ; mov byte ptr [rdi + rcx], r10b
-00d2: 46 88 0c 07          ; mov byte ptr [rdi + r8], r9b
-00d6: 48 ff c1             ; inc rcx
-00d9: 49 ff c8             ; dec r8
-00dc: eb d7                ; jmp rev
-00de: c3                   ; done: ret
-00df: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-00e6: c3                   ; ret
+0000: 48 85 f6
+0003: 0f 84 d6 00 00 00
+0009: 48 85 d2
+000c: 75 09
+000e: c6 07 30
+0011: b8 01 00 00 00
+0016: c3
+0017: 31 c0
+0019: 45 31 db
+001c: 49 89 d2
+001f: 48 85 d2
+0022: 79 0e
+0024: c6 07 2d
+0027: b8 01 00 00 00
+002c: 41 b3 01
+002f: 49 f7 da
+0032: 4d 85 d2
+0035: 74 71
+0037: 48 83 f8 14
+003b: 73 6b
+003d: 48 39 f0
+0040: 0f 83 99 00 00 00
+0046: 4d 89 d0
+0049: 49 d1 e8
+004c: 4d 89 d1
+004f: 49 c1 e9 02
+0053: 4d 01 c8
+0056: 4d 89 c1
+0059: 49 c1 e9 04
+005d: 4d 01 c8
+0060: 4d 89 c1
+0063: 49 c1 e9 08
+0067: 4d 01 c8
+006a: 4d 89 c1
+006d: 49 c1 e9 10
+0071: 4d 01 c8
+0074: 4d 89 c1
+0077: 49 c1 e9 20
+007b: 4d 01 c8
+007e: 49 c1 e8 03
+0082: 4f 8d 0c 80
+0086: 4d 01 c9
+0089: 4c 89 d1
+008c: 4c 29 c9
+008f: 83 f9 0a
+0092: 72 06
+0094: 49 ff c0
+0097: 83 e9 0a
+009a: 83 c1 30
+009d: 88 0c 07
+00a0: 4d 89 c2
+00a3: 48 ff c0
+00a6: eb 8a
+00a8: 48 83 f8 02
+00ac: 72 30
+00ae: 4c 89 d9
+00b1: 4c 8d 40 ff
+00b5: 4c 39 c1
+00b8: 73 24
+00ba: 48 39 f1
+00bd: 73 1f
+00bf: 49 39 f0
+00c2: 73 1a
+00c4: 44 0f b6 0c 0f
+00c9: 46 0f b6 14 07
+00ce: 44 88 14 0f
+00d2: 46 88 0c 07
+00d6: 48 ff c1
+00d9: 49 ff c8
+00dc: eb d7
+00de: c3
+00df: 48 c7 c0 ff ff ff ff
+00e6: c3

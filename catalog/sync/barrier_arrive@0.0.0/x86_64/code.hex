@@ -1,28 +1,28 @@
-0000: 48 85 f6                   ; test rsi, rsi             ; parties == 0?
-0003: 74 4b                      ; je zero_err
-0005: 4c 8d 4e ff                ; lea r9, [rsi - 1]         ; p1 = parties - 1
-0009: 45 31 db                   ; xor r11d, r11d            ; retries = 0
-000c: 48 8b 07                   ; retry: mov rax, [rdi]     ; expected = hdr[0] = (ep << 32) | a
-000f: 89 c2                      ; mov edx, eax              ; rdx = a = zero_extend(old & 0xffffffff)
-0011: 48 89 c1                   ; mov rcx, rax
-0014: 48 c1 e9 20                ; shr rcx, 32               ; rcx = ep = old >> 32
-0018: 4c 39 ca                   ; cmp rdx, r9               ; a >= parties - 1?
-001b: 72 0f                      ; jb follower
-001d: 48 ff c1                   ; inc rcx                   ; ep + 1
-0020: 48 c1 e1 20                ; shl rcx, 32               ; desired = ((ep + 1) << 32) | 0
-0024: 41 b8 02 00 00 00          ; mov r8d, 2                ; LEADER
-002a: eb 0f                      ; jmp do_cas
-002c: 48 c1 e1 20                ; follower: shl rcx, 32
-0030: ff c2                      ; inc edx                   ; (a + 1) & 0xffffffff
-0032: 48 09 d1                   ; or rcx, rdx               ; desired = (ep << 32) | ((a + 1) & 0xffffffff)
-0035: 41 b8 01 00 00 00          ; mov r8d, 1                ; FOLLOWER
-003b: f0 48 0f b1 0f             ; do_cas: lock cmpxchg [rdi], rcx
-0040: 74 11                      ; je ok
-0042: f3 90                      ; pause
-0044: 49 ff c3                   ; inc r11
-0047: 49 81 fb 00 20 00 00       ; cmp r11, 8192
-004e: 72 bc                      ; jb retry
-0050: 31 c0                      ; zero_err: xor eax, eax
-0052: c3                         ; ret
-0053: 4c 89 c0                   ; ok: mov rax, r8
-0056: c3                         ; ret
+0000: 48 85 f6
+0003: 74 4b
+0005: 4c 8d 4e ff
+0009: 45 31 db
+000c: 48 8b 07
+000f: 89 c2
+0011: 48 89 c1
+0014: 48 c1 e9 20
+0018: 4c 39 ca
+001b: 72 0f
+001d: 48 ff c1
+0020: 48 c1 e1 20
+0024: 41 b8 02 00 00 00
+002a: eb 0f
+002c: 48 c1 e1 20
+0030: ff c2
+0032: 48 09 d1
+0035: 41 b8 01 00 00 00
+003b: f0 48 0f b1 0f
+0040: 74 11
+0042: f3 90
+0044: 49 ff c3
+0047: 49 81 fb 00 20 00 00
+004e: 72 bc
+0050: 31 c0
+0052: c3
+0053: 4c 89 c0
+0056: c3

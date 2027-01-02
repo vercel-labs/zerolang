@@ -1,5 +1,5 @@
 ; quic-arm64/spin_bit (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = b0 (0..255) -> x0 = RFC 9000 §17.3.1 Short Header Spin Bit ((b0 >> 5) & 1)
-0000: 00 7c 05 53 ; lsr w0, w0, #5
-0004: 00 00 00 12 ; and w0, w0, #1
-0008: c0 03 5f d6 ; ret
+0000: 00 7c 05 53
+0004: 00 00 00 12
+0008: c0 03 5f d6

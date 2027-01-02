@@ -1,6 +1,6 @@
 ; ip/version_of (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = 4-bit IP header version nibble ((b0 >> 4) & 0x0f: 4=IPv4, 6=IPv6)
-0000: 89 f8    ; mov eax, edi
-0002: c1 e8 04 ; shr eax, 4
-0005: 83 e0 0f ; and eax, 0x0f
-0008: c3       ; ret
+0000: 89 f8
+0002: c1 e8 04
+0005: 83 e0 0f
+0008: c3

@@ -1,19 +1,19 @@
 ; font/sfnt_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = SFNT outline class (len >= 12): 1=TrueType(00 01 00 00), 2=OpenType/CFF("OTTO"), 3=Apple("true"), else 0
-0000: 48 83 fe 0c    ; cmp rsi, 12
-0004: 72 17          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 00 01 00 00 ; cmp eax, 0x00000100
-000d: 74 11          ; je ret1
-000f: 3d 4f 54 54 4f ; cmp eax, 0x4f54544f
-0014: 74 10          ; je ret2
-0016: 3d 74 72 75 65 ; cmp eax, 0x65757274
-001b: 74 0f          ; je ret3
-001d: 31 c0          ; ret0: xor eax, eax
-001f: c3             ; ret
-0020: b8 01 00 00 00 ; ret1: mov eax, 1
-0025: c3             ; ret
-0026: b8 02 00 00 00 ; ret2: mov eax, 2
-002b: c3             ; ret
-002c: b8 03 00 00 00 ; ret3: mov eax, 3
-0031: c3             ; ret
+0000: 48 83 fe 0c
+0004: 72 17
+0006: 8b 07
+0008: 3d 00 01 00 00
+000d: 74 11
+000f: 3d 4f 54 54 4f
+0014: 74 10
+0016: 3d 74 72 75 65
+001b: 74 0f
+001d: 31 c0
+001f: c3
+0020: b8 01 00 00 00
+0025: c3
+0026: b8 02 00 00 00
+002b: c3
+002c: b8 03 00 00 00
+0031: c3

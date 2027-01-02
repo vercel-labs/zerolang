@@ -1,21 +1,21 @@
 ; utf8-arm64/prev_boundary_off (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len, x2 = off -> x0 = prev boundary offset (0..off-1), or -1
 ; x3=i, x4=last, w5=c
-0000: 02 02 00 b4 ; cbz x2, err
-0004: 5f 00 01 eb ; cmp x2, x1
-0008: c8 01 00 54 ; b.hi err
-000c: 03 00 80 d2 ; movz x3, #0
-0010: 04 00 80 d2 ; movz x4, #0
-0014: 7f 00 02 eb ; loop: cmp x3, x2
-0018: 02 01 00 54 ; b.hs done
-001c: 05 68 63 38 ; ldrb w5, [x0, x3]
-0020: a5 04 1a 12 ; and w5, w5, #0xc0
-0024: bf 00 02 71 ; cmp w5, #0x80
-0028: 40 00 00 54 ; b.eq next
-002c: e4 03 03 aa ; mov x4, x3
-0030: 63 04 00 91 ; next: add x3, x3, #1
-0034: f8 ff ff 17 ; b loop
-0038: e0 03 04 aa ; done: mov x0, x4
-003c: c0 03 5f d6 ; ret
-0040: 00 00 80 92 ; err: movn x0, #0
-0044: c0 03 5f d6 ; ret
+0000: 02 02 00 b4
+0004: 5f 00 01 eb
+0008: c8 01 00 54
+000c: 03 00 80 d2
+0010: 04 00 80 d2
+0014: 7f 00 02 eb
+0018: 02 01 00 54
+001c: 05 68 63 38
+0020: a5 04 1a 12
+0024: bf 00 02 71
+0028: 40 00 00 54
+002c: e4 03 03 aa
+0030: 63 04 00 91
+0034: f8 ff ff 17
+0038: e0 03 04 aa
+003c: c0 03 5f d6
+0040: 00 00 80 92
+0044: c0 03 5f d6

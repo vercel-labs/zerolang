@@ -1,12 +1,12 @@
 ; gzip-arm64/zlib_cmf_valid (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = cmf (0..255) -> x0 = 1 if RFC 1950 §2.2 ZLIB CMF has CM=8 (DEFLATE) and CINFO<=7 (window <= 32 KiB), else 0
-0000: 00 1c 00 12 ; and w0, w0, #0xff
-0004: 1f fc 01 71 ; cmp w0, #0x7f
-0008: c8 00 00 54 ; b.hi ret0
-000c: 01 0c 00 12 ; and w1, w0, #0x0f
-0010: 3f 20 00 71 ; cmp w1, #8
-0014: 61 00 00 54 ; b.ne ret0
-0018: 20 00 80 d2 ; movz x0, #1
-001c: c0 03 5f d6 ; ret
-0020: 00 00 80 d2 ; ret0: movz x0, #0
-0024: c0 03 5f d6 ; ret
+0000: 00 1c 00 12
+0004: 1f fc 01 71
+0008: c8 00 00 54
+000c: 01 0c 00 12
+0010: 3f 20 00 71
+0014: 61 00 00 54
+0018: 20 00 80 d2
+001c: c0 03 5f d6
+0020: 00 00 80 d2
+0024: c0 03 5f d6

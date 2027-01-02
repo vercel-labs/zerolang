@@ -1,9 +1,9 @@
 ; cose/hdr_label_is_std (linux-x86_64, zerolang-leaf-v1)
 ; rdi = label (0..255) -> rax = 1 if RFC 9052 §3.1 common COSE header parameter label (1..6), else 0
-0000: 8d 47 ff       ; lea eax, [rdi - 1]
-0003: 83 f8 05       ; cmp eax, 5
-0006: 76 03          ; jbe ret1
-0008: 31 c0          ; xor eax, eax
-000a: c3             ; ret
-000b: b8 01 00 00 00 ; ret1: mov eax, 1
-0010: c3             ; ret
+0000: 8d 47 ff
+0003: 83 f8 05
+0006: 76 03
+0008: 31 c0
+000a: c3
+000b: b8 01 00 00 00
+0010: c3

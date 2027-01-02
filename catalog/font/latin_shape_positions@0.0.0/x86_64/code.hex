@@ -1,95 +1,95 @@
 ; font/latin_shape_positions (linux-x86_64, zerolang-func-v2)
 ; rdi=out_x, rsi=gids, rdx=advances, rcx=count(<=256), r8=kern_buf, r9=kern_len(<=4096) -> rax=pen_x or -2147483648
-0000: 53                      ; push rbx
-0001: 41 54                   ; push r12
-0003: 41 55                   ; push r13
-0005: 41 56                   ; push r14
-0007: 48 81 f9 00 01 00 00    ; cmp rcx, 256
-000e: 0f 87 25 01 00 00       ; ja fail
-0014: 49 81 f9 00 10 00 00    ; cmp r9, 4096
-001b: 0f 87 18 01 00 00       ; ja fail
-0021: 31 db                   ; xor ebx, ebx
-0023: 4d 85 c9                ; test r9, r9
-0026: 74 39                   ; jz start_loop
-0028: 49 83 f9 08             ; cmp r9, 8
-002c: 0f 82 07 01 00 00       ; jb fail
-0032: 41 0f b6 18             ; movzx ebx, byte [r8]
-0036: c1 e3 08                ; shl ebx, 8
-0039: 41 0f b6 40 01          ; movzx eax, byte [r8+1]
-003e: 09 c3                   ; or ebx, eax
-0040: 48 81 fb 00 01 00 00    ; cmp rbx, 256
-0047: 0f 87 ec 00 00 00       ; ja fail
-004d: 48 8d 04 5b             ; lea rax, [rbx + rbx*2]
-0051: 48 d1 e0                ; shl rax, 1
-0054: 48 83 c0 08             ; add rax, 8
-0058: 4c 39 c8                ; cmp rax, r9
-005b: 0f 87 d8 00 00 00       ; ja fail
-0061: 45 31 d2                ; start_loop: xor r10d, r10d
-0064: 45 31 db                ; xor r11d, r11d
-0067: 49 39 ca                ; outer: cmp r10, rcx
-006a: 0f 83 be 00 00 00       ; jae done
-0070: 46 89 1c 97             ; mov dword [rdi + r10*4], r11d
-0074: 4a 63 04 92             ; movsxd rax, dword [rdx + r10*4]
-0078: 49 01 c3                ; add r11, rax
-007b: 48 85 db                ; test rbx, rbx
-007e: 0f 84 a2 00 00 00       ; jz next_i
-0084: 49 8d 42 01             ; lea rax, [r10 + 1]
-0088: 48 39 c8                ; cmp rax, rcx
-008b: 0f 83 95 00 00 00       ; jae next_i
-0091: 46 8b 34 96             ; mov r14d, dword [rsi + r10*4]
-0095: 41 c1 e6 10             ; shl r14d, 16
-0099: 8b 04 86                ; mov eax, dword [rsi + rax*4]
-009c: 25 ff ff 00 00          ; and eax, 0xffff
-00a1: 41 09 c6                ; or r14d, eax
-00a4: 45 31 e4                ; xor r12d, r12d
-00a7: 41 bd 08 00 00 00       ; mov r13d, 8
-00ad: 49 39 dc                ; inner: cmp r12, rbx
-00b0: 0f 83 70 00 00 00       ; jae next_i
-00b6: 4d 39 cd                ; cmp r13, r9
-00b9: 0f 83 7a 00 00 00       ; jae fail
-00bf: 43 0f b6 04 28          ; movzx eax, byte [r8 + r13]
-00c4: c1 e0 08                ; shl eax, 8
-00c7: 49 ff c5                ; inc r13
-00ca: 4d 39 cd                ; cmp r13, r9
-00cd: 0f 83 66 00 00 00       ; jae fail
-00d3: 43 0a 04 28             ; or al, byte [r8 + r13]
-00d7: c1 e0 08                ; shl eax, 8
-00da: 49 ff c5                ; inc r13
-00dd: 4d 39 cd                ; cmp r13, r9
-00e0: 73 57                   ; jae fail
-00e2: 43 0a 04 28             ; or al, byte [r8 + r13]
-00e6: c1 e0 08                ; shl eax, 8
-00e9: 49 ff c5                ; inc r13
-00ec: 4d 39 cd                ; cmp r13, r9
-00ef: 73 48                   ; jae fail
-00f1: 43 0a 04 28             ; or al, byte [r8 + r13]
-00f5: 49 ff c5                ; inc r13
-00f8: 44 39 f0                ; cmp eax, r14d
-00fb: 74 09                   ; je k_hit
-00fd: 49 83 c5 02             ; add r13, 2
-0101: 49 ff c4                ; inc r12
-0104: eb a7                   ; jmp inner
-0106: 4d 39 cd                ; k_hit: cmp r13, r9
-0109: 73 2e                   ; jae fail
-010b: 43 0f b6 04 28          ; movzx eax, byte [r8 + r13]
-0110: c1 e0 08                ; shl eax, 8
-0113: 49 ff c5                ; inc r13
-0116: 4d 39 cd                ; cmp r13, r9
-0119: 73 1e                   ; jae fail
-011b: 43 0a 04 28             ; or al, byte [r8 + r13]
-011f: 48 0f bf c0             ; movsx rax, ax
-0123: 49 01 c3                ; add r11, rax
-0126: 49 ff c2                ; next_i: inc r10
-0129: e9 39 ff ff ff          ; jmp outer
-012e: 4c 89 d8                ; done: mov rax, r11
-0131: 41 5e                   ; pop r14
-0133: 41 5d                   ; pop r13
-0135: 41 5c                   ; pop r12
-0137: 5b                      ; pop rbx
-0138: c3                      ; ret
-0139: 48 c7 c0 00 00 00 80    ; fail: mov rax, -2147483648
-0140: 41 5e                   ; pop r14
-0142: 41 5d                   ; pop r13
-0144: 41 5c                   ; pop r12
-0146: 5b                      ; pop rbx
-0147: c3                      ; ret
+0000: 53
+0001: 41 54
+0003: 41 55
+0005: 41 56
+0007: 48 81 f9 00 01 00 00
+000e: 0f 87 25 01 00 00
+0014: 49 81 f9 00 10 00 00
+001b: 0f 87 18 01 00 00
+0021: 31 db
+0023: 4d 85 c9
+0026: 74 39
+0028: 49 83 f9 08
+002c: 0f 82 07 01 00 00
+0032: 41 0f b6 18
+0036: c1 e3 08
+0039: 41 0f b6 40 01
+003e: 09 c3
+0040: 48 81 fb 00 01 00 00
+0047: 0f 87 ec 00 00 00
+004d: 48 8d 04 5b
+0051: 48 d1 e0
+0054: 48 83 c0 08
+0058: 4c 39 c8
+005b: 0f 87 d8 00 00 00
+0061: 45 31 d2
+0064: 45 31 db
+0067: 49 39 ca
+006a: 0f 83 be 00 00 00
+0070: 46 89 1c 97
+0074: 4a 63 04 92
+0078: 49 01 c3
+007b: 48 85 db
+007e: 0f 84 a2 00 00 00
+0084: 49 8d 42 01
+0088: 48 39 c8
+008b: 0f 83 95 00 00 00
+0091: 46 8b 34 96
+0095: 41 c1 e6 10
+0099: 8b 04 86
+009c: 25 ff ff 00 00
+00a1: 41 09 c6
+00a4: 45 31 e4
+00a7: 41 bd 08 00 00 00
+00ad: 49 39 dc
+00b0: 0f 83 70 00 00 00
+00b6: 4d 39 cd
+00b9: 0f 83 7a 00 00 00
+00bf: 43 0f b6 04 28
+00c4: c1 e0 08
+00c7: 49 ff c5
+00ca: 4d 39 cd
+00cd: 0f 83 66 00 00 00
+00d3: 43 0a 04 28
+00d7: c1 e0 08
+00da: 49 ff c5
+00dd: 4d 39 cd
+00e0: 73 57
+00e2: 43 0a 04 28
+00e6: c1 e0 08
+00e9: 49 ff c5
+00ec: 4d 39 cd
+00ef: 73 48
+00f1: 43 0a 04 28
+00f5: 49 ff c5
+00f8: 44 39 f0
+00fb: 74 09
+00fd: 49 83 c5 02
+0101: 49 ff c4
+0104: eb a7
+0106: 4d 39 cd
+0109: 73 2e
+010b: 43 0f b6 04 28
+0110: c1 e0 08
+0113: 49 ff c5
+0116: 4d 39 cd
+0119: 73 1e
+011b: 43 0a 04 28
+011f: 48 0f bf c0
+0123: 49 01 c3
+0126: 49 ff c2
+0129: e9 39 ff ff ff
+012e: 4c 89 d8
+0131: 41 5e
+0133: 41 5d
+0135: 41 5c
+0137: 5b
+0138: c3
+0139: 48 c7 c0 00 00 00 80
+0140: 41 5e
+0142: 41 5d
+0144: 41 5c
+0146: 5b
+0147: c3

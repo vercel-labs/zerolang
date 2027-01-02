@@ -1,147 +1,147 @@
 ; time-arm64/tzif_lookup_utc_offset (linux-aarch64, zerolang-func-arm64-v2)
 ; x0 = buf (span x1), x1 = len, x2 = unix_sec (i64), x3 = out_info (12 B, align 4) -> x0 = 0 | -1
 ; preserve x1, x2, x3; clobber x0, x4..x17, flags
-0000: 3f b0 00 f1 ; cmp x1, #44
-0004: a3 11 00 54 ; b.lo fail
-0008: 04 00 40 b9 ; ldr w4, [x0]
-000c: 85 4a 8b 52 ; movz w5, #0x5a54
-0010: 25 cd ac 72 ; movk w5, #0x6669, lsl #16
-0014: 9f 00 05 6b ; cmp w4, w5
-0018: 01 11 00 54 ; b.ne fail
-001c: 04 10 40 39 ; ldrb w4, [x0, #4]
-0020: 9f c8 00 71 ; cmp w4, #0x32
-0024: 60 00 00 54 ; b.eq ver_ok
-0028: 9f cc 00 71 ; cmp w4, #0x33
-002c: 61 10 00 54 ; b.ne fail
-0030: 04 14 40 b9 ; ver_ok: ldr w4, [x0, #20]
-0034: 84 08 c0 5a ; rev w4, w4
-0038: 05 18 40 b9 ; ldr w5, [x0, #24]
-003c: a5 08 c0 5a ; rev w5, w5
-0040: 06 20 40 b9 ; ldr w6, [x0, #32]
-0044: c6 08 c0 5a ; rev w6, w6
-0048: 07 24 40 b9 ; ldr w7, [x0, #36]
-004c: e7 08 c0 5a ; rev w7, w7
-0050: 08 28 40 b9 ; ldr w8, [x0, #40]
-0054: 08 09 c0 5a ; rev w8, w8
-0058: 07 0f 00 34 ; cbz w7, fail
-005c: e8 0e 00 34 ; cbz w8, fail
-0060: e9 ff 9f 52 ; movz w9, #65535
-0064: df 00 09 6b ; cmp w6, w9
-0068: 88 0e 00 54 ; b.hi fail
-006c: ff 00 09 6b ; cmp w7, w9
-0070: 48 0e 00 54 ; b.hi fail
-0074: 64 00 00 34 ; cbz w4, chk_std
-0078: 9f 00 07 6b ; cmp w4, w7
-007c: e1 0d 00 54 ; b.ne fail
-0080: 65 00 00 34 ; chk_std: cbz w5, chk_bounds
-0084: bf 00 07 6b ; cmp w5, w7
-0088: 81 0d 00 54 ; b.ne fail
-008c: e6 03 06 2a ; chk_bounds: mov w6, w6
-0090: e7 03 07 2a ; mov w7, w7
-0094: e8 03 08 2a ; mov w8, w8
-0098: c9 0c 06 8b ; add x9, x6, x6, lsl #3
-009c: 29 b1 00 91 ; add x9, x9, #44
-00a0: ea 04 07 8b ; add x10, x7, x7, lsl #1
-00a4: 29 05 0a 8b ; add x9, x9, x10, lsl #1
-00a8: 3f 01 01 eb ; cmp x9, x1
-00ac: 68 0c 00 54 ; b.hi fail
-00b0: 0c 00 80 d2 ; mov x12, #0
-00b4: 66 07 00 b4 ; cbz x6, read_ttinfo
-00b8: 3f d0 00 f1 ; cmp x1, #52
-00bc: e3 0b 00 54 ; b.lo fail
-00c0: 09 b0 40 39 ; ldrb w9, [x0, #44]
-00c4: 0a b4 40 39 ; ldrb w10, [x0, #45]
-00c8: 49 21 09 aa ; orr x9, x10, x9, lsl #8
-00cc: 0a b8 40 39 ; ldrb w10, [x0, #46]
-00d0: 49 21 09 aa ; orr x9, x10, x9, lsl #8
-00d4: 0a bc 40 39 ; ldrb w10, [x0, #47]
-00d8: 49 21 09 aa ; orr x9, x10, x9, lsl #8
-00dc: 0a c0 40 39 ; ldrb w10, [x0, #48]
-00e0: 49 21 09 aa ; orr x9, x10, x9, lsl #8
-00e4: 0a c4 40 39 ; ldrb w10, [x0, #49]
-00e8: 49 21 09 aa ; orr x9, x10, x9, lsl #8
-00ec: 0a c8 40 39 ; ldrb w10, [x0, #50]
-00f0: 49 21 09 aa ; orr x9, x10, x9, lsl #8
-00f4: 0a cc 40 39 ; ldrb w10, [x0, #51]
-00f8: 49 21 09 aa ; orr x9, x10, x9, lsl #8
-00fc: 5f 00 09 eb ; cmp x2, x9
-0100: 0b 05 00 54 ; b.lt read_ttinfo
-0104: 04 00 80 d2 ; mov x4, #0
-0108: e5 03 06 aa ; mov x5, x6
-010c: 0d 00 80 d2 ; mov x13, #0
-0110: bf 41 00 f1 ; bs_loop: cmp x13, #16
-0114: 82 03 00 54 ; b.hs bs_done
-0118: 89 04 00 91 ; add x9, x4, #1
-011c: 3f 01 05 eb ; cmp x9, x5
-0120: 22 03 00 54 ; b.hs bs_done
-0124: 8a 00 05 8b ; add x10, x4, x5
-0128: 4a fd 41 d3 ; lsr x10, x10, #1
-012c: 4b f1 7d d3 ; lsl x11, x10, #3
-0130: 6b b1 00 91 ; add x11, x11, #44
-0134: eb 03 0b 2a ; mov w11, w11
-0138: 09 00 80 d2 ; mov x9, #0
-013c: 0e 00 80 d2 ; mov x14, #0
-0140: df 21 00 f1 ; be64_loop: cmp x14, #8
-0144: 22 01 00 54 ; b.hs be64_done
-0148: 6f 01 0e 8b ; add x15, x11, x14
-014c: ef 03 0f 2a ; mov w15, w15
-0150: ff 01 01 eb ; cmp x15, x1
-0154: 22 07 00 54 ; b.hs fail
-0158: 10 68 6f 38 ; ldrb w16, [x0, x15]
-015c: 09 22 09 aa ; orr x9, x16, x9, lsl #8
-0160: ce 05 00 91 ; add x14, x14, #1
-0164: f7 ff ff 17 ; b be64_loop
-0168: 3f 01 02 eb ; be64_done: cmp x9, x2
-016c: 6c 00 00 54 ; b.gt bs_hi
-0170: e4 03 0a aa ; mov x4, x10
-0174: 02 00 00 14 ; b bs_next
-0178: e5 03 0a aa ; bs_hi: mov x5, x10
-017c: ad 05 00 91 ; bs_next: add x13, x13, #1
-0180: e4 ff ff 17 ; b bs_loop
-0184: cb f0 7d d3 ; bs_done: lsl x11, x6, #3
-0188: 6b b1 00 91 ; add x11, x11, #44
-018c: 6b 01 04 8b ; add x11, x11, x4
-0190: eb 03 0b 2a ; mov w11, w11
-0194: 7f 01 01 eb ; cmp x11, x1
-0198: 02 05 00 54 ; b.hs fail
-019c: 0c 68 6b 38 ; ldrb w12, [x0, x11]
-01a0: 9f 01 07 eb ; read_ttinfo: cmp x12, x7
-01a4: a2 04 00 54 ; b.hs fail
-01a8: cb 0c 06 8b ; add x11, x6, x6, lsl #3
-01ac: 6b b1 00 91 ; add x11, x11, #44
-01b0: 8a 05 0c 8b ; add x10, x12, x12, lsl #1
-01b4: 6b 05 0a 8b ; add x11, x11, x10, lsl #1
-01b8: eb 03 0b 2a ; mov w11, w11
-01bc: 09 00 80 d2 ; mov x9, #0
-01c0: 0e 00 80 d2 ; mov x14, #0
-01c4: df 11 00 f1 ; be32_loop: cmp x14, #4
-01c8: 22 01 00 54 ; b.hs be32_done
-01cc: 6f 01 0e 8b ; add x15, x11, x14
-01d0: ef 03 0f 2a ; mov w15, w15
-01d4: ff 01 01 eb ; cmp x15, x1
-01d8: 02 03 00 54 ; b.hs fail
-01dc: 10 68 6f 38 ; ldrb w16, [x0, x15]
-01e0: 09 22 09 aa ; orr x9, x16, x9, lsl #8
-01e4: ce 05 00 91 ; add x14, x14, #1
-01e8: f7 ff ff 17 ; b be32_loop
-01ec: 6f 11 00 91 ; be32_done: add x15, x11, #4
-01f0: ef 03 0f 2a ; mov w15, w15
-01f4: ff 01 01 eb ; cmp x15, x1
-01f8: 02 02 00 54 ; b.hs fail
-01fc: 0a 68 6f 38 ; ldrb w10, [x0, x15]
-0200: 5f 05 00 71 ; cmp w10, #1
-0204: a8 01 00 54 ; b.hi fail
-0208: 6f 15 00 91 ; add x15, x11, #5
-020c: ef 03 0f 2a ; mov w15, w15
-0210: ff 01 01 eb ; cmp x15, x1
-0214: 22 01 00 54 ; b.hs fail
-0218: 0d 68 6f 38 ; ldrb w13, [x0, x15]
-021c: bf 01 08 eb ; cmp x13, x8
-0220: c2 00 00 54 ; b.hs fail
-0224: 69 00 00 b9 ; str w9, [x3]
-0228: 6a 04 00 b9 ; str w10, [x3, #4]
-022c: 6d 08 00 b9 ; str w13, [x3, #8]
-0230: 00 00 80 d2 ; mov x0, #0
-0234: c0 03 5f d6 ; ret
-0238: 00 00 80 92 ; fail: mov x0, #-1
-023c: c0 03 5f d6 ; ret
+0000: 3f b0 00 f1
+0004: a3 11 00 54
+0008: 04 00 40 b9
+000c: 85 4a 8b 52
+0010: 25 cd ac 72
+0014: 9f 00 05 6b
+0018: 01 11 00 54
+001c: 04 10 40 39
+0020: 9f c8 00 71
+0024: 60 00 00 54
+0028: 9f cc 00 71
+002c: 61 10 00 54
+0030: 04 14 40 b9
+0034: 84 08 c0 5a
+0038: 05 18 40 b9
+003c: a5 08 c0 5a
+0040: 06 20 40 b9
+0044: c6 08 c0 5a
+0048: 07 24 40 b9
+004c: e7 08 c0 5a
+0050: 08 28 40 b9
+0054: 08 09 c0 5a
+0058: 07 0f 00 34
+005c: e8 0e 00 34
+0060: e9 ff 9f 52
+0064: df 00 09 6b
+0068: 88 0e 00 54
+006c: ff 00 09 6b
+0070: 48 0e 00 54
+0074: 64 00 00 34
+0078: 9f 00 07 6b
+007c: e1 0d 00 54
+0080: 65 00 00 34
+0084: bf 00 07 6b
+0088: 81 0d 00 54
+008c: e6 03 06 2a
+0090: e7 03 07 2a
+0094: e8 03 08 2a
+0098: c9 0c 06 8b
+009c: 29 b1 00 91
+00a0: ea 04 07 8b
+00a4: 29 05 0a 8b
+00a8: 3f 01 01 eb
+00ac: 68 0c 00 54
+00b0: 0c 00 80 d2
+00b4: 66 07 00 b4
+00b8: 3f d0 00 f1
+00bc: e3 0b 00 54
+00c0: 09 b0 40 39
+00c4: 0a b4 40 39
+00c8: 49 21 09 aa
+00cc: 0a b8 40 39
+00d0: 49 21 09 aa
+00d4: 0a bc 40 39
+00d8: 49 21 09 aa
+00dc: 0a c0 40 39
+00e0: 49 21 09 aa
+00e4: 0a c4 40 39
+00e8: 49 21 09 aa
+00ec: 0a c8 40 39
+00f0: 49 21 09 aa
+00f4: 0a cc 40 39
+00f8: 49 21 09 aa
+00fc: 5f 00 09 eb
+0100: 0b 05 00 54
+0104: 04 00 80 d2
+0108: e5 03 06 aa
+010c: 0d 00 80 d2
+0110: bf 41 00 f1
+0114: 82 03 00 54
+0118: 89 04 00 91
+011c: 3f 01 05 eb
+0120: 22 03 00 54
+0124: 8a 00 05 8b
+0128: 4a fd 41 d3
+012c: 4b f1 7d d3
+0130: 6b b1 00 91
+0134: eb 03 0b 2a
+0138: 09 00 80 d2
+013c: 0e 00 80 d2
+0140: df 21 00 f1
+0144: 22 01 00 54
+0148: 6f 01 0e 8b
+014c: ef 03 0f 2a
+0150: ff 01 01 eb
+0154: 22 07 00 54
+0158: 10 68 6f 38
+015c: 09 22 09 aa
+0160: ce 05 00 91
+0164: f7 ff ff 17
+0168: 3f 01 02 eb
+016c: 6c 00 00 54
+0170: e4 03 0a aa
+0174: 02 00 00 14
+0178: e5 03 0a aa
+017c: ad 05 00 91
+0180: e4 ff ff 17
+0184: cb f0 7d d3
+0188: 6b b1 00 91
+018c: 6b 01 04 8b
+0190: eb 03 0b 2a
+0194: 7f 01 01 eb
+0198: 02 05 00 54
+019c: 0c 68 6b 38
+01a0: 9f 01 07 eb
+01a4: a2 04 00 54
+01a8: cb 0c 06 8b
+01ac: 6b b1 00 91
+01b0: 8a 05 0c 8b
+01b4: 6b 05 0a 8b
+01b8: eb 03 0b 2a
+01bc: 09 00 80 d2
+01c0: 0e 00 80 d2
+01c4: df 11 00 f1
+01c8: 22 01 00 54
+01cc: 6f 01 0e 8b
+01d0: ef 03 0f 2a
+01d4: ff 01 01 eb
+01d8: 02 03 00 54
+01dc: 10 68 6f 38
+01e0: 09 22 09 aa
+01e4: ce 05 00 91
+01e8: f7 ff ff 17
+01ec: 6f 11 00 91
+01f0: ef 03 0f 2a
+01f4: ff 01 01 eb
+01f8: 02 02 00 54
+01fc: 0a 68 6f 38
+0200: 5f 05 00 71
+0204: a8 01 00 54
+0208: 6f 15 00 91
+020c: ef 03 0f 2a
+0210: ff 01 01 eb
+0214: 22 01 00 54
+0218: 0d 68 6f 38
+021c: bf 01 08 eb
+0220: c2 00 00 54
+0224: 69 00 00 b9
+0228: 6a 04 00 b9
+022c: 6d 08 00 b9
+0230: 00 00 80 d2
+0234: c0 03 5f d6
+0238: 00 00 80 92
+023c: c0 03 5f d6

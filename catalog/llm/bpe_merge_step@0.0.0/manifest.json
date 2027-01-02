@@ -159,11 +159,11 @@
       "files": {
         "intent.md": "sha256:fae80bbe031d390452540a4b120847c0a657440ebfe83e5690ada7aae185ff8a",
         "tests/public.json": "sha256:7730f0703f8c7b3321fabd7e8c65fb0fc2bfe2e63e427a8f50653742f3bb09de",
-        "x86_64/code.hex": "sha256:f27f5164a410806a106fba61e317ed24d8ac4e1c72ba2147f139e5bee4bee143",
+        "x86_64/code.hex": "sha256:7cb7258c05c5b16e63cce0199d5c912b770bc534f5f272d26774b447f113df75",
         "x86_64/proof.json": "sha256:9799e44cf90aaa1cf8d4c0bc0fe476b0691c0b41cf42132b64ecd87bfbb18716",
         "x86_64/spec.json": "sha256:dab488b9c350b8b6c3d8d4a129c0adf73b0d86d750dfff6fa67d527765d50196"
       },
-      "bundle_digest": "sha256:342d8fa92bdda8df98a60d1f92c1fdc479e36194e4550982308b6b4b241f50b8",
+      "bundle_digest": "sha256:9096091b1d5d7602fbbe20c371da6e346bca1e2c7c9630ced6121a43e8cfc057",
       "tests_digest": "sha256:6065c937b44d1ed179d00f864b3268585983626538f0910c22ee2d0e2e590e95"
     },
     "arm64": {
@@ -318,13 +318,13 @@
       },
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0) for all 0 <= n_toks <= 256 and 0 <= n_merges <= 512: frame_outside(toks, 0, 4*n_toks), 0 <= new_len <= n_toks, n_toks >= 1 -> new_len >= 1, trivial-input preservation (n_toks < 2 || n_merges == 0 -> new_len == n_toks && mem_unchanged_all), plus universal symbolic n_toks == 2 rank-0 merge, rank-1 fallback (rank-0 miss -> rank-1 hit), and 2-token no-match preservation. Multi-token (n_toks >= 3) rank-priority, triple tie-break, and quad compaction are verified by executable public cases and 37-string Hugging Face tokenizers parity tests.",
       "files": {
-        "arm64/code.hex": "sha256:f6cd811faba25854009b3d22823a08584f959244b378f327b0b0578e2c0d2435",
+        "arm64/code.hex": "sha256:53e93a806cd7a02cca3d3d90e35e9a57af3576fe8d7a5ee323859c044c42a602",
         "arm64/proof.json": "sha256:b9a42ed536abf6d3840b1a80337970dcd635d1d724d62dd56cc9a9f7952dc936",
         "arm64/spec.json": "sha256:dab488b9c350b8b6c3d8d4a129c0adf73b0d86d750dfff6fa67d527765d50196",
         "intent.md": "sha256:fae80bbe031d390452540a4b120847c0a657440ebfe83e5690ada7aae185ff8a",
         "tests/public.json": "sha256:7730f0703f8c7b3321fabd7e8c65fb0fc2bfe2e63e427a8f50653742f3bb09de"
       },
-      "bundle_digest": "sha256:bad353053a1fddc2d96e42445b53576ad498dd9b49d5bdb4ee2791912569d6a6",
+      "bundle_digest": "sha256:850192deb8490577f69c58fe1e47510a091fd940806009908ba39909eb6f0f9a",
       "tests_digest": "sha256:6065c937b44d1ed179d00f864b3268585983626538f0910c22ee2d0e2e590e95"
     },
     "wasm32": {
@@ -383,12 +383,12 @@
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0) for all 0 <= n_toks <= 256 and 0 <= n_merges <= 512: frame_outside(toks, 0, 4*n_toks), 0 <= new_len <= n_toks, n_toks >= 1 -> new_len >= 1, trivial-input preservation (n_toks < 2 || n_merges == 0 -> new_len == n_toks && mem_unchanged_all), plus universal symbolic n_toks == 2 rank-0 merge, rank-1 fallback (rank-0 miss -> rank-1 hit), and 2-token no-match preservation. Multi-token (n_toks >= 3) rank-priority, triple tie-break, and quad compaction are verified by executable public cases and 37-string Hugging Face tokenizers parity tests.",
       "files": {
         "intent.md": "sha256:fae80bbe031d390452540a4b120847c0a657440ebfe83e5690ada7aae185ff8a",
-        "wasm32/code.hex": "sha256:c89b3fbd00d9db813071a4a6e8d5b5545cccb5171699351656a913753e069eeb",
+        "wasm32/code.hex": "sha256:42489b5fe9e92c7d0154a03ed95d15232331f390f650897afcaab08f144fc756",
         "wasm32/proof.json": "sha256:9d907eb9392856855937ec742f7fe7f07698a62a3db6abf28d09f00d553c9bae",
         "wasm32/spec.json": "sha256:cb6096eea904fa2185e3baefa09df432de5f6851b39a0583bcd54566e5e8477c",
         "wasm32/tests/public.json": "sha256:2b6b4d3146244fceb1f0cd72696a4ee21fa8d7ccd6f7d3ef230dc3ed19fdced7"
       },
-      "bundle_digest": "sha256:12450c005443d66d7ef8e2b10ed200ec7202382c7b1437ad097dd5dff58ee860",
+      "bundle_digest": "sha256:23a4eb0ee85ef31215a76c49ca76781222b39f2f28b91bcc10b3785cd6d649e0",
       "tests_digest": "sha256:07819080c0b84e78a01090e0a92fa9a338646c1531faf59af6e0b6600bef5a64"
     }
   }

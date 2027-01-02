@@ -14,6 +14,6 @@
 0043: 01                                                                            ; 1 body
 0044: 1e                                                                            ; body size (30)
 0045: 00                                                                            ; 0 locals
-0046: 20 01 50 04 40 41 7f 0f 0b                                                    ; if div == 0: return -1
-004f: 20 00 20 01 5a 04 40 41 7f 0f 0b                                              ; if rem >=u div: return -1
-005a: 20 00 20 01 20 00 7d 56 0b                                                    ; return rem >u (div - rem); end
+0046: 20 01 50 04 40 41 7f 0f 0b
+004f: 20 00 20 01 5a 04 40 41 7f 0f 0b
+005a: 20 00 20 01 20 00 7d 56 0b

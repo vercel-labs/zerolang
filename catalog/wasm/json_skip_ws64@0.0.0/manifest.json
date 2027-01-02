@@ -59,9 +59,9 @@
       "files": {
         "intent.md": "sha256:ba2d07e9e220d1653fd9e94d4b36fa604ba46982db131d6fb53cd37fa08210e3",
         "tests/public.json": "sha256:b53ea35f58a8af7e151e8d5c9a2ff1a75e63c22c5d33c66003b88301cce2928a",
-        "wasm64/code.hex": "sha256:ef86110482364b6b032631d366a7e1724228f9b1af7fd419876de021642371de"
+        "wasm64/code.hex": "sha256:400c1012e9642527651321926e070d350ec281895278b53c793b4d505dd7f363"
       },
-      "bundle_digest": "sha256:465036d65e23e9d28e1716e1fbf6f96c3da7fe24ea4063cec26ac972d98ae1c3",
+      "bundle_digest": "sha256:fb776c4b1ba3e9c4f5f1d0a83fe94b7dd6b7be359ae686e3173673fb0406b690",
       "tests_digest": "sha256:48165a4e0ca4d8f6863f0338a6256813b5b5fce2614dad8937c9a4c33693ed87"
     }
   }

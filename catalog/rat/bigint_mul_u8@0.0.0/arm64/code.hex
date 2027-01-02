@@ -1,22 +1,22 @@
 ; rat-arm64/bigint_mul_u8 (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0=a, x1=dst, x2=len, x3=m, x4=cin -> x0 = carry-out (0..255) or -1
-0000: 7f fc 03 f1 ; cmp x3, #255
-0004: 28 02 00 54 ; b.hi fail
-0008: 9f fc 03 f1 ; cmp x4, #255
-000c: e8 01 00 54 ; b.hi fail
-0010: 05 00 80 d2 ; movz x5, #0
-0014: e6 03 04 aa ; mov x6, x4
-0018: bf 00 02 eb ; loop: cmp x5, x2
-001c: 22 01 00 54 ; b.hs done
-0020: 07 68 65 38 ; ldrb w7, [x0, x5]
-0024: e7 7c 03 1b ; mul w7, w7, w3
-0028: e7 00 06 0b ; add w7, w7, w6
-002c: 27 68 25 38 ; strb w7, [x1, x5]
-0030: e6 7c 08 53 ; lsr w6, w7, #8
-0034: c6 1c 00 12 ; and w6, w6, #255
-0038: a5 04 00 91 ; add x5, x5, #1
-003c: f7 ff ff 17 ; b loop
-0040: e0 03 06 aa ; done: mov x0, x6
-0044: c0 03 5f d6 ; ret
-0048: 00 00 80 92 ; fail: movn x0, #0
-004c: c0 03 5f d6 ; ret
+0000: 7f fc 03 f1
+0004: 28 02 00 54
+0008: 9f fc 03 f1
+000c: e8 01 00 54
+0010: 05 00 80 d2
+0014: e6 03 04 aa
+0018: bf 00 02 eb
+001c: 22 01 00 54
+0020: 07 68 65 38
+0024: e7 7c 03 1b
+0028: e7 00 06 0b
+002c: 27 68 25 38
+0030: e6 7c 08 53
+0034: c6 1c 00 12
+0038: a5 04 00 91
+003c: f7 ff ff 17
+0040: e0 03 06 aa
+0044: c0 03 5f d6
+0048: 00 00 80 92
+004c: c0 03 5f d6

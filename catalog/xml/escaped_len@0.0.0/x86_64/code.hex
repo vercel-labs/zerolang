@@ -1,26 +1,26 @@
 ; xml/escaped_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = escaped byte length (len..6*len)
-0000: 31 c9       ; xor ecx, ecx
-0002: 48 89 f0    ; mov rax, rsi
-0005: 48 39 f1    ; loop: cmp rcx, rsi
-0008: 73 34       ; jae done
-000a: 0f b6 14 0f ; movzx edx, byte ptr [rdi + rcx]
-000e: 83 fa 3c    ; cmp edx, 0x3c
-0011: 74 16       ; je add3
-0013: 83 fa 3e    ; cmp edx, 0x3e
-0016: 74 11       ; je add3
-0018: 83 fa 26    ; cmp edx, 0x26
-001b: 74 12       ; je add4
-001d: 83 fa 22    ; cmp edx, 0x22
-0020: 74 13       ; je add5
-0022: 83 fa 27    ; cmp edx, 0x27
-0025: 74 0e       ; je add5
-0027: eb 10       ; jmp next
-0029: 48 83 c0 03 ; add3: add rax, 3
-002d: eb 0a       ; jmp next
-002f: 48 83 c0 04 ; add4: add rax, 4
-0033: eb 04       ; jmp next
-0035: 48 83 c0 05 ; add5: add rax, 5
-0039: 48 ff c1    ; next: inc rcx
-003c: eb c7       ; jmp loop
-003e: c3          ; done: ret
+0000: 31 c9
+0002: 48 89 f0
+0005: 48 39 f1
+0008: 73 34
+000a: 0f b6 14 0f
+000e: 83 fa 3c
+0011: 74 16
+0013: 83 fa 3e
+0016: 74 11
+0018: 83 fa 26
+001b: 74 12
+001d: 83 fa 22
+0020: 74 13
+0022: 83 fa 27
+0025: 74 0e
+0027: eb 10
+0029: 48 83 c0 03
+002d: eb 0a
+002f: 48 83 c0 04
+0033: eb 04
+0035: 48 83 c0 05
+0039: 48 ff c1
+003c: eb c7
+003e: c3

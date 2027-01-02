@@ -1,18 +1,18 @@
 ; jwt/is_b64url_char (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if [A-Za-z0-9_-], else 0
-0000: 83 ff 2d       ; cmp edi, 45
-0003: 74 1d          ; je ret1 (0x22)
-0005: 83 ff 5f       ; cmp edi, 95
-0008: 74 18          ; je ret1 (0x22)
-000a: 8d 47 d0       ; lea eax, [rdi - 48]
-000d: 83 f8 09       ; cmp eax, 9
-0010: 76 10          ; jbe ret1 (0x22)
-0012: 89 f8          ; mov eax, edi
-0014: 83 c8 20       ; or eax, 0x20
-0017: 83 e8 61       ; sub eax, 97
-001a: 83 f8 19       ; cmp eax, 25
-001d: 76 03          ; jbe ret1 (0x22)
-001f: 31 c0          ; xor eax, eax
-0021: c3             ; ret
-0022: b8 01 00 00 00 ; ret1: mov eax, 1
-0027: c3             ; ret
+0000: 83 ff 2d
+0003: 74 1d
+0005: 83 ff 5f
+0008: 74 18
+000a: 8d 47 d0
+000d: 83 f8 09
+0010: 76 10
+0012: 89 f8
+0014: 83 c8 20
+0017: 83 e8 61
+001a: 83 f8 19
+001d: 76 03
+001f: 31 c0
+0021: c3
+0022: b8 01 00 00 00
+0027: c3

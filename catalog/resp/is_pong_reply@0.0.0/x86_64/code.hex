@@ -1,14 +1,14 @@
 ; resp/is_pong_reply (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if [buf, buf + len) starts with "+PONG\r\n", else 0
-0000: 48 83 fe 07    ; cmp rsi, 7
-0004: 72 19          ; jb ret0 (001f)
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 2b 50 4f 4e ; cmp eax, 0x4e4f502b
-000d: 75 10          ; jne ret0 (001f)
-000f: 8b 47 03       ; mov eax, dword ptr [rdi + 3]
-0012: 3d 4e 47 0d 0a ; cmp eax, 0x0a0d474e
-0017: 75 06          ; jne ret0 (001f)
-0019: b8 01 00 00 00 ; mov eax, 1
-001e: c3             ; ret
-001f: 31 c0          ; ret0: xor eax, eax
-0021: c3             ; ret
+0000: 48 83 fe 07
+0004: 72 19
+0006: 8b 07
+0008: 3d 2b 50 4f 4e
+000d: 75 10
+000f: 8b 47 03
+0012: 3d 4e 47 0d 0a
+0017: 75 06
+0019: b8 01 00 00 00
+001e: c3
+001f: 31 c0
+0021: c3

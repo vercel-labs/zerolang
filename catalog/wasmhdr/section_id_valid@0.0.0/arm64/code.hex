@@ -1,8 +1,8 @@
 ; wasmhdr-arm64/section_id_valid (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = id (0..255) -> x0 = 1 if standard WebAssembly 2.0 §5.5.2 section ID (0=Custom .. 12=DataCount), else 0
-0000: 1f 30 00 71  ; cmp w0, #12
-0004: 68 00 00 54  ; b.hi ret0
-0008: 20 00 80 d2  ; movz x0, #1
-000c: c0 03 5f d6  ; ret
-0010: 00 00 80 d2  ; ret0: movz x0, #0
-0014: c0 03 5f d6  ; ret
+0000: 1f 30 00 71
+0004: 68 00 00 54
+0008: 20 00 80 d2
+000c: c0 03 5f d6
+0010: 00 00 80 d2
+0014: c0 03 5f d6

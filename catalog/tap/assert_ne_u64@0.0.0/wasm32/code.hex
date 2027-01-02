@@ -13,4 +13,4 @@
 0037: 0a 0a                                                 ; code section (10 bytes)
 0039: 01 08                                                 ; 1 body (8 bytes)
 003b: 00                                                    ; 0 locals (1B)
-003c: 20 00 20 01 52 ad 0b                                  ; zext(actual != expected) (7B)
+003c: 20 00 20 01 52 ad 0b

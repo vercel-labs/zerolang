@@ -1,4 +1,4 @@
-0000: 89 f8                ; mov eax, edi
-0002: 25 ff 1f 00 00       ; and eax, 0x1fff
-0007: c1 e0 03             ; shl eax, 3
-000a: c3                   ; ret
+0000: 89 f8
+0002: 25 ff 1f 00 00
+0007: c1 e0 03
+000a: c3

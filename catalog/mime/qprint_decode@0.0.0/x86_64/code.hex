@@ -1,73 +1,73 @@
 ; mime/qprint_decode (linux-x86_64, zerolang-func-v2)
 ; rdi = dst, rsi = src, rdx = len -> rax = written (0..len) or -1
-0000: 31 c0                ; xor eax, eax
-0002: 31 c9                ; xor ecx, ecx
-0004: 45 31 c0             ; xor r8d, r8d
-0007: 45 31 c9             ; xor r9d, r9d
-000a: 48 39 d1             ; loop: cmp rcx, rdx
-000d: 0f 83 d3 00 00 00    ; jae eof (0xe6)
-0013: 44 0f b6 14 0e       ; movzx r10d, byte ptr [rsi + rcx]
-0018: 45 85 c0             ; test r8d, r8d
-001b: 75 26                ; jne not_st0 (0x43)
-001d: 41 83 fa 3d          ; cmp r10d, 0x3d
-0021: 75 0b                ; jne emit_lit (0x2e)
-0023: 41 b8 01 00 00 00    ; mov r8d, 1
-0029: e9 b0 00 00 00       ; jmp next (0xde)
-002e: 48 39 d0             ; emit_lit: cmp rax, rdx
-0031: 0f 83 b5 00 00 00    ; jae err (0xec)
-0037: 44 88 14 07          ; mov byte ptr [rdi + rax], r10b
-003b: 48 ff c0             ; inc rax
-003e: e9 9b 00 00 00       ; jmp next (0xde)
-0043: 41 83 f8 01          ; not_st0: cmp r8d, 1
-0047: 75 4c                ; jne not_st1 (0x95)
-0049: 41 83 fa 0a          ; cmp r10d, 0x0a
-004d: 75 08                ; jne chk_cr (0x57)
-004f: 45 31 c0             ; xor r8d, r8d
-0052: e9 87 00 00 00       ; jmp next (0xde)
-0057: 41 83 fa 0d          ; chk_cr: cmp r10d, 0x0d
-005b: 75 0b                ; jne hex1 (0x68)
-005d: 41 b8 03 00 00 00    ; mov r8d, 3
-0063: e9 76 00 00 00       ; jmp next (0xde)
-0068: 45 89 d3             ; hex1: mov r11d, r10d
-006b: 41 83 eb 30          ; sub r11d, 0x30
-006f: 41 83 fb 09          ; cmp r11d, 9
-0073: 76 15                ; jbe hex1_ok (0x8a)
-0075: 45 89 d3             ; mov r11d, r10d
-0078: 41 83 cb 20          ; or r11d, 0x20
-007c: 41 83 eb 61          ; sub r11d, 0x61
-0080: 41 83 fb 05          ; cmp r11d, 5
-0084: 77 66                ; ja err (0xec)
-0086: 41 83 c3 0a          ; add r11d, 10
-008a: 45 89 d9             ; hex1_ok: mov r9d, r11d
-008d: 41 b8 02 00 00 00    ; mov r8d, 2
-0093: eb 49                ; jmp next (0xde)
-0095: 41 83 f8 02          ; not_st1: cmp r8d, 2
-0099: 75 3a                ; jne st3 (0xd5)
-009b: 45 89 d3             ; mov r11d, r10d
-009e: 41 83 eb 30          ; sub r11d, 0x30
-00a2: 41 83 fb 09          ; cmp r11d, 9
-00a6: 76 15                ; jbe hex2_ok (0xbd)
-00a8: 45 89 d3             ; mov r11d, r10d
-00ab: 41 83 cb 20          ; or r11d, 0x20
-00af: 41 83 eb 61          ; sub r11d, 0x61
-00b3: 41 83 fb 05          ; cmp r11d, 5
-00b7: 77 33                ; ja err (0xec)
-00b9: 41 83 c3 0a          ; add r11d, 10
-00bd: 48 39 d0             ; hex2_ok: cmp rax, rdx
-00c0: 73 2a                ; jae err (0xec)
-00c2: 41 c1 e1 04          ; shl r9d, 4
-00c6: 45 09 d9             ; or r9d, r11d
-00c9: 44 88 0c 07          ; mov byte ptr [rdi + rax], r9b
-00cd: 48 ff c0             ; inc rax
-00d0: 45 31 c0             ; xor r8d, r8d
-00d3: eb 09                ; jmp next (0xde)
-00d5: 41 83 fa 0a          ; st3: cmp r10d, 0x0a
-00d9: 75 11                ; jne err (0xec)
-00db: 45 31 c0             ; xor r8d, r8d
-00de: 48 ff c1             ; next: inc rcx
-00e1: e9 24 ff ff ff       ; jmp loop (0x0a)
-00e6: 45 85 c0             ; eof: test r8d, r8d
-00e9: 75 01                ; jne err (0xec)
-00eb: c3                   ; ret
-00ec: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
-00f3: c3                   ; ret
+0000: 31 c0
+0002: 31 c9
+0004: 45 31 c0
+0007: 45 31 c9
+000a: 48 39 d1
+000d: 0f 83 d3 00 00 00
+0013: 44 0f b6 14 0e
+0018: 45 85 c0
+001b: 75 26
+001d: 41 83 fa 3d
+0021: 75 0b
+0023: 41 b8 01 00 00 00
+0029: e9 b0 00 00 00
+002e: 48 39 d0
+0031: 0f 83 b5 00 00 00
+0037: 44 88 14 07
+003b: 48 ff c0
+003e: e9 9b 00 00 00
+0043: 41 83 f8 01
+0047: 75 4c
+0049: 41 83 fa 0a
+004d: 75 08
+004f: 45 31 c0
+0052: e9 87 00 00 00
+0057: 41 83 fa 0d
+005b: 75 0b
+005d: 41 b8 03 00 00 00
+0063: e9 76 00 00 00
+0068: 45 89 d3
+006b: 41 83 eb 30
+006f: 41 83 fb 09
+0073: 76 15
+0075: 45 89 d3
+0078: 41 83 cb 20
+007c: 41 83 eb 61
+0080: 41 83 fb 05
+0084: 77 66
+0086: 41 83 c3 0a
+008a: 45 89 d9
+008d: 41 b8 02 00 00 00
+0093: eb 49
+0095: 41 83 f8 02
+0099: 75 3a
+009b: 45 89 d3
+009e: 41 83 eb 30
+00a2: 41 83 fb 09
+00a6: 76 15
+00a8: 45 89 d3
+00ab: 41 83 cb 20
+00af: 41 83 eb 61
+00b3: 41 83 fb 05
+00b7: 77 33
+00b9: 41 83 c3 0a
+00bd: 48 39 d0
+00c0: 73 2a
+00c2: 41 c1 e1 04
+00c6: 45 09 d9
+00c9: 44 88 0c 07
+00cd: 48 ff c0
+00d0: 45 31 c0
+00d3: eb 09
+00d5: 41 83 fa 0a
+00d9: 75 11
+00db: 45 31 c0
+00de: 48 ff c1
+00e1: e9 24 ff ff ff
+00e6: 45 85 c0
+00e9: 75 01
+00eb: c3
+00ec: 48 c7 c0 ff ff ff ff
+00f3: c3

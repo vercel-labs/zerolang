@@ -1,51 +1,51 @@
 ; http/header_line_end (linux-x86_64, zerolang-func-v2)
 ; rdi = buf, rsi = len -> rax = offset after CRLF (4..len) or -1
 ; rax=i, ecx=c, r8=mask_lo, r9=mask_hi, r10d=st (0=name0, 1=name, 2=val, 3=cr)
-0000: 48 83 fe 04                   ; cmp rsi, 4
-0004: 0f 82 82 00 00 00             ; jb fail
-000a: 31 c0                         ; xor eax, eax
-000c: 45 31 d2                      ; xor r10d, r10d
-000f: 49 b8 00 00 00 00 fa 6c ff 03 ; mov r8, 0x03ff6cfa00000000
-0019: 49 b9 fe ff ff c7 ff ff ff 57 ; mov r9, 0x57ffffffc7fffffe
-0023: 48 39 f0                      ; loop: cmp rax, rsi
-0026: 73 64                         ; jae fail
-0028: 0f b6 0c 07                   ; movzx ecx, byte ptr [rdi + rax]
-002c: 41 83 fa 02                   ; cmp r10d, 2
-0030: 74 33                         ; je st_val
-0032: 41 83 fa 03                   ; cmp r10d, 3
-0036: 74 4b                         ; je st_cr
-0038: 41 83 fa 01                   ; cmp r10d, 1
-003c: 75 0a                         ; jne chk_tchar
-003e: 83 f9 3a                      ; cmp ecx, 0x3a
-0041: 75 05                         ; jne chk_tchar
-0043: 41 b2 02                      ; mov r10b, 2
-0046: eb 36                         ; jmp next
-0048: 83 f9 7f                      ; chk_tchar: cmp ecx, 0x7f
-004b: 73 3f                         ; jae fail
-004d: 4c 89 c2                      ; mov rdx, r8
-0050: 83 f9 40                      ; cmp ecx, 0x40
-0053: 72 03                         ; jb sh_t
-0055: 4c 89 ca                      ; mov rdx, r9
-0058: 48 d3 ea                      ; sh_t: shr rdx, cl
-005b: 83 e2 01                      ; and edx, 1
-005e: 74 2c                         ; je fail
-0060: 41 b2 01                      ; mov r10b, 1
-0063: eb 19                         ; jmp next
-0065: 83 f9 0d                      ; st_val: cmp ecx, 0x0d
-0068: 75 05                         ; jne chk_vc
-006a: 41 b2 03                      ; mov r10b, 3
-006d: eb 0f                         ; jmp next
-006f: 83 f9 7f                      ; chk_vc: cmp ecx, 0x7f
-0072: 74 18                         ; je fail
-0074: 83 f9 20                      ; cmp ecx, 0x20
-0077: 73 05                         ; jae next
-0079: 83 f9 09                      ; cmp ecx, 0x09
-007c: 75 0e                         ; jne fail
-007e: 48 ff c0                      ; next: inc rax
-0081: eb a0                         ; jmp loop
-0083: 83 f9 0a                      ; st_cr: cmp ecx, 0x0a
-0086: 75 04                         ; jne fail
-0088: 48 ff c0                      ; inc rax
-008b: c3                            ; ret
-008c: 48 c7 c0 ff ff ff ff          ; fail: mov rax, -1
-0093: c3                            ; ret
+0000: 48 83 fe 04
+0004: 0f 82 82 00 00 00
+000a: 31 c0
+000c: 45 31 d2
+000f: 49 b8 00 00 00 00 fa 6c ff 03
+0019: 49 b9 fe ff ff c7 ff ff ff 57
+0023: 48 39 f0
+0026: 73 64
+0028: 0f b6 0c 07
+002c: 41 83 fa 02
+0030: 74 33
+0032: 41 83 fa 03
+0036: 74 4b
+0038: 41 83 fa 01
+003c: 75 0a
+003e: 83 f9 3a
+0041: 75 05
+0043: 41 b2 02
+0046: eb 36
+0048: 83 f9 7f
+004b: 73 3f
+004d: 4c 89 c2
+0050: 83 f9 40
+0053: 72 03
+0055: 4c 89 ca
+0058: 48 d3 ea
+005b: 83 e2 01
+005e: 74 2c
+0060: 41 b2 01
+0063: eb 19
+0065: 83 f9 0d
+0068: 75 05
+006a: 41 b2 03
+006d: eb 0f
+006f: 83 f9 7f
+0072: 74 18
+0074: 83 f9 20
+0077: 73 05
+0079: 83 f9 09
+007c: 75 0e
+007e: 48 ff c0
+0081: eb a0
+0083: 83 f9 0a
+0086: 75 04
+0088: 48 ff c0
+008b: c3
+008c: 48 c7 c0 ff ff ff ff
+0093: c3

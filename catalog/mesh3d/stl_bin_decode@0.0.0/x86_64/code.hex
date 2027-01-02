@@ -1,64 +1,64 @@
 ; mesh3d/stl_bin_decode@0.0.0 — linux-x86_64 (zerolang-simd-v1)
 ; rdi=stl(stl_len), rsi=stl_len(84..4096), rdx=out_verts(2880B), rcx=out_meta(1280B), r8=max_tris(1..80) -> rax (tri_cnt or -1)
-0000: 53                            ; push rbx
-0001: 41 54                         ; push r12
-0003: 41 55                         ; push r13
+0000: 53
+0001: 41 54
+0003: 41 55
 ; Validate stl_len in [84..4096], max_tris in [1..80]
-0005: 48 83 fe 54                   ; cmp rsi, 84
-0009: 0f 82 be 00 00 00             ; jb ret_err ; -> 0x0cd
-000f: 48 81 fe 00 10 00 00          ; cmp rsi, 4096
-0016: 0f 87 b1 00 00 00             ; ja ret_err ; -> 0x0cd
-001c: 4d 85 c0                      ; test r8, r8
-001f: 0f 84 a8 00 00 00             ; jz ret_err ; -> 0x0cd
-0025: 49 83 f8 50                   ; cmp r8, 80
-0029: 0f 87 9e 00 00 00             ; ja ret_err ; -> 0x0cd
+0005: 48 83 fe 54
+0009: 0f 82 be 00 00 00
+000f: 48 81 fe 00 10 00 00
+0016: 0f 87 b1 00 00 00
+001c: 4d 85 c0
+001f: 0f 84 a8 00 00 00
+0025: 49 83 f8 50
+0029: 0f 87 9e 00 00 00
 ; Read u32 tri_cnt(r9) = stl[80..83]; check tri_cnt <= max_tris and 84 + tri_cnt*50 <= stl_len
-002f: 44 8b 4f 50                   ; mov r9d, dword [rdi+80] ; tri_cnt (zero-extended 64-bit)
-0033: 4d 39 c1                      ; cmp r9, r8
-0036: 0f 87 91 00 00 00             ; ja ret_err ; -> 0x0cd
-003c: 49 6b c1 32                   ; imul rax, r9, 50 ; <= 4000
-0040: 48 83 c0 54                   ; add rax, 84 ; <= 4084
-0044: 48 39 f0                      ; cmp rax, rsi
-0047: 0f 87 80 00 00 00             ; ja ret_err ; -> 0x0cd
+002f: 44 8b 4f 50
+0033: 4d 39 c1
+0036: 0f 87 91 00 00 00
+003c: 49 6b c1 32
+0040: 48 83 c0 54
+0044: 48 39 f0
+0047: 0f 87 80 00 00 00
 ; Loop i(r10) = 0..tri_cnt-1, src_off(r11) = 84 + i*50
-004d: 45 31 d2                      ; xor r10d, r10d
-0050: 41 bb 54 00 00 00             ; mov r11d, 84
-0056: 4d 39 ca                      ; tr_lp: cmp r10, r9
-0059: 73 69                         ; jae tr_dn ; -> 0x0c4
-005b: 49 83 fa 50                   ; cmp r10, 80
-005f: 73 63                         ; jae tr_dn ; -> 0x0c4
-0061: 48 8d 46 ce                   ; lea rax, [rsi-50]
-0065: 49 39 c3                      ; cmp r11, rax
-0068: 77 5a                         ; ja tr_dn ; -> 0x0c4
-006a: 49 6b da 24                   ; imul rbx, r10, 36
-006e: 4d 89 d4                      ; mov r12, r10
-0071: 49 c1 e4 04                   ; shl r12, 4
+004d: 45 31 d2
+0050: 41 bb 54 00 00 00
+0056: 4d 39 ca
+0059: 73 69
+005b: 49 83 fa 50
+005f: 73 63
+0061: 48 8d 46 ce
+0065: 49 39 c3
+0068: 77 5a
+006a: 49 6b da 24
+006e: 4d 89 d4
+0071: 49 c1 e4 04
 ; Copy 3 normal u32s + u16 attr -> out_meta[m_off..+15]
-0075: 42 8b 04 1f                   ; mov eax, dword [rdi+r11]
-0079: 42 89 04 21                   ; mov dword [rcx+r12], eax
-007d: 42 8b 44 1f 04                ; mov eax, dword [rdi+r11+4]
-0082: 42 89 44 21 04                ; mov dword [rcx+r12+4], eax
-0087: 42 8b 44 1f 08                ; mov eax, dword [rdi+r11+8]
-008c: 42 89 44 21 08                ; mov dword [rcx+r12+8], eax
-0091: 42 0f b7 44 1f 30             ; movzx eax, word [rdi+r11+48]
-0097: 42 89 44 21 0c                ; mov dword [rcx+r12+12], eax
+0075: 42 8b 04 1f
+0079: 42 89 04 21
+007d: 42 8b 44 1f 04
+0082: 42 89 44 21 04
+0087: 42 8b 44 1f 08
+008c: 42 89 44 21 08
+0091: 42 0f b7 44 1f 30
+0097: 42 89 44 21 0c
 ; Copy 9 vertex u32s (j in r12 = 0..8)
-009c: 45 31 e4                      ; xor r12d, r12d
-009f: 49 83 fc 09                   ; v_lp: cmp r12, 9
-00a3: 73 16                         ; jae v_dn ; -> 0x0bb
-00a5: 4b 8d 44 a3 0c                ; lea rax, [r11+r12*4+12]
-00aa: 44 8b 2c 07                   ; mov r13d, dword [rdi+rax]
-00ae: 4a 8d 04 a3                   ; lea rax, [rbx+r12*4]
-00b2: 44 89 2c 02                   ; mov dword [rdx+rax], r13d
-00b6: 49 ff c4                      ; inc r12
-00b9: eb e4                         ; jmp v_lp ; -> 0x09f
-00bb: 49 83 c3 32                   ; v_dn: add r11, 50
-00bf: 49 ff c2                      ; inc r10
-00c2: eb 92                         ; jmp tr_lp ; -> 0x056
-00c4: 4c 89 c8                      ; tr_dn: mov rax, r9
-00c7: 41 5d                         ; ret_cmn: pop r13
-00c9: 41 5c                         ; pop r12
-00cb: 5b                            ; pop rbx
-00cc: c3                            ; ret
-00cd: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-00d4: eb f1                         ; jmp ret_cmn ; -> 0x0c7
+009c: 45 31 e4
+009f: 49 83 fc 09
+00a3: 73 16
+00a5: 4b 8d 44 a3 0c
+00aa: 44 8b 2c 07
+00ae: 4a 8d 04 a3
+00b2: 44 89 2c 02
+00b6: 49 ff c4
+00b9: eb e4
+00bb: 49 83 c3 32
+00bf: 49 ff c2
+00c2: eb 92
+00c4: 4c 89 c8
+00c7: 41 5d
+00c9: 41 5c
+00cb: 5b
+00cc: c3
+00cd: 48 c7 c0 ff ff ff ff
+00d4: eb f1

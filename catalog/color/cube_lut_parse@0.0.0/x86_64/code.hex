@@ -1,107 +1,107 @@
-0000: 45 31 c0              ; xor r8d, r8d (pos)
-0003: 45 31 c9              ; xor r9d, r9d (mode = 0)
-0006: 45 31 d2              ; xor r10d, r10d (lut_size = 0)
-0009: 45 31 db              ; xor r11d, r11d (seen_digit = 0)
-000c: 49 39 f0              ; loop: cmp r8, rsi
-000f: 0f 83 78 01 00 00     ; jae err
-0015: 42 0f b6 04 07        ; movzx eax, byte [rdi+r8] (c)
-001a: 49 83 f9 01           ; cmp r9, 1
-001e: 75 11                 ; jne not_skip
-0020: 83 f8 0a              ; cmp eax, 10 ('\n')
-0023: 0f 85 5c 01 00 00     ; jne next
-0029: 45 31 c9              ; xor r9d, r9d
-002c: e9 54 01 00 00        ; jmp next
-0031: 49 83 f9 02           ; not_skip: cmp r9, 2
-0035: 75 6c                 ; jne line_start
-0037: 83 f8 20              ; cmp eax, 32 (' ')
-003a: 74 05                 ; je dig_ws
-003c: 83 f8 09              ; cmp eax, 9 ('\t')
-003f: 75 14                 ; jne dig_chk_nl
-0041: 4d 85 db              ; dig_ws: test r11, r11
-0044: 0f 84 3b 01 00 00     ; jz next
-004a: 41 b9 01 00 00 00     ; mov r9d, 1
-0050: e9 30 01 00 00        ; jmp next
-0055: 83 f8 0a              ; dig_chk_nl: cmp eax, 10
-0058: 75 08                 ; jne dig_chk_cr
-005a: 45 31 c9              ; xor r9d, r9d
-005d: e9 23 01 00 00        ; jmp next
-0062: 83 f8 0d              ; dig_chk_cr: cmp eax, 13
-0065: 75 0b                 ; jne dig_chk_num
-0067: 41 b9 01 00 00 00     ; mov r9d, 1
-006d: e9 13 01 00 00        ; jmp next
-0072: 83 f8 30              ; dig_chk_num: cmp eax, 48 ('0')
-0075: 0f 82 12 01 00 00     ; jb err
-007b: 83 f8 39              ; cmp eax, 57 ('9')
-007e: 0f 87 09 01 00 00     ; ja err
-0084: 41 bb 01 00 00 00     ; mov r11d, 1 (seen_digit = 1)
-008a: 49 83 fa 64           ; cmp r10, 100
-008e: 0f 87 f1 00 00 00     ; ja next
-0094: 4d 6b d2 0a           ; imul r10, r10, 10
-0098: 83 e8 30              ; sub eax, 48
-009b: 49 01 c2              ; add r10, rax
-009e: e9 e2 00 00 00        ; jmp next
-00a3: 83 f8 20              ; line_start: cmp eax, 32
-00a6: 0f 84 d9 00 00 00     ; je next
-00ac: 83 f8 09              ; cmp eax, 9
-00af: 0f 84 d0 00 00 00     ; je next
-00b5: 83 f8 0d              ; cmp eax, 13
-00b8: 0f 84 c7 00 00 00     ; je next
-00be: 83 f8 0a              ; cmp eax, 10
-00c1: 0f 84 be 00 00 00     ; je next
-00c7: 83 f8 23              ; cmp eax, 35 ('#')
-00ca: 0f 84 af 00 00 00     ; je set_skip
-00d0: 83 f8 2d              ; cmp eax, 45 ('-')
-00d3: 74 0f                 ; je data_line
-00d5: 83 f8 2e              ; cmp eax, 46 ('.')
-00d8: 74 0a                 ; je data_line
-00da: 83 f8 30              ; cmp eax, 48 ('0')
-00dd: 72 23                 ; jb chk_kw
-00df: 83 f8 39              ; cmp eax, 57 ('9')
-00e2: 77 1e                 ; ja chk_kw
-00e4: 49 83 fa 02           ; data_line: cmp r10, 2
-00e8: 0f 82 9f 00 00 00     ; jb err
-00ee: 49 83 fa 41           ; cmp r10, 65
-00f2: 0f 87 95 00 00 00     ; ja err
-00f8: 44 89 12              ; mov dword [rdx], r10d
-00fb: 44 89 42 04           ; mov dword [rdx+4], r8d
-00ff: 31 c0                 ; xor eax, eax
-0101: c3                    ; ret
-0102: 48 83 fe 0c           ; chk_kw: cmp rsi, 12
-0106: 72 77                 ; jb set_skip
-0108: 48 8d 4e f4           ; lea rcx, [rsi-12]
-010c: 49 39 c8              ; cmp r8, rcx
-010f: 77 6e                 ; ja set_skip
-0111: 3c 4c                 ; cmp al, 'L'
-0113: 75 6a                 ; jne set_skip
-0115: 42 80 7c 07 01 55     ; cmp byte [rdi+r8+1], 'U'
-011b: 75 62                 ; jne set_skip
-011d: 42 80 7c 07 02 54     ; cmp byte [rdi+r8+2], 'T'
-0123: 75 5a                 ; jne set_skip
-0125: 42 80 7c 07 03 5f     ; cmp byte [rdi+r8+3], '_'
-012b: 75 52                 ; jne set_skip
-012d: 42 80 7c 07 04 33     ; cmp byte [rdi+r8+4], '3'
-0133: 75 4a                 ; jne set_skip
-0135: 42 80 7c 07 05 44     ; cmp byte [rdi+r8+5], 'D'
-013b: 75 42                 ; jne set_skip
-013d: 42 80 7c 07 06 5f     ; cmp byte [rdi+r8+6], '_'
-0143: 75 3a                 ; jne set_skip
-0145: 42 80 7c 07 07 53     ; cmp byte [rdi+r8+7], 'S'
-014b: 75 32                 ; jne set_skip
-014d: 42 80 7c 07 08 49     ; cmp byte [rdi+r8+8], 'I'
-0153: 75 2a                 ; jne set_skip
-0155: 42 80 7c 07 09 5a     ; cmp byte [rdi+r8+9], 'Z'
-015b: 75 22                 ; jne set_skip
-015d: 42 80 7c 07 0a 45     ; cmp byte [rdi+r8+10], 'E'
-0163: 75 1a                 ; jne set_skip
-0165: 42 80 7c 07 0b 20     ; cmp byte [rdi+r8+11], ' '
-016b: 75 12                 ; jne set_skip
-016d: 41 b9 02 00 00 00     ; mov r9d, 2
-0173: 45 31 d2              ; xor r10d, r10d
-0176: 45 31 db              ; xor r11d, r11d
-0179: 49 83 c0 0b           ; add r8, 11
-017d: eb 06                 ; jmp next
-017f: 41 b9 01 00 00 00     ; set_skip: mov r9d, 1
-0185: 49 ff c0              ; next: inc r8
-0188: e9 7f fe ff ff        ; jmp loop
-018d: 48 c7 c0 ff ff ff ff  ; err: mov rax, -1
-0194: c3                    ; ret
+0000: 45 31 c0
+0003: 45 31 c9
+0006: 45 31 d2
+0009: 45 31 db
+000c: 49 39 f0
+000f: 0f 83 78 01 00 00
+0015: 42 0f b6 04 07
+001a: 49 83 f9 01
+001e: 75 11
+0020: 83 f8 0a
+0023: 0f 85 5c 01 00 00
+0029: 45 31 c9
+002c: e9 54 01 00 00
+0031: 49 83 f9 02
+0035: 75 6c
+0037: 83 f8 20
+003a: 74 05
+003c: 83 f8 09
+003f: 75 14
+0041: 4d 85 db
+0044: 0f 84 3b 01 00 00
+004a: 41 b9 01 00 00 00
+0050: e9 30 01 00 00
+0055: 83 f8 0a
+0058: 75 08
+005a: 45 31 c9
+005d: e9 23 01 00 00
+0062: 83 f8 0d
+0065: 75 0b
+0067: 41 b9 01 00 00 00
+006d: e9 13 01 00 00
+0072: 83 f8 30
+0075: 0f 82 12 01 00 00
+007b: 83 f8 39
+007e: 0f 87 09 01 00 00
+0084: 41 bb 01 00 00 00
+008a: 49 83 fa 64
+008e: 0f 87 f1 00 00 00
+0094: 4d 6b d2 0a
+0098: 83 e8 30
+009b: 49 01 c2
+009e: e9 e2 00 00 00
+00a3: 83 f8 20
+00a6: 0f 84 d9 00 00 00
+00ac: 83 f8 09
+00af: 0f 84 d0 00 00 00
+00b5: 83 f8 0d
+00b8: 0f 84 c7 00 00 00
+00be: 83 f8 0a
+00c1: 0f 84 be 00 00 00
+00c7: 83 f8 23
+00ca: 0f 84 af 00 00 00
+00d0: 83 f8 2d
+00d3: 74 0f
+00d5: 83 f8 2e
+00d8: 74 0a
+00da: 83 f8 30
+00dd: 72 23
+00df: 83 f8 39
+00e2: 77 1e
+00e4: 49 83 fa 02
+00e8: 0f 82 9f 00 00 00
+00ee: 49 83 fa 41
+00f2: 0f 87 95 00 00 00
+00f8: 44 89 12
+00fb: 44 89 42 04
+00ff: 31 c0
+0101: c3
+0102: 48 83 fe 0c
+0106: 72 77
+0108: 48 8d 4e f4
+010c: 49 39 c8
+010f: 77 6e
+0111: 3c 4c
+0113: 75 6a
+0115: 42 80 7c 07 01 55
+011b: 75 62
+011d: 42 80 7c 07 02 54
+0123: 75 5a
+0125: 42 80 7c 07 03 5f
+012b: 75 52
+012d: 42 80 7c 07 04 33
+0133: 75 4a
+0135: 42 80 7c 07 05 44
+013b: 75 42
+013d: 42 80 7c 07 06 5f
+0143: 75 3a
+0145: 42 80 7c 07 07 53
+014b: 75 32
+014d: 42 80 7c 07 08 49
+0153: 75 2a
+0155: 42 80 7c 07 09 5a
+015b: 75 22
+015d: 42 80 7c 07 0a 45
+0163: 75 1a
+0165: 42 80 7c 07 0b 20
+016b: 75 12
+016d: 41 b9 02 00 00 00
+0173: 45 31 d2
+0176: 45 31 db
+0179: 49 83 c0 0b
+017d: eb 06
+017f: 41 b9 01 00 00 00
+0185: 49 ff c0
+0188: e9 7f fe ff ff
+018d: 48 c7 c0 ff ff ff ff
+0194: c3

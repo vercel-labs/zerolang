@@ -13,4 +13,4 @@
 003a: 0a 0c                                                       ; code section (12 bytes)
 003c: 01 0a                                                       ; 1 body (10 bytes)
 003e: 00                                                          ; 0 locals (1B)
-003f: 20 00 42 02 88 42 01 83 0b                                  ; (fhd >>u 2) & 1 (9B)
+003f: 20 00 42 02 88 42 01 83 0b

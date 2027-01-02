@@ -1,14 +1,14 @@
 ; arch/sevenz_has_magic (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 32 and buf[0..6] == 37 7a bc af 27 1c (7-Zip SignatureHeader magic), else 0
-0000: 48 83 fe 20    ; cmp rsi, 32
-0004: 72 1a          ; jb ret0
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 37 7a bc af ; cmp eax, 0xafbc7a37
-000d: 75 11          ; jne ret0
-000f: 0f b7 47 04    ; movzx eax, word ptr [rdi + 4]
-0013: 3d 27 1c 00 00 ; cmp eax, 0x1c27
-0018: 75 06          ; jne ret0
-001a: b8 01 00 00 00 ; mov eax, 1
-001f: c3             ; ret
-0020: 31 c0          ; ret0: xor eax, eax
-0022: c3             ; ret
+0000: 48 83 fe 20
+0004: 72 1a
+0006: 8b 07
+0008: 3d 37 7a bc af
+000d: 75 11
+000f: 0f b7 47 04
+0013: 3d 27 1c 00 00
+0018: 75 06
+001a: b8 01 00 00 00
+001f: c3
+0020: 31 c0
+0022: c3

@@ -5,252 +5,252 @@
 ; GENIUS: x3 stays params ptr! So we NEVER need stack!
 ; x6=c, x7=start, x8=end, x9=length, x10=k, x11=iter, x12=edge_cnt, x13=first_on|last_on*2, x14=s, x15..x17=scratch
 ; s16=1.0f, s17=0.5f, s18=2.0f, s19=inv_steps, s20=cur_x, s21=cur_y, s22=st_x, s23=st_y, s24=px, s25=py, s26=qx, s27=qy
-0000: bf 40 00 f1 ; cmp x5, #16
-0004: 83 1c 00 54 ; b.lo ret_err ; -> 0x394
-0008: bf 40 40 f1 ; cmp x5, #16, lsl #12 ; 65536
-000c: 48 1c 00 54 ; b.hi ret_err ; -> 0x394
+0000: bf 40 00 f1
+0004: 83 1c 00 54
+0008: bf 40 40 f1
+000c: 48 1c 00 54
 ; Load params from [x3]: x6=num_pts, x7=num_cont, x8=steps
-0010: 66 00 40 b9 ; ldr w6, [x3]
-0014: 67 04 40 b9 ; ldr w7, [x3, #4]
-0018: 68 08 40 b9 ; ldr w8, [x3, #8]
-001c: df 0c 00 f1 ; cmp x6, #3
-0020: a3 1b 00 54 ; b.lo ret_err ; -> 0x394
-0024: df 00 08 f1 ; cmp x6, #512
-0028: 68 1b 00 54 ; b.hi ret_err ; -> 0x394
-002c: ff 04 00 f1 ; cmp x7, #1
-0030: 23 1b 00 54 ; b.lo ret_err ; -> 0x394
-0034: ff 00 01 f1 ; cmp x7, #64
-0038: e8 1a 00 54 ; b.hi ret_err ; -> 0x394
-003c: 1f 05 00 f1 ; cmp x8, #1
-0040: a3 1a 00 54 ; b.lo ret_err ; -> 0x394
-0044: 1f 41 00 f1 ; cmp x8, #16
-0048: 68 1a 00 54 ; b.hi ret_err ; -> 0x394
+0010: 66 00 40 b9
+0014: 67 04 40 b9
+0018: 68 08 40 b9
+001c: df 0c 00 f1
+0020: a3 1b 00 54
+0024: df 00 08 f1
+0028: 68 1b 00 54
+002c: ff 04 00 f1
+0030: 23 1b 00 54
+0034: ff 00 01 f1
+0038: e8 1a 00 54
+003c: 1f 05 00 f1
+0040: a3 1a 00 54
+0044: 1f 41 00 f1
+0048: 68 1a 00 54
 ; Validate all num_pts points finite: |x|+|y| <= 2e7 (0x4b989680)
-004c: 0f d0 92 52 ; movz w15, #0x9680
-0050: 0f 73 a9 72 ; movk w15, #0x4b98, lsl #16 ; 2e7f
-0054: e2 01 27 1e ; fmov s2, w15
-0058: 09 00 80 d2 ; movz x9, #0
-005c: 3f 01 06 eb ; vp_lp: cmp x9, x6
-0060: a2 01 00 54 ; b.hs vp_dn ; -> 0x094
-0064: 3f 01 08 f1 ; cmp x9, #512
-0068: 62 01 00 54 ; b.hs vp_dn ; -> 0x094
-006c: 0f 0c 09 8b ; add x15, x0, x9, lsl #3
-0070: e0 01 40 bd ; ldr s0, [x15]
-0074: e1 05 40 bd ; ldr s1, [x15, #4]
-0078: 00 c0 20 1e ; fabs s0, s0
-007c: 21 c0 20 1e ; fabs s1, s1
-0080: 00 28 21 1e ; fadd s0, s0, s1
-0084: 00 20 22 1e ; fcmp s0, s2
-0088: 68 18 00 54 ; b.hi ret_err ; -> 0x394
-008c: 29 05 00 91 ; add x9, x9, #1
-0090: f3 ff ff 17 ; b vp_lp ; -> 0x05c
+004c: 0f d0 92 52
+0050: 0f 73 a9 72
+0054: e2 01 27 1e
+0058: 09 00 80 d2
+005c: 3f 01 06 eb
+0060: a2 01 00 54
+0064: 3f 01 08 f1
+0068: 62 01 00 54
+006c: 0f 0c 09 8b
+0070: e0 01 40 bd
+0074: e1 05 40 bd
+0078: 00 c0 20 1e
+007c: 21 c0 20 1e
+0080: 00 28 21 1e
+0084: 00 20 22 1e
+0088: 68 18 00 54
+008c: 29 05 00 91
+0090: f3 ff ff 17
 ; Validate end_pts strictly increasing, each contour len >= 2, final start == num_pts
-0094: 0a 00 80 d2 ; vp_dn: movz x10, #0 ; start
-0098: 09 00 80 d2 ; movz x9, #0 ; c
-009c: 3f 01 07 eb ; ve_lp: cmp x9, x7
-00a0: a2 01 00 54 ; b.hs ve_dn ; -> 0x0d4
-00a4: 3f 01 01 f1 ; cmp x9, #64
-00a8: 62 01 00 54 ; b.hs ve_dn ; -> 0x0d4
-00ac: 4f 04 09 8b ; add x15, x2, x9, lsl #1
-00b0: ef 01 40 79 ; ldrh w15, [x15] ; end
-00b4: ff 01 06 eb ; cmp x15, x6
-00b8: e2 16 00 54 ; b.hs ret_err ; -> 0x394
-00bc: 50 05 00 91 ; add x16, x10, #1
-00c0: ff 01 10 eb ; cmp x15, x16
-00c4: 83 16 00 54 ; b.lo ret_err ; -> 0x394
-00c8: ea 05 00 91 ; add x10, x15, #1
-00cc: 29 05 00 91 ; add x9, x9, #1
-00d0: f3 ff ff 17 ; b ve_lp ; -> 0x09c
-00d4: 5f 01 06 eb ; ve_dn: cmp x10, x6
-00d8: e1 15 00 54 ; b.ne ret_err ; -> 0x394
+0094: 0a 00 80 d2
+0098: 09 00 80 d2
+009c: 3f 01 07 eb
+00a0: a2 01 00 54
+00a4: 3f 01 01 f1
+00a8: 62 01 00 54
+00ac: 4f 04 09 8b
+00b0: ef 01 40 79
+00b4: ff 01 06 eb
+00b8: e2 16 00 54
+00bc: 50 05 00 91
+00c0: ff 01 10 eb
+00c4: 83 16 00 54
+00c8: ea 05 00 91
+00cc: 29 05 00 91
+00d0: f3 ff ff 17
+00d4: 5f 01 06 eb
+00d8: e1 15 00 54
 ; Constants: s16=1.0f, s17=0.5f, s18=2.0f, s19=inv_steps
-00dc: 0f f0 a7 52 ; movz w15, #0x3f80, lsl #16 ; 1.0f
-00e0: f0 01 27 1e ; fmov s16, w15
-00e4: 0f e0 a7 52 ; movz w15, #0x3f00, lsl #16 ; 0.5f
-00e8: f1 01 27 1e ; fmov s17, w15
-00ec: 0f 00 a8 52 ; movz w15, #0x4000, lsl #16 ; 2.0f
-00f0: f2 01 27 1e ; fmov s18, w15
-00f4: 00 01 23 1e ; ucvtf s0, w8 ; f32(steps)
-00f8: 13 1a 20 1e ; fdiv s19, s16, s0 ; inv_steps
+00dc: 0f f0 a7 52
+00e0: f0 01 27 1e
+00e4: 0f e0 a7 52
+00e8: f1 01 27 1e
+00ec: 0f 00 a8 52
+00f0: f2 01 27 1e
+00f4: 00 01 23 1e
+00f8: 13 1a 20 1e
 ; === CONTOUR LOOP: x6=c=0, x7=start=0, x12=edge_cnt=0 ===
-00fc: 06 00 80 d2 ; movz x6, #0
-0100: 07 00 80 d2 ; movz x7, #0
-0104: 0c 00 80 d2 ; movz x12, #0
-0108: 6f 04 40 b9 ; ct_lp: ldr w15, [x3, #4] ; num_cont
-010c: df 00 0f eb ; cmp x6, x15
-0110: a2 13 00 54 ; b.hs ret_ok ; -> 0x384
-0114: df 00 01 f1 ; cmp x6, #64
-0118: 62 13 00 54 ; b.hs ret_ok ; -> 0x384
-011c: e7 20 40 92 ; and x7, x7, #0x1ff ; start [0..511]
-0120: 4f 04 06 8b ; add x15, x2, x6, lsl #1
-0124: e8 01 40 79 ; ldrh w8, [x15] ; end
-0128: 08 21 40 92 ; and x8, x8, #0x1ff ; end [0..511]
-012c: 09 01 07 cb ; sub x9, x8, x7
-0130: 29 05 00 91 ; add x9, x9, #1 ; length = end - start + 1
+00fc: 06 00 80 d2
+0100: 07 00 80 d2
+0104: 0c 00 80 d2
+0108: 6f 04 40 b9
+010c: df 00 0f eb
+0110: a2 13 00 54
+0114: df 00 01 f1
+0118: 62 13 00 54
+011c: e7 20 40 92
+0120: 4f 04 06 8b
+0124: e8 01 40 79
+0128: 08 21 40 92
+012c: 09 01 07 cb
+0130: 29 05 00 91
 ; Check first_on(x13 bit 0) and last_on(x13 bit 1)
-0134: 2f 00 07 8b ; add x15, x1, x7
-0138: ed 01 40 39 ; ldrb w13, [x15]
-013c: ad 01 40 92 ; and x13, x13, #1 ; first_on
-0140: 2f 00 08 8b ; add x15, x1, x8
-0144: f0 01 40 39 ; ldrb w16, [x15]
-0148: 10 02 40 92 ; and x16, x16, #1 ; last_on
-014c: ad 05 10 aa ; orr x13, x13, x16, lsl #1 ; bit0=first_on, bit1=last_on
+0134: 2f 00 07 8b
+0138: ed 01 40 39
+013c: ad 01 40 92
+0140: 2f 00 08 8b
+0144: f0 01 40 39
+0148: 10 02 40 92
+014c: ad 05 10 aa
 ; Determine start_pt(s22,23), cur(s20,21), initial k(x10)
-0150: cd 00 00 36 ; tbz w13, #0, st_chk_last ; -> 0x168
-0154: 0f 0c 07 8b ; add x15, x0, x7, lsl #3
-0158: f4 01 40 bd ; ldr s20, [x15]
-015c: f5 05 40 bd ; ldr s21, [x15, #4]
-0160: 2a 00 80 d2 ; movz x10, #1 ; k = 1
-0164: 12 00 00 14 ; b st_set ; -> 0x1ac
-0168: cd 00 08 36 ; st_chk_last: tbz w13, #1, st_both_off ; -> 0x180
-016c: 0f 0c 08 8b ; add x15, x0, x8, lsl #3
-0170: f4 01 40 bd ; ldr s20, [x15]
-0174: f5 05 40 bd ; ldr s21, [x15, #4]
-0178: 0a 00 80 d2 ; movz x10, #0 ; k = 0
-017c: 0c 00 00 14 ; b st_set ; -> 0x1ac
-0180: 0f 0c 07 8b ; st_both_off: add x15, x0, x7, lsl #3
-0184: 10 0c 08 8b ; add x16, x0, x8, lsl #3
-0188: f4 01 40 bd ; ldr s20, [x15]
-018c: 00 02 40 bd ; ldr s0, [x16]
-0190: 94 2a 20 1e ; fadd s20, s20, s0
-0194: 94 0a 31 1e ; fmul s20, s20, s17 ; *0.5
-0198: f5 05 40 bd ; ldr s21, [x15, #4]
-019c: 01 06 40 bd ; ldr s1, [x16, #4]
-01a0: b5 2a 21 1e ; fadd s21, s21, s1
-01a4: b5 0a 31 1e ; fmul s21, s21, s17 ; *0.5
-01a8: 0a 00 80 d2 ; movz x10, #0 ; k = 0
-01ac: 96 42 20 1e ; st_set: fmov s22, s20 ; st_x
-01b0: b7 42 20 1e ; fmov s23, s21 ; st_y
+0150: cd 00 00 36
+0154: 0f 0c 07 8b
+0158: f4 01 40 bd
+015c: f5 05 40 bd
+0160: 2a 00 80 d2
+0164: 12 00 00 14
+0168: cd 00 08 36
+016c: 0f 0c 08 8b
+0170: f4 01 40 bd
+0174: f5 05 40 bd
+0178: 0a 00 80 d2
+017c: 0c 00 00 14
+0180: 0f 0c 07 8b
+0184: 10 0c 08 8b
+0188: f4 01 40 bd
+018c: 00 02 40 bd
+0190: 94 2a 20 1e
+0194: 94 0a 31 1e
+0198: f5 05 40 bd
+019c: 01 06 40 bd
+01a0: b5 2a 21 1e
+01a4: b5 0a 31 1e
+01a8: 0a 00 80 d2
+01ac: 96 42 20 1e
+01b0: b7 42 20 1e
 ; === INNER POINT LOOP: x10=k < length(x9), x11=iter < 512 ===
-01b4: 0b 00 80 d2 ; movz x11, #0
-01b8: 5f 01 09 eb ; pt_lp: cmp x10, x9
-01bc: e2 0b 00 54 ; b.hs pt_dn ; -> 0x338
-01c0: 7f 01 08 f1 ; cmp x11, #512
-01c4: a2 0b 00 54 ; b.hs pt_dn ; -> 0x338
+01b4: 0b 00 80 d2
+01b8: 5f 01 09 eb
+01bc: e2 0b 00 54
+01c0: 7f 01 08 f1
+01c4: a2 0b 00 54
 ; idx(x15) = (start + k) & 0x1ff; load P(s24,25) and flag_p
-01c8: ef 00 0a 8b ; add x15, x7, x10
-01cc: ef 21 40 92 ; and x15, x15, #0x1ff
-01d0: 10 0c 0f 8b ; add x16, x0, x15, lsl #3
-01d4: 18 02 40 bd ; ldr s24, [x16] ; px
-01d8: 19 06 40 bd ; ldr s25, [x16, #4] ; py
-01dc: 30 00 0f 8b ; add x16, x1, x15
-01e0: 10 02 40 39 ; ldrb w16, [x16]
-01e4: 70 02 00 36 ; tbz w16, #0, pt_off ; -> 0x230
+01c8: ef 00 0a 8b
+01cc: ef 21 40 92
+01d0: 10 0c 0f 8b
+01d4: 18 02 40 bd
+01d8: 19 06 40 bd
+01dc: 30 00 0f 8b
+01e0: 10 02 40 39
+01e4: 70 02 00 36
 ; On-curve P(s24,25) -> emit line cur(s20,21) -> P(s24,25)
-01e8: af fc 44 d3 ; lsr x15, x5, #4 ; max_edges
-01ec: 9f 01 0f eb ; cmp x12, x15
-01f0: 62 0d 00 54 ; b.hs ret_ovf ; -> 0x39c
-01f4: 8f 2d 40 92 ; and x15, x12, #0xfff ; tag="int" [0..4095]
-01f8: ef ed 7c d3 ; lsl x15, x15, #4 ; edge_cnt * 16
-01fc: b0 40 00 d1 ; sub x16, x5, #16
-0200: ff 01 10 eb ; cmp x15, x16
-0204: c8 0c 00 54 ; b.hi ret_ovf ; -> 0x39c
-0208: 91 00 0f 8b ; add x17, x4, x15
-020c: 34 02 00 bd ; str s20, [x17]
-0210: 35 06 00 bd ; str s21, [x17, #4]
-0214: 38 0a 00 bd ; str s24, [x17, #8]
-0218: 39 0e 00 bd ; str s25, [x17, #12]
-021c: 8c 05 00 91 ; add x12, x12, #1 ; edge_cnt++
-0220: 14 43 20 1e ; fmov s20, s24 ; cur = P
-0224: 35 43 20 1e ; fmov s21, s25
-0228: 4a 05 00 91 ; add x10, x10, #1 ; k += 1
-022c: 41 00 00 14 ; b pt_nx ; -> 0x330
+01e8: af fc 44 d3
+01ec: 9f 01 0f eb
+01f0: 62 0d 00 54
+01f4: 8f 2d 40 92
+01f8: ef ed 7c d3
+01fc: b0 40 00 d1
+0200: ff 01 10 eb
+0204: c8 0c 00 54
+0208: 91 00 0f 8b
+020c: 34 02 00 bd
+0210: 35 06 00 bd
+0214: 38 0a 00 bd
+0218: 39 0e 00 bd
+021c: 8c 05 00 91
+0220: 14 43 20 1e
+0224: 35 43 20 1e
+0228: 4a 05 00 91
+022c: 41 00 00 14
 ; Off-curve control point P(s24,25) -> peek nxt = start + ((k+1 == length) ? 0 : k+1)
-0230: 4f 05 00 91 ; pt_off: add x15, x10, #1
-0234: ff 01 09 eb ; cmp x15, x9
-0238: 43 00 00 54 ; b.lo nk_ok ; -> 0x240
-023c: 0f 00 80 d2 ; movz x15, #0
-0240: ef 01 07 8b ; nk_ok: add x15, x15, x7 ; start + nk
-0244: ef 21 40 92 ; and x15, x15, #0x1ff
-0248: 10 0c 0f 8b ; add x16, x0, x15, lsl #3
-024c: 1a 02 40 bd ; ldr s26, [x16] ; qx
-0250: 1b 06 40 bd ; ldr s27, [x16, #4] ; qy
-0254: 30 00 0f 8b ; add x16, x1, x15
-0258: 10 02 40 39 ; ldrb w16, [x16]
-025c: 70 00 00 36 ; tbz w16, #0, nxt_off ; -> 0x268
-0260: 4a 09 00 91 ; add x10, x10, #2 ; k += 2
-0264: 06 00 00 14 ; b q_sub ; -> 0x27c
-0268: 5a 2b 38 1e ; nxt_off: fadd s26, s26, s24
-026c: 5a 0b 31 1e ; fmul s26, s26, s17 ; qx = 0.5*(px+nxt.x)
-0270: 7b 2b 39 1e ; fadd s27, s27, s25
-0274: 7b 0b 31 1e ; fmul s27, s27, s17 ; qy = 0.5*(py+nxt.y)
-0278: 4a 05 00 91 ; add x10, x10, #1 ; k += 1
+0230: 4f 05 00 91
+0234: ff 01 09 eb
+0238: 43 00 00 54
+023c: 0f 00 80 d2
+0240: ef 01 07 8b
+0244: ef 21 40 92
+0248: 10 0c 0f 8b
+024c: 1a 02 40 bd
+0250: 1b 06 40 bd
+0254: 30 00 0f 8b
+0258: 10 02 40 39
+025c: 70 00 00 36
+0260: 4a 09 00 91
+0264: 06 00 00 14
+0268: 5a 2b 38 1e
+026c: 5a 0b 31 1e
+0270: 7b 2b 39 1e
+0274: 7b 0b 31 1e
+0278: 4a 05 00 91
 ; Subdivide quad (cur=s20,21, P=s24,25, Q=s26,27) into steps chords: x14 = s = 1 .. steps
 ; prev = (s0, s1)
-027c: 80 42 20 1e ; q_sub: fmov s0, s20
-0280: a1 42 20 1e ; fmov s1, s21
-0284: 2e 00 80 d2 ; movz x14, #1
-0288: 6f 08 40 b9 ; qs_lp: ldr w15, [x3, #8] ; steps
-028c: df 01 0f eb ; cmp x14, x15
-0290: c8 04 00 54 ; b.hi qs_dn ; -> 0x328
-0294: df 41 00 f1 ; cmp x14, #16
-0298: 88 04 00 54 ; b.hi qs_dn ; -> 0x328
-029c: af fc 44 d3 ; lsr x15, x5, #4 ; max_edges
-02a0: 9f 01 0f eb ; cmp x12, x15
-02a4: c2 07 00 54 ; b.hs ret_ovf ; -> 0x39c
-02a8: 8f 2d 40 92 ; and x15, x12, #0xfff
-02ac: ef ed 7c d3 ; lsl x15, x15, #4
-02b0: b0 40 00 d1 ; sub x16, x5, #16
-02b4: ff 01 10 eb ; cmp x15, x16
-02b8: 28 07 00 54 ; b.hi ret_ovf ; -> 0x39c
-02bc: 91 00 0f 8b ; add x17, x4, x15
+027c: 80 42 20 1e
+0280: a1 42 20 1e
+0284: 2e 00 80 d2
+0288: 6f 08 40 b9
+028c: df 01 0f eb
+0290: c8 04 00 54
+0294: df 41 00 f1
+0298: 88 04 00 54
+029c: af fc 44 d3
+02a0: 9f 01 0f eb
+02a4: c2 07 00 54
+02a8: 8f 2d 40 92
+02ac: ef ed 7c d3
+02b0: b0 40 00 d1
+02b4: ff 01 10 eb
+02b8: 28 07 00 54
+02bc: 91 00 0f 8b
 ; t(s2)=f32(s)*inv_steps(s19), u(s3)=1.0f-t; w0(s4)=u*u, w1(s5)=2*u*t, w2(s6)=t*t
-02c0: c2 01 23 1e ; ucvtf s2, w14
-02c4: 42 08 33 1e ; fmul s2, s2, s19 ; t
-02c8: 03 3a 22 1e ; fsub s3, s16, s2 ; u
-02cc: 64 08 23 1e ; fmul s4, s3, s3 ; w0
-02d0: 45 0a 23 1e ; fmul s5, s18, s3 ; 2*u
-02d4: a5 08 22 1e ; fmul s5, s5, s2 ; w1
-02d8: 46 08 22 1e ; fmul s6, s2, s2 ; w2
+02c0: c2 01 23 1e
+02c4: 42 08 33 1e
+02c8: 03 3a 22 1e
+02cc: 64 08 23 1e
+02d0: 45 0a 23 1e
+02d4: a5 08 22 1e
+02d8: 46 08 22 1e
 ; nx(s2) = w0*cur_x + w1*px + w2*qx; ny(s3) = w0*cur_y + w1*py + w2*qy
-02dc: 82 08 34 1e ; fmul s2, s4, s20
-02e0: a7 08 38 1e ; fmul s7, s5, s24
-02e4: 42 28 27 1e ; fadd s2, s2, s7
-02e8: c7 08 3a 1e ; fmul s7, s6, s26
-02ec: 42 28 27 1e ; fadd s2, s2, s7 ; nx
-02f0: 83 08 35 1e ; fmul s3, s4, s21
-02f4: a7 08 39 1e ; fmul s7, s5, s25
-02f8: 63 28 27 1e ; fadd s3, s3, s7
-02fc: c7 08 3b 1e ; fmul s7, s6, s27
-0300: 63 28 27 1e ; fadd s3, s3, s7 ; ny
-0304: 20 02 00 bd ; str s0, [x17]
-0308: 21 06 00 bd ; str s1, [x17, #4]
-030c: 22 0a 00 bd ; str s2, [x17, #8]
-0310: 23 0e 00 bd ; str s3, [x17, #12]
-0314: 8c 05 00 91 ; add x12, x12, #1 ; edge_cnt++
-0318: 40 40 20 1e ; fmov s0, s2 ; prev = (nx, ny)
-031c: 61 40 20 1e ; fmov s1, s3
-0320: ce 05 00 91 ; add x14, x14, #1 ; s++
-0324: d9 ff ff 17 ; b qs_lp ; -> 0x288
-0328: 54 43 20 1e ; qs_dn: fmov s20, s26 ; cur = Q
-032c: 75 43 20 1e ; fmov s21, s27
-0330: 6b 05 00 91 ; pt_nx: add x11, x11, #1 ; iter++
-0334: a1 ff ff 17 ; b pt_lp ; -> 0x1b8
+02dc: 82 08 34 1e
+02e0: a7 08 38 1e
+02e4: 42 28 27 1e
+02e8: c7 08 3a 1e
+02ec: 42 28 27 1e
+02f0: 83 08 35 1e
+02f4: a7 08 39 1e
+02f8: 63 28 27 1e
+02fc: c7 08 3b 1e
+0300: 63 28 27 1e
+0304: 20 02 00 bd
+0308: 21 06 00 bd
+030c: 22 0a 00 bd
+0310: 23 0e 00 bd
+0314: 8c 05 00 91
+0318: 40 40 20 1e
+031c: 61 40 20 1e
+0320: ce 05 00 91
+0324: d9 ff ff 17
+0328: 54 43 20 1e
+032c: 75 43 20 1e
+0330: 6b 05 00 91
+0334: a1 ff ff 17
 ; If first_on && last_on (x13 == 3) -> emit closing line cur(s20,21) -> st(s22,23)
-0338: bf 0d 00 f1 ; pt_dn: cmp x13, #3
-033c: e1 01 00 54 ; b.ne ct_nx ; -> 0x378
-0340: af fc 44 d3 ; lsr x15, x5, #4
-0344: 9f 01 0f eb ; cmp x12, x15
-0348: a2 02 00 54 ; b.hs ret_ovf ; -> 0x39c
-034c: 8f 2d 40 92 ; and x15, x12, #0xfff
-0350: ef ed 7c d3 ; lsl x15, x15, #4
-0354: b0 40 00 d1 ; sub x16, x5, #16
-0358: ff 01 10 eb ; cmp x15, x16
-035c: 08 02 00 54 ; b.hi ret_ovf ; -> 0x39c
-0360: 91 00 0f 8b ; add x17, x4, x15
-0364: 34 02 00 bd ; str s20, [x17]
-0368: 35 06 00 bd ; str s21, [x17, #4]
-036c: 36 0a 00 bd ; str s22, [x17, #8]
-0370: 37 0e 00 bd ; str s23, [x17, #12]
-0374: 8c 05 00 91 ; add x12, x12, #1
-0378: 07 05 00 91 ; ct_nx: add x7, x8, #1 ; start = end + 1
-037c: c6 04 00 91 ; add x6, x6, #1 ; c++
-0380: 62 ff ff 17 ; b ct_lp ; -> 0x108
-0384: 9f 05 40 f1 ; ret_ok: cmp x12, #1, lsl #12 ; <= 4096
-0388: a8 00 00 54 ; b.hi ret_ovf ; -> 0x39c
-038c: e0 03 0c aa ; mov x0, x12 ; return edge_cnt
-0390: c0 03 5f d6 ; ret
-0394: 00 00 80 92 ; ret_err: movn x0, #0 ; -1
-0398: c0 03 5f d6 ; ret
-039c: 20 00 80 92 ; ret_ovf: movn x0, #1 ; -2
-03a0: c0 03 5f d6 ; ret
+0338: bf 0d 00 f1
+033c: e1 01 00 54
+0340: af fc 44 d3
+0344: 9f 01 0f eb
+0348: a2 02 00 54
+034c: 8f 2d 40 92
+0350: ef ed 7c d3
+0354: b0 40 00 d1
+0358: ff 01 10 eb
+035c: 08 02 00 54
+0360: 91 00 0f 8b
+0364: 34 02 00 bd
+0368: 35 06 00 bd
+036c: 36 0a 00 bd
+0370: 37 0e 00 bd
+0374: 8c 05 00 91
+0378: 07 05 00 91
+037c: c6 04 00 91
+0380: 62 ff ff 17
+0384: 9f 05 40 f1
+0388: a8 00 00 54
+038c: e0 03 0c aa
+0390: c0 03 5f d6
+0394: 00 00 80 92
+0398: c0 03 5f d6
+039c: 20 00 80 92
+03a0: c0 03 5f d6

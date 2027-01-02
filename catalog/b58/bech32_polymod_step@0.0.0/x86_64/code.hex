@@ -1,24 +1,24 @@
-0000: 89 f9                ; mov ecx, edi
-0002: c1 e9 19             ; shr ecx, 25
-0005: 83 e1 1f             ; and ecx, 31
-0008: 89 f8                ; mov eax, edi
-000a: 25 ff ff ff 01       ; and eax, 0x1ffffff
-000f: c1 e0 05             ; shl eax, 5
-0012: 83 e6 1f             ; and esi, 31
-0015: 31 f0                ; xor eax, esi
-0017: f6 c1 01             ; test cl, 1
-001a: 74 05                ; jz skip_gen0
-001c: 35 b2 57 6a 3b       ; xor eax, 0x3b6a57b2
-0021: f6 c1 02             ; skip_gen0: test cl, 2
-0024: 74 05                ; jz skip_gen1
-0026: 35 6d 8e 50 26       ; xor eax, 0x26508e6d
-002b: f6 c1 04             ; skip_gen1: test cl, 4
-002e: 74 05                ; jz skip_gen2
-0030: 35 fa 19 a1 1e       ; xor eax, 0x1ea119fa
-0035: f6 c1 08             ; skip_gen2: test cl, 8
-0038: 74 05                ; jz skip_gen3
-003a: 35 dd 33 42 3d       ; xor eax, 0x3d4233dd
-003f: f6 c1 10             ; skip_gen3: test cl, 16
-0042: 74 05                ; jz done
-0044: 35 b3 62 14 2a       ; xor eax, 0x2a1462b3
-0049: c3                   ; done: ret
+0000: 89 f9
+0002: c1 e9 19
+0005: 83 e1 1f
+0008: 89 f8
+000a: 25 ff ff ff 01
+000f: c1 e0 05
+0012: 83 e6 1f
+0015: 31 f0
+0017: f6 c1 01
+001a: 74 05
+001c: 35 b2 57 6a 3b
+0021: f6 c1 02
+0024: 74 05
+0026: 35 6d 8e 50 26
+002b: f6 c1 04
+002e: 74 05
+0030: 35 fa 19 a1 1e
+0035: f6 c1 08
+0038: 74 05
+003a: 35 dd 33 42 3d
+003f: f6 c1 10
+0042: 74 05
+0044: 35 b3 62 14 2a
+0049: c3

@@ -1,17 +1,17 @@
 ; json/write_bool (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst, rsi = cap, rdx = val -> rax = 4 ("true"), 5 ("false"), or -1
-0000: 48 85 d2             ; test rdx, rdx
-0003: 74 12                ; je do_false
-0005: 48 83 fe 04          ; cmp rsi, 4
-0009: 72 22                ; jb fail
-000b: c7 07 74 72 75 65    ; mov dword ptr [rdi], 0x65757274
-0011: b8 04 00 00 00       ; mov eax, 4
-0016: c3                   ; ret
-0017: 48 83 fe 05          ; do_false: cmp rsi, 5
-001b: 72 10                ; jb fail
-001d: c7 07 66 61 6c 73    ; mov dword ptr [rdi], 0x736c6166
-0023: c6 47 04 65          ; mov byte ptr [rdi + 4], 0x65
-0027: b8 05 00 00 00       ; mov eax, 5
-002c: c3                   ; ret
-002d: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-0034: c3                   ; ret
+0000: 48 85 d2
+0003: 74 12
+0005: 48 83 fe 04
+0009: 72 22
+000b: c7 07 74 72 75 65
+0011: b8 04 00 00 00
+0016: c3
+0017: 48 83 fe 05
+001b: 72 10
+001d: c7 07 66 61 6c 73
+0023: c6 47 04 65
+0027: b8 05 00 00 00
+002c: c3
+002d: 48 c7 c0 ff ff ff ff
+0034: c3

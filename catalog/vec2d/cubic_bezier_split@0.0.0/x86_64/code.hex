@@ -1,69 +1,69 @@
-0000: 89 d2                 ; mov edx, edx                ; t
-0002: b8 00 10 00 00        ; mov eax, 4096
-0007: 48 29 d0              ; sub rax, rdx                ; u = 4096 - t
-000a: 49 89 c3              ; mov r11, rax                ; r11 = u
-000d: 45 31 c0              ; xor r8d, r8d                ; i = 0
-0010: 49 83 f8 02           ; loop: cmp r8, 2
-0014: 0f 83 de 00 00 00     ; jae done
-001a: 48 63 0e              ; movsxd rcx, dword [rsi]     ; p0
-001d: 89 0f                 ; mov dword [rdi], ecx        ; L0 = p0
-001f: 4c 63 4e 08           ; movsxd r9, dword [rsi+8]    ; p1
-0023: 4c 89 d8              ; mov rax, r11
-0026: 48 0f af c1           ; imul rax, rcx               ; u*p0
-002a: 49 89 d2              ; mov r10, rdx
-002d: 4d 0f af d1           ; imul r10, r9                ; t*p1
-0031: 4c 01 d0              ; add rax, r10
-0034: 48 05 00 08 00 00     ; add rax, 2048
-003a: 48 c1 f8 0c           ; sar rax, 12                 ; q0
-003e: 89 47 08              ; mov dword [rdi+8], eax      ; L1 = q0
-0041: 48 89 c1              ; mov rcx, rax                ; rcx = q0
-0044: 4c 63 56 10           ; movsxd r10, dword [rsi+16]  ; p2
-0048: 4c 89 d8              ; mov rax, r11
-004b: 49 0f af c1           ; imul rax, r9                ; u*p1
-004f: 49 89 d1              ; mov r9, rdx
-0052: 4d 0f af ca           ; imul r9, r10                ; t*p2
-0056: 4c 01 c8              ; add rax, r9
-0059: 48 05 00 08 00 00     ; add rax, 2048
-005f: 48 c1 f8 0c           ; sar rax, 12                 ; q1
-0063: 49 89 c1              ; mov r9, rax                 ; r9 = q1
-0066: 4c 89 d8              ; mov rax, r11
-0069: 48 0f af c1           ; imul rax, rcx               ; u*q0
-006d: 48 89 d1              ; mov rcx, rdx
-0070: 49 0f af c9           ; imul rcx, r9                ; t*q1
-0074: 48 01 c8              ; add rax, rcx
-0077: 48 05 00 08 00 00     ; add rax, 2048
-007d: 48 c1 f8 0c           ; sar rax, 12                 ; r0
-0081: 89 47 10              ; mov dword [rdi+16], eax     ; L2 = r0
-0084: 48 89 c1              ; mov rcx, rax                ; rcx = r0
-0087: 48 63 46 18           ; movsxd rax, dword [rsi+24]  ; p3
-008b: 89 47 30              ; mov dword [rdi+48], eax     ; R3 = p3
-008e: 48 0f af c2           ; imul rax, rdx               ; t*p3
-0092: 4d 0f af d3           ; imul r10, r11               ; u*p2
-0096: 4c 01 d0              ; add rax, r10
-0099: 48 05 00 08 00 00     ; add rax, 2048
-009f: 48 c1 f8 0c           ; sar rax, 12                 ; q2
-00a3: 89 47 28              ; mov dword [rdi+40], eax     ; R2 = q2
-00a6: 49 89 c2              ; mov r10, rax                ; r10 = q2
-00a9: 4c 89 d8              ; mov rax, r11
-00ac: 49 0f af c1           ; imul rax, r9                ; u*q1
-00b0: 49 89 d1              ; mov r9, rdx
-00b3: 4d 0f af ca           ; imul r9, r10                ; t*q2
-00b7: 4c 01 c8              ; add rax, r9
-00ba: 48 05 00 08 00 00     ; add rax, 2048
-00c0: 48 c1 f8 0c           ; sar rax, 12                 ; r1
-00c4: 89 47 20              ; mov dword [rdi+32], eax     ; R1 = r1
-00c7: 49 89 c1              ; mov r9, rax                 ; r9 = r1
-00ca: 4c 89 d8              ; mov rax, r11
-00cd: 48 0f af c1           ; imul rax, rcx               ; u*r0
-00d1: 48 89 d1              ; mov rcx, rdx
-00d4: 49 0f af c9           ; imul rcx, r9                ; t*r1
-00d8: 48 01 c8              ; add rax, rcx
-00db: 48 05 00 08 00 00     ; add rax, 2048
-00e1: 48 c1 f8 0c           ; sar rax, 12                 ; m
-00e5: 89 47 18              ; mov dword [rdi+24], eax     ; M = m
-00e8: 48 83 c6 04           ; add rsi, 4
-00ec: 48 83 c7 04           ; add rdi, 4
-00f0: 49 ff c0              ; inc r8
-00f3: e9 18 ff ff ff        ; jmp loop
-00f8: 31 c0                 ; done: xor eax, eax
-00fa: c3                    ; ret
+0000: 89 d2
+0002: b8 00 10 00 00
+0007: 48 29 d0
+000a: 49 89 c3
+000d: 45 31 c0
+0010: 49 83 f8 02
+0014: 0f 83 de 00 00 00
+001a: 48 63 0e
+001d: 89 0f
+001f: 4c 63 4e 08
+0023: 4c 89 d8
+0026: 48 0f af c1
+002a: 49 89 d2
+002d: 4d 0f af d1
+0031: 4c 01 d0
+0034: 48 05 00 08 00 00
+003a: 48 c1 f8 0c
+003e: 89 47 08
+0041: 48 89 c1
+0044: 4c 63 56 10
+0048: 4c 89 d8
+004b: 49 0f af c1
+004f: 49 89 d1
+0052: 4d 0f af ca
+0056: 4c 01 c8
+0059: 48 05 00 08 00 00
+005f: 48 c1 f8 0c
+0063: 49 89 c1
+0066: 4c 89 d8
+0069: 48 0f af c1
+006d: 48 89 d1
+0070: 49 0f af c9
+0074: 48 01 c8
+0077: 48 05 00 08 00 00
+007d: 48 c1 f8 0c
+0081: 89 47 10
+0084: 48 89 c1
+0087: 48 63 46 18
+008b: 89 47 30
+008e: 48 0f af c2
+0092: 4d 0f af d3
+0096: 4c 01 d0
+0099: 48 05 00 08 00 00
+009f: 48 c1 f8 0c
+00a3: 89 47 28
+00a6: 49 89 c2
+00a9: 4c 89 d8
+00ac: 49 0f af c1
+00b0: 49 89 d1
+00b3: 4d 0f af ca
+00b7: 4c 01 c8
+00ba: 48 05 00 08 00 00
+00c0: 48 c1 f8 0c
+00c4: 89 47 20
+00c7: 49 89 c1
+00ca: 4c 89 d8
+00cd: 48 0f af c1
+00d1: 48 89 d1
+00d4: 49 0f af c9
+00d8: 48 01 c8
+00db: 48 05 00 08 00 00
+00e1: 48 c1 f8 0c
+00e5: 89 47 18
+00e8: 48 83 c6 04
+00ec: 48 83 c7 04
+00f0: 49 ff c0
+00f3: e9 18 ff ff ff
+00f8: 31 c0
+00fa: c3

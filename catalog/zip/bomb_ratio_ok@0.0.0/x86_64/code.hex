@@ -1,16 +1,16 @@
 ; zip/bomb_ratio_ok (linux-x86_64, zerolang-leaf-v1)
 ; rdi=comp, rsi=uncomp, rdx=max_ratio, rcx=max_uncomp -> rax=1 if safe expansion ratio, else 0
-0000: 48 39 ce       ; cmp rsi, rcx
-0003: 77 1c          ; ja ret0
-0005: 48 85 f6       ; test rsi, rsi
-0008: 74 11          ; jz ret1
-000a: 48 85 ff       ; test rdi, rdi
-000d: 74 12          ; jz ret0
-000f: 48 89 f8       ; mov rax, rdi
-0012: 48 0f af c2    ; imul rax, rdx
-0016: 48 39 c6       ; cmp rsi, rax
-0019: 77 06          ; ja ret0
-001b: b8 01 00 00 00 ; ret1: mov eax, 1
-0020: c3             ; ret
-0021: 31 c0          ; ret0: xor eax, eax
-0023: c3             ; ret
+0000: 48 39 ce
+0003: 77 1c
+0005: 48 85 f6
+0008: 74 11
+000a: 48 85 ff
+000d: 74 12
+000f: 48 89 f8
+0012: 48 0f af c2
+0016: 48 39 c6
+0019: 77 06
+001b: b8 01 00 00 00
+0020: c3
+0021: 31 c0
+0023: c3

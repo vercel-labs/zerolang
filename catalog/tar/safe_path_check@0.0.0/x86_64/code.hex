@@ -1,42 +1,42 @@
 ; tar/safe_path_check (linux-x86_64, zerolang-leaf-v1)
 ; rdi = path, rsi = len -> rax = 1 if safe relative archive path (no ZipSlip/NUL/backslash/abs/drive), else 0
-0000: 48 85 f6       ; test rsi, rsi
-0003: 74 59          ; jz ret0
-0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0008: 3c 2f          ; cmp al, 0x2f
-000a: 74 52          ; je ret0
-000c: 48 83 fe 02    ; cmp rsi, 2
-0010: 72 08          ; jb init
-0012: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-0016: 3c 3a          ; cmp al, 0x3a
-0018: 74 44          ; je ret0
-001a: 31 c9          ; init: xor ecx, ecx
-001c: 31 d2          ; xor edx, edx
-001e: 48 39 f1       ; loop: cmp rcx, rsi
-0021: 73 30          ; jae eof
-0023: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0027: 85 c0          ; test eax, eax
-0029: 74 33          ; jz ret0
-002b: 3c 5c          ; cmp al, 0x5c
-002d: 74 2f          ; je ret0
-002f: 3c 2f          ; cmp al, 0x2f
-0031: 75 09          ; jne chk_dot
-0033: 83 fa 02       ; cmp edx, 2
-0036: 74 26          ; je ret0
-0038: 31 d2          ; xor edx, edx
-003a: eb 12          ; jmp next
-003c: 3c 2e          ; chk_dot: cmp al, 0x2e
-003e: 75 09          ; jne set3
-0040: 83 fa 02       ; cmp edx, 2
-0043: 73 04          ; jae set3
-0045: ff c2          ; inc edx
-0047: eb 05          ; jmp next
-0049: ba 03 00 00 00 ; set3: mov edx, 3
-004e: 48 ff c1       ; next: inc rcx
-0051: eb cb          ; jmp loop
-0053: 83 fa 02       ; eof: cmp edx, 2
-0056: 74 06          ; je ret0
-0058: b8 01 00 00 00 ; mov eax, 1
-005d: c3             ; ret
-005e: 31 c0          ; ret0: xor eax, eax
-0060: c3             ; ret
+0000: 48 85 f6
+0003: 74 59
+0005: 0f b6 07
+0008: 3c 2f
+000a: 74 52
+000c: 48 83 fe 02
+0010: 72 08
+0012: 0f b6 47 01
+0016: 3c 3a
+0018: 74 44
+001a: 31 c9
+001c: 31 d2
+001e: 48 39 f1
+0021: 73 30
+0023: 0f b6 04 0f
+0027: 85 c0
+0029: 74 33
+002b: 3c 5c
+002d: 74 2f
+002f: 3c 2f
+0031: 75 09
+0033: 83 fa 02
+0036: 74 26
+0038: 31 d2
+003a: eb 12
+003c: 3c 2e
+003e: 75 09
+0040: 83 fa 02
+0043: 73 04
+0045: ff c2
+0047: eb 05
+0049: ba 03 00 00 00
+004e: 48 ff c1
+0051: eb cb
+0053: 83 fa 02
+0056: 74 06
+0058: b8 01 00 00 00
+005d: c3
+005e: 31 c0
+0060: c3

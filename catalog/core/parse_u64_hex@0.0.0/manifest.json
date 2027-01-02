@@ -119,11 +119,11 @@
       "files": {
         "intent.md": "sha256:5e7fd53aa220566a8c55e7ed19ffd0f1abb1e088cdab3a88e6eb51bccf611e20",
         "tests/public.json": "sha256:d0a3b9499f1af658666fabe271f5feb733a62e6ebe9538c45b45b7b7a99e0d59",
-        "x86_64/code.hex": "sha256:1645ecbe278663ba9679ea265e7d99416096b5b390d6a33673991dfaf3a3e69e",
+        "x86_64/code.hex": "sha256:616191296e84299a939602552342b98db6e63cf26c2ae1d0166b7cfb79471984",
         "x86_64/proof.json": "sha256:1612476adcec8f8f3b045db1f35052e4e708ff42184236b07150d91c0cd46cbb",
         "x86_64/spec.json": "sha256:18c0067e49e1a04f25a4c5c29cec5cd1237c107d1cab68ec540cb22cce689c33"
       },
-      "bundle_digest": "sha256:098ba47b6824e25580ed9beca68273c44badcb30eef78fe40622724b83c81fe7",
+      "bundle_digest": "sha256:99be69acdb4ab65780a0c10f719c0f108d39ad87ae3d25c52381c8fc7ad53e42",
       "tests_digest": "sha256:faba7d1ebdbd72e54b327cc85be9879038a676428cb73612bff78c7063e6e2c0",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): mem_unchanged_all, err in 0..3 (val == 0 on error), empty -> err=1, invalid first byte -> err=2, exact 1- and 2-byte hex parse witnesses (and 2nd-byte invalid rejection), and loop termination; longer inputs and overflow at 17+ digits are additionally verified by the concrete test suite."
     },
@@ -255,13 +255,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:d068ad13bdeeef47b5831845614110d32c324d7c75181f35c25b8d01c5c6c301",
+        "arm64/code.hex": "sha256:33cf5935da27cd6bacc5d50aa13b1570dca564b85cd5c6707b85abb51e8e501a",
         "arm64/proof.json": "sha256:b2c31b2e164ac4716a7323bbeaa320d7d3d80bb4d2859f1fad4d00d2719b88d3",
         "arm64/spec.json": "sha256:18c0067e49e1a04f25a4c5c29cec5cd1237c107d1cab68ec540cb22cce689c33",
         "intent.md": "sha256:5e7fd53aa220566a8c55e7ed19ffd0f1abb1e088cdab3a88e6eb51bccf611e20",
         "tests/public.json": "sha256:d0a3b9499f1af658666fabe271f5feb733a62e6ebe9538c45b45b7b7a99e0d59"
       },
-      "bundle_digest": "sha256:f959b46154ac950bfcc6ac3a293b8c15681d17baee96be72515c20b74d40e379",
+      "bundle_digest": "sha256:44baf5f048b58847c0093f3ef1a0f3df40315febc59062637274a2be9352a5e9",
       "tests_digest": "sha256:faba7d1ebdbd72e54b327cc85be9879038a676428cb73612bff78c7063e6e2c0",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): mem_unchanged_all, err in 0..3 (val == 0 on error), empty -> err=1, invalid first byte -> err=2, exact 1- and 2-byte hex parse witnesses (and 2nd-byte invalid rejection), and loop termination; longer inputs and overflow at 17+ digits are additionally verified by the concrete test suite."
     },
@@ -316,12 +316,12 @@
       },
       "files": {
         "intent.md": "sha256:5e7fd53aa220566a8c55e7ed19ffd0f1abb1e088cdab3a88e6eb51bccf611e20",
-        "wasm32/code.hex": "sha256:4e666f7f8ddab702c4c5807f036f3a37076fb53b0ee473bae676d9b06f3c2165",
+        "wasm32/code.hex": "sha256:d5e906092acd4a40874ea6e83a7ba5ae994c6cb0aec1fc02e93bc5fe12e663a4",
         "wasm32/proof.json": "sha256:f82146a4d2b4ed9afedea18ca2311527e5292a70d9b0b4bea037e4e7b8f48bad",
         "wasm32/spec.json": "sha256:c2a365e89163c05bd9c81ab75f4bbf65980872093a46cc47014a30853e86370c",
         "wasm32/tests/public.json": "sha256:f4543c68adcd699263d922be07b2ad20b7ee87f241fe0b3c4c6d338642ba7e56"
       },
-      "bundle_digest": "sha256:f6f2b28058a6a01f7f7ef089e178797c846e17fee42585ffc9377459505d2069",
+      "bundle_digest": "sha256:b68546e49e2e8388fa5eca7e6ab79ae4e55e0b58894cc3df66bcc8fe977efb8e",
       "tests_digest": "sha256:8c6c35ca15d3fb318732fbcf4c639a5342a795cd28efddacff4ee8f132bf6166",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): OOB -> -1 + mem_unchanged_all, valid -> err in 0..3 & frame_outside(out_ptr, 0, 12) (out_ptr[0..8]==0 on error), empty -> err=1, invalid first byte -> err=2, exact 1- and 2-byte hex parse witnesses (and 2nd-byte invalid rejection), and loop termination; longer inputs and overflow at 17+ digits are additionally verified by the concrete test suite."
     }

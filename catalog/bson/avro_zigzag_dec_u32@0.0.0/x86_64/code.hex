@@ -1,8 +1,8 @@
 ; bson/avro_zigzag_dec_u32 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = z (u32) -> rax = ((z >>u 1) ^ -(z & 1)) & 0xffffffff
-0000: 89 f8    ; mov eax, edi
-0002: d1 e8    ; shr eax, 1
-0004: 83 e7 01 ; and edi, 1
-0007: f7 df    ; neg edi
-0009: 31 f8    ; xor eax, edi
-000b: c3       ; ret
+0000: 89 f8
+0002: d1 e8
+0004: 83 e7 01
+0007: f7 df
+0009: 31 f8
+000b: c3

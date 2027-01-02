@@ -1,150 +1,150 @@
 ; mesh3d/gltf_accessor_unpack@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
 ; x0=buf(buf_len), x1=buf_len(0..4096), x2=desc(32B), x3=out_i32(1024B) -> x0 (total_scalars or -1)
 ; Registers: x4=ctype, x5=ncomp, x6=cnt, x7=cur(boff), x8=stride, x9=cbytes, x10=total, x11=i, x12=j, x13=out_idx
-0000: 3f 04 40 f1 ; cmp x1, #4096
-0004: 88 10 00 54 ; b.hi ret_err ; -> 0x214
+0000: 3f 04 40 f1
+0004: 88 10 00 54
 ; Load desc[0..4]
-0008: 44 00 40 b9 ; ldr w4, [x2] ; ctype
-000c: 45 04 40 b9 ; ldr w5, [x2, #4] ; ncomp
-0010: 46 08 40 b9 ; ldr w6, [x2, #8] ; cnt
-0014: 47 0c 40 b9 ; ldr w7, [x2, #12] ; boff
-0018: 48 10 40 b9 ; ldr w8, [x2, #16] ; stride
+0008: 44 00 40 b9
+000c: 45 04 40 b9
+0010: 46 08 40 b9
+0014: 47 0c 40 b9
+0018: 48 10 40 b9
 ; Validate ctype in {5120..5126}\{5124} -> cbytes(x9) in {1,2,4}; sub x14, x4, #5120 (0x1400)
-001c: 0e 80 82 d2 ; movz x14, #0x1400 ; 5120
-0020: 9f 00 0e eb ; cmp x4, x14
-0024: 83 0f 00 54 ; b.lo ret_err ; -> 0x214
-0028: 8e 00 0e cb ; sub x14, x4, x14 ; ctype - 5120
-002c: df 19 00 f1 ; cmp x14, #6
-0030: 28 0f 00 54 ; b.hi ret_err ; -> 0x214
-0034: df 11 00 f1 ; cmp x14, #4 ; 5124 invalid!
-0038: e0 0e 00 54 ; b.eq ret_err ; -> 0x214
-003c: 29 00 80 d2 ; movz x9, #1
-0040: df 05 00 f1 ; cmp x14, #1
-0044: a9 00 00 54 ; b.ls cb_ok ; -> 0x058
-0048: 49 00 80 d2 ; movz x9, #2
-004c: df 0d 00 f1 ; cmp x14, #3
-0050: 49 00 00 54 ; b.ls cb_ok ; -> 0x058
-0054: 89 00 80 d2 ; movz x9, #4
+001c: 0e 80 82 d2
+0020: 9f 00 0e eb
+0024: 83 0f 00 54
+0028: 8e 00 0e cb
+002c: df 19 00 f1
+0030: 28 0f 00 54
+0034: df 11 00 f1
+0038: e0 0e 00 54
+003c: 29 00 80 d2
+0040: df 05 00 f1
+0044: a9 00 00 54
+0048: 49 00 80 d2
+004c: df 0d 00 f1
+0050: 49 00 00 54
+0054: 89 00 80 d2
 ; Validate ncomp(x5) in {1,2,3,4,9,16}
-0058: bf 04 00 f1 ; cb_ok: cmp x5, #1
-005c: 60 01 00 54 ; b.eq nc_ok ; -> 0x088
-0060: bf 08 00 f1 ; cmp x5, #2
-0064: 20 01 00 54 ; b.eq nc_ok ; -> 0x088
-0068: bf 0c 00 f1 ; cmp x5, #3
-006c: e0 00 00 54 ; b.eq nc_ok ; -> 0x088
-0070: bf 10 00 f1 ; cmp x5, #4
-0074: a0 00 00 54 ; b.eq nc_ok ; -> 0x088
-0078: bf 24 00 f1 ; cmp x5, #9
-007c: 60 00 00 54 ; b.eq nc_ok ; -> 0x088
-0080: bf 40 00 f1 ; cmp x5, #16
-0084: 81 0c 00 54 ; b.ne ret_err ; -> 0x214
+0058: bf 04 00 f1
+005c: 60 01 00 54
+0060: bf 08 00 f1
+0064: 20 01 00 54
+0068: bf 0c 00 f1
+006c: e0 00 00 54
+0070: bf 10 00 f1
+0074: a0 00 00 54
+0078: bf 24 00 f1
+007c: 60 00 00 54
+0080: bf 40 00 f1
+0084: 81 0c 00 54
 ; Validate cnt <= 256, total(x10) = cnt * ncomp <= 256, boff <= buf_len
-0088: df 00 04 f1 ; nc_ok: cmp x6, #256
-008c: 48 0c 00 54 ; b.hi ret_err ; -> 0x214
-0090: ca 7c 05 9b ; mul x10, x6, x5 ; total
-0094: 5f 01 04 f1 ; cmp x10, #256
-0098: e8 0b 00 54 ; b.hi ret_err ; -> 0x214
-009c: ff 00 01 eb ; cmp x7, x1
-00a0: a8 0b 00 54 ; b.hi ret_err ; -> 0x214
+0088: df 00 04 f1
+008c: 48 0c 00 54
+0090: ca 7c 05 9b
+0094: 5f 01 04 f1
+0098: e8 0b 00 54
+009c: ff 00 01 eb
+00a0: a8 0b 00 54
 ; ebytes(x15) = cbytes * ncomp; if stride == 0 -> stride = ebytes; else ebytes <= stride <= 256
-00a4: 2f 7d 05 9b ; mul x15, x9, x5
-00a8: 68 00 00 b5 ; cbnz x8, st_chk ; -> 0x0b4
-00ac: e8 03 0f aa ; mov x8, x15
-00b0: 05 00 00 14 ; b st_ok ; -> 0x0c4
-00b4: 1f 01 0f eb ; st_chk: cmp x8, x15
-00b8: e3 0a 00 54 ; b.lo ret_err ; -> 0x214
-00bc: 1f 01 04 f1 ; cmp x8, #256
-00c0: a8 0a 00 54 ; b.hi ret_err ; -> 0x214
+00a4: 2f 7d 05 9b
+00a8: 68 00 00 b5
+00ac: e8 03 0f aa
+00b0: 05 00 00 14
+00b4: 1f 01 0f eb
+00b8: e3 0a 00 54
+00bc: 1f 01 04 f1
+00c0: a8 0a 00 54
 ; If cnt == 0 -> return 0
-00c4: 46 0a 00 b4 ; st_ok: cbz x6, ret_zero ; -> 0x20c
+00c4: 46 0a 00 b4
 ; Bounds check: boff + (cnt - 1)*stride + ebytes <= buf_len
-00c8: d0 04 00 d1 ; sub x16, x6, #1
-00cc: 10 7e 08 9b ; mul x16, x16, x8
-00d0: 10 02 07 8b ; add x16, x16, x7
-00d4: 10 02 0f 8b ; add x16, x16, x15
-00d8: 1f 02 01 eb ; cmp x16, x1
-00dc: c8 09 00 54 ; b.hi ret_err ; -> 0x214
+00c8: d0 04 00 d1
+00cc: 10 7e 08 9b
+00d0: 10 02 07 8b
+00d4: 10 02 0f 8b
+00d8: 1f 02 01 eb
+00dc: c8 09 00 54
 ; === MAIN LOOP: i(x11) = 0..cnt-1, cur(x7), out_idx(x13) = 0 ===
 ; Keep ctype_rel = x14 (0=i8, 1=u8, 2=i16, 3=u16, 5=u32, 6=f32) across loops!
-00e0: 0b 00 80 d2 ; movz x11, #0
-00e4: 0d 00 80 d2 ; movz x13, #0
-00e8: 7f 01 06 eb ; el_lp: cmp x11, x6
-00ec: c2 08 00 54 ; b.hs el_dn ; -> 0x204
-00f0: 7f 01 04 f1 ; cmp x11, #256
-00f4: 82 08 00 54 ; b.hs el_dn ; -> 0x204
-00f8: 0c 00 80 d2 ; movz x12, #0 ; j = 0..ncomp-1
-00fc: 9f 01 05 eb ; cp_lp: cmp x12, x5
-0100: c2 07 00 54 ; b.hs cp_dn ; -> 0x1f8
-0104: 9f 41 00 f1 ; cmp x12, #16
-0108: 82 07 00 54 ; b.hs cp_dn ; -> 0x1f8
-010c: bf 01 04 f1 ; cmp x13, #256
-0110: 42 07 00 54 ; b.hs cp_dn ; -> 0x1f8
+00e0: 0b 00 80 d2
+00e4: 0d 00 80 d2
+00e8: 7f 01 06 eb
+00ec: c2 08 00 54
+00f0: 7f 01 04 f1
+00f4: 82 08 00 54
+00f8: 0c 00 80 d2
+00fc: 9f 01 05 eb
+0100: c2 07 00 54
+0104: 9f 41 00 f1
+0108: 82 07 00 54
+010c: bf 01 04 f1
+0110: 42 07 00 54
 ; off(x15) = cur + j * cbytes; guard finite <= 4095 first!
-0114: 8f 7d 09 9b ; mul x15, x12, x9
-0118: ef 01 07 8b ; add x15, x15, x7
-011c: ff fd 3f f1 ; cmp x15, #4095
-0120: a8 07 00 54 ; b.hi ret_err ; -> 0x214
-0124: ef 2d 40 92 ; and x15, x15, #4095 ; no-op after full-width <= 4095 check!
+0114: 8f 7d 09 9b
+0118: ef 01 07 8b
+011c: ff fd 3f f1
+0120: a8 07 00 54
+0124: ef 2d 40 92
 ; Type-dispatched load with exact span proof `off <= buf_len - cbytes`!
-0128: 2e 01 00 b5 ; cbnz x14, t_u8 ; 0 = i8 ; -> 0x14c
-012c: 3f 04 00 f1 ; cmp x1, #1
-0130: 23 07 00 54 ; b.lo ret_err ; -> 0x214
-0134: 30 04 00 d1 ; sub x16, x1, #1
-0138: ff 01 10 eb ; cmp x15, x16
-013c: c8 06 00 54 ; b.hi ret_err ; -> 0x214
-0140: 0f 00 0f 8b ; add x15, x0, x15
-0144: f0 01 c0 39 ; ldrsb w16, [x15]
-0148: 26 00 00 14 ; b st_val ; -> 0x1e0
-014c: df 05 00 f1 ; t_u8: cmp x14, #1
-0150: 21 01 00 54 ; b.ne t_i16 ; -> 0x174
-0154: 3f 04 00 f1 ; cmp x1, #1
-0158: e3 05 00 54 ; b.lo ret_err ; -> 0x214
-015c: 30 04 00 d1 ; sub x16, x1, #1
-0160: ff 01 10 eb ; cmp x15, x16
-0164: 88 05 00 54 ; b.hi ret_err ; -> 0x214
-0168: 0f 00 0f 8b ; add x15, x0, x15
-016c: f0 01 40 39 ; ldrb w16, [x15]
-0170: 1c 00 00 14 ; b st_val ; -> 0x1e0
-0174: df 09 00 f1 ; t_i16: cmp x14, #2
-0178: 21 01 00 54 ; b.ne t_u16 ; -> 0x19c
-017c: 3f 08 00 f1 ; cmp x1, #2
-0180: a3 04 00 54 ; b.lo ret_err ; -> 0x214
-0184: 30 08 00 d1 ; sub x16, x1, #2
-0188: ff 01 10 eb ; cmp x15, x16
-018c: 48 04 00 54 ; b.hi ret_err ; -> 0x214
-0190: 0f 00 0f 8b ; add x15, x0, x15
-0194: f0 01 c0 79 ; ldrsh w16, [x15]
-0198: 12 00 00 14 ; b st_val ; -> 0x1e0
-019c: df 0d 00 f1 ; t_u16: cmp x14, #3
-01a0: 21 01 00 54 ; b.ne t_u32 ; -> 0x1c4
-01a4: 3f 08 00 f1 ; cmp x1, #2
-01a8: 63 03 00 54 ; b.lo ret_err ; -> 0x214
-01ac: 30 08 00 d1 ; sub x16, x1, #2
-01b0: ff 01 10 eb ; cmp x15, x16
-01b4: 08 03 00 54 ; b.hi ret_err ; -> 0x214
-01b8: 0f 00 0f 8b ; add x15, x0, x15
-01bc: f0 01 40 79 ; ldrh w16, [x15]
-01c0: 08 00 00 14 ; b st_val ; -> 0x1e0
-01c4: 3f 10 00 f1 ; t_u32: cmp x1, #4
-01c8: 63 02 00 54 ; b.lo ret_err ; -> 0x214
-01cc: 30 10 00 d1 ; sub x16, x1, #4
-01d0: ff 01 10 eb ; cmp x15, x16
-01d4: 08 02 00 54 ; b.hi ret_err ; -> 0x214
-01d8: 0f 00 0f 8b ; add x15, x0, x15
-01dc: f0 01 40 b9 ; ldr w16, [x15]
+0128: 2e 01 00 b5
+012c: 3f 04 00 f1
+0130: 23 07 00 54
+0134: 30 04 00 d1
+0138: ff 01 10 eb
+013c: c8 06 00 54
+0140: 0f 00 0f 8b
+0144: f0 01 c0 39
+0148: 26 00 00 14
+014c: df 05 00 f1
+0150: 21 01 00 54
+0154: 3f 04 00 f1
+0158: e3 05 00 54
+015c: 30 04 00 d1
+0160: ff 01 10 eb
+0164: 88 05 00 54
+0168: 0f 00 0f 8b
+016c: f0 01 40 39
+0170: 1c 00 00 14
+0174: df 09 00 f1
+0178: 21 01 00 54
+017c: 3f 08 00 f1
+0180: a3 04 00 54
+0184: 30 08 00 d1
+0188: ff 01 10 eb
+018c: 48 04 00 54
+0190: 0f 00 0f 8b
+0194: f0 01 c0 79
+0198: 12 00 00 14
+019c: df 0d 00 f1
+01a0: 21 01 00 54
+01a4: 3f 08 00 f1
+01a8: 63 03 00 54
+01ac: 30 08 00 d1
+01b0: ff 01 10 eb
+01b4: 08 03 00 54
+01b8: 0f 00 0f 8b
+01bc: f0 01 40 79
+01c0: 08 00 00 14
+01c4: 3f 10 00 f1
+01c8: 63 02 00 54
+01cc: 30 10 00 d1
+01d0: ff 01 10 eb
+01d4: 08 02 00 54
+01d8: 0f 00 0f 8b
+01dc: f0 01 40 b9
 ; Store out_i32[out_idx*4] = w16
-01e0: af 1d 40 92 ; st_val: and x15, x13, #255
-01e4: 6f 08 0f 8b ; add x15, x3, x15, lsl #2
-01e8: f0 01 00 b9 ; str w16, [x15]
-01ec: ad 05 00 91 ; add x13, x13, #1
-01f0: 8c 05 00 91 ; add x12, x12, #1
-01f4: c2 ff ff 17 ; b cp_lp ; -> 0x0fc
-01f8: e7 00 08 8b ; cp_dn: add x7, x7, x8 ; cur += stride
-01fc: 6b 05 00 91 ; add x11, x11, #1
-0200: ba ff ff 17 ; b el_lp ; -> 0x0e8
-0204: e0 03 0a aa ; el_dn: mov x0, x10 ; total
-0208: c0 03 5f d6 ; ret
-020c: 00 00 80 d2 ; ret_zero: movz x0, #0
-0210: c0 03 5f d6 ; ret
-0214: 00 00 80 92 ; ret_err: movn x0, #0
-0218: c0 03 5f d6 ; ret
+01e0: af 1d 40 92
+01e4: 6f 08 0f 8b
+01e8: f0 01 00 b9
+01ec: ad 05 00 91
+01f0: 8c 05 00 91
+01f4: c2 ff ff 17
+01f8: e7 00 08 8b
+01fc: 6b 05 00 91
+0200: ba ff ff 17
+0204: e0 03 0a aa
+0208: c0 03 5f d6
+020c: 00 00 80 d2
+0210: c0 03 5f d6
+0214: 00 00 80 92
+0218: c0 03 5f d6

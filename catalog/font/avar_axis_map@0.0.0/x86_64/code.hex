@@ -1,155 +1,155 @@
 ; font/avar_axis_map@0.0.0 — linux-x86_64 (zerolang-simd-v1)
 ; rdi=avar, rsi=avar_len(8..4096), rdx=axis_idx(0..15), rcx=coord_f2d14(-16384..16384) -> rax (-16384..16384 or -32768 err)
-0000: 53                            ; push rbx
-0001: 55                            ; push rbp
-0002: 41 54                         ; push r12
-0004: 41 55                         ; push r13
-0006: 41 56                         ; push r14
+0000: 53
+0001: 55
+0002: 41 54
+0004: 41 55
+0006: 41 56
 ; Validate avar_len in [8..4096], coord in [-16384..16384]
-0008: 48 83 fe 08                   ; cmp rsi, 8
-000c: 0f 82 1a 02 00 00             ; jb ret_err ; -> 0x22c
-0012: 48 81 fe 00 10 00 00          ; cmp rsi, 4096
-0019: 0f 87 0d 02 00 00             ; ja ret_err ; -> 0x22c
-001f: 48 81 f9 00 80 00 00          ; cmp rcx, 32768
-0026: 0f 87 00 02 00 00             ; ja ret_err ; -> 0x22c
-002c: 48 81 e9 00 40 00 00          ; sub rcx, 16384 ; coord_f2d14 in [-16384..+16384]
+0008: 48 83 fe 08
+000c: 0f 82 1a 02 00 00
+0012: 48 81 fe 00 10 00 00
+0019: 0f 87 0d 02 00 00
+001f: 48 81 f9 00 80 00 00
+0026: 0f 87 00 02 00 00
+002c: 48 81 e9 00 40 00 00
 ; Header: major==1, minor==0, reserved==0, axisCount in [1..16], axis_idx < axisCount
-0033: 0f b7 07                      ; movzx eax, word [rdi]
-0036: 66 c1 c0 08                   ; rol ax, 8 ; majorVersion
-003a: 83 f8 01                      ; cmp eax, 1
-003d: 0f 85 e9 01 00 00             ; jne ret_err ; -> 0x22c
-0043: 8b 47 02                      ; mov eax, dword [rdi+2] ; minor(2B) + reserved(2B) == 0
-0046: 85 c0                         ; test eax, eax
-0048: 0f 85 de 01 00 00             ; jne ret_err ; -> 0x22c
-004e: 44 0f b7 47 06                ; movzx r8d, word [rdi+6]
-0053: 66 41 c1 c0 08                ; rol r8w, 8 ; axisCount
-0058: 49 83 f8 01                   ; cmp r8, 1
-005c: 0f 82 ca 01 00 00             ; jb ret_err ; -> 0x22c
-0062: 49 83 f8 10                   ; cmp r8, 16
-0066: 0f 87 c0 01 00 00             ; ja ret_err ; -> 0x22c
-006c: 4c 39 c2                      ; cmp rdx, r8 ; axis_idx < axisCount
-006f: 0f 83 b7 01 00 00             ; jae ret_err ; -> 0x22c
+0033: 0f b7 07
+0036: 66 c1 c0 08
+003a: 83 f8 01
+003d: 0f 85 e9 01 00 00
+0043: 8b 47 02
+0046: 85 c0
+0048: 0f 85 de 01 00 00
+004e: 44 0f b7 47 06
+0053: 66 41 c1 c0 08
+0058: 49 83 f8 01
+005c: 0f 82 ca 01 00 00
+0062: 49 83 f8 10
+0066: 0f 87 c0 01 00 00
+006c: 4c 39 c2
+006f: 0f 83 b7 01 00 00
 ; === SKIP PRECEDING SEGMENT MAPS: r9 = pos = 8, r10 = a = 0 .. axis_idx - 1 ===
-0075: 41 b9 08 00 00 00             ; mov r9d, 8 ; pos = 8
-007b: 45 31 d2                      ; xor r10d, r10d ; a = 0
-007e: 49 39 d2                      ; sk_lp: cmp r10, rdx
-0081: 0f 83 49 00 00 00             ; jae sk_dn ; -> 0x0d0
-0087: 49 83 fa 10                   ; cmp r10, 16
-008b: 0f 83 3f 00 00 00             ; jae sk_dn ; -> 0x0d0
-0091: 41 81 e1 ff 0f 00 00          ; and r9d, 0xfff ; tag="int" [0..4095]
-0098: 48 8d 5e fe                   ; lea rbx, [rsi-2]
-009c: 49 39 d9                      ; cmp r9, rbx ; pos <= avar_len - 2
-009f: 0f 87 87 01 00 00             ; ja ret_err ; -> 0x22c
-00a5: 42 0f b7 04 0f                ; movzx eax, word [rdi+r9]
-00aa: 66 c1 c0 08                   ; rol ax, 8 ; cnt
-00ae: 83 f8 40                      ; cmp eax, 64
-00b1: 0f 87 75 01 00 00             ; ja ret_err ; -> 0x22c
-00b7: 48 c1 e0 02                   ; shl rax, 2
-00bb: 49 83 c1 02                   ; add r9, 2
-00bf: 49 01 c1                      ; add r9, rax ; pos += 2 + cnt*4
-00c2: 49 39 f1                      ; cmp r9, rsi
-00c5: 0f 87 61 01 00 00             ; ja ret_err ; -> 0x22c
-00cb: 49 ff c2                      ; inc r10
-00ce: eb ae                         ; jmp sk_lp ; -> 0x07e
+0075: 41 b9 08 00 00 00
+007b: 45 31 d2
+007e: 49 39 d2
+0081: 0f 83 49 00 00 00
+0087: 49 83 fa 10
+008b: 0f 83 3f 00 00 00
+0091: 41 81 e1 ff 0f 00 00
+0098: 48 8d 5e fe
+009c: 49 39 d9
+009f: 0f 87 87 01 00 00
+00a5: 42 0f b7 04 0f
+00aa: 66 c1 c0 08
+00ae: 83 f8 40
+00b1: 0f 87 75 01 00 00
+00b7: 48 c1 e0 02
+00bb: 49 83 c1 02
+00bf: 49 01 c1
+00c2: 49 39 f1
+00c5: 0f 87 61 01 00 00
+00cb: 49 ff c2
+00ce: eb ae
 ; === READ TARGET SEGMENT MAP AT pos(r9) ===
-00d0: 41 81 e1 ff 0f 00 00          ; sk_dn: and r9d, 0xfff
-00d7: 48 8d 5e fe                   ; lea rbx, [rsi-2]
-00db: 49 39 d9                      ; cmp r9, rbx
-00de: 0f 87 48 01 00 00             ; ja ret_err ; -> 0x22c
-00e4: 46 0f b7 14 0f                ; movzx r10d, word [rdi+r9]
-00e9: 66 41 c1 c2 08                ; rol r10w, 8 ; cnt(r10)
-00ee: 49 83 fa 40                   ; cmp r10, 64
-00f2: 0f 87 34 01 00 00             ; ja ret_err ; -> 0x22c
-00f8: 49 83 c1 02                   ; add r9, 2 ; pos -> start of pairs
-00fc: 4c 89 d0                      ; mov rax, r10
-00ff: 48 c1 e0 02                   ; shl rax, 2
-0103: 4c 01 c8                      ; add rax, r9
-0106: 48 39 f0                      ; cmp rax, rsi ; pos + cnt*4 <= avar_len
-0109: 0f 87 1d 01 00 00             ; ja ret_err ; -> 0x22c
+00d0: 41 81 e1 ff 0f 00 00
+00d7: 48 8d 5e fe
+00db: 49 39 d9
+00de: 0f 87 48 01 00 00
+00e4: 46 0f b7 14 0f
+00e9: 66 41 c1 c2 08
+00ee: 49 83 fa 40
+00f2: 0f 87 34 01 00 00
+00f8: 49 83 c1 02
+00fc: 4c 89 d0
+00ff: 48 c1 e0 02
+0103: 4c 01 c8
+0106: 48 39 f0
+0109: 0f 87 1d 01 00 00
 ; If cnt == 0 -> identity: return coord(rcx)
-010f: 4d 85 d2                      ; test r10, r10
-0112: 75 08                         ; jnz has_maps ; -> 0x11c
-0114: 48 89 c8                      ; mov rax, rcx
-0117: e9 07 01 00 00                ; jmp ret_cmn ; -> 0x223
+010f: 4d 85 d2
+0112: 75 08
+0114: 48 89 c8
+0117: e9 07 01 00 00
 ; Read first pair (f0=r11, t0=r12), res(rax)=t0
-011c: 41 81 e1 ff 0f 00 00          ; has_maps: and r9d, 0xfff
-0123: 48 8d 5e fc                   ; lea rbx, [rsi-4]
-0127: 49 39 d9                      ; cmp r9, rbx
-012a: 0f 87 fc 00 00 00             ; ja ret_err ; -> 0x22c
-0130: 46 0f b7 1c 0f                ; movzx r11d, word [rdi+r9]
-0135: 66 41 c1 c3 08                ; rol r11w, 8
-013a: 4d 0f bf db                   ; movsx r11, r11w ; f0
-013e: 46 0f b7 64 0f 02             ; movzx r12d, word [rdi+r9+2]
-0144: 66 41 c1 c4 08                ; rol r12w, 8
-0149: 4d 0f bf e4                   ; movsx r12, r12w ; t0
-014d: 4c 89 e0                      ; mov rax, r12 ; res = t0
+011c: 41 81 e1 ff 0f 00 00
+0123: 48 8d 5e fc
+0127: 49 39 d9
+012a: 0f 87 fc 00 00 00
+0130: 46 0f b7 1c 0f
+0135: 66 41 c1 c3 08
+013a: 4d 0f bf db
+013e: 46 0f b7 64 0f 02
+0144: 66 41 c1 c4 08
+0149: 4d 0f bf e4
+014d: 4c 89 e0
 ; If coord <= f0 -> clamp & return
-0150: 4c 39 d9                      ; cmp rcx, r11
-0153: 0f 8e ac 00 00 00             ; jle do_clamp ; -> 0x205
+0150: 4c 39 d9
+0153: 0f 8e ac 00 00 00
 ; Scan pairs r13 = k = 1 .. cnt - 1
-0159: 41 bd 01 00 00 00             ; mov r13d, 1
-015f: 4d 39 d5                      ; mp_lp: cmp r13, r10
-0162: 0f 83 9d 00 00 00             ; jae do_clamp ; -> 0x205
-0168: 49 83 fd 40                   ; cmp r13, 64
-016c: 0f 83 93 00 00 00             ; jae do_clamp ; -> 0x205
-0172: 4f 8d 34 a9                   ; lea r14, [r9+r13*4]
-0176: 41 81 e6 ff 0f 00 00          ; and r14d, 0xfff
-017d: 49 39 de                      ; cmp r14, rbx ; <= avar_len - 4
-0180: 0f 87 a6 00 00 00             ; ja ret_err ; -> 0x22c
-0186: 42 0f b7 14 37                ; movzx edx, word [rdi+r14]
-018b: 66 c1 c2 08                   ; rol dx, 8
-018f: 48 0f bf d2                   ; movsx rdx, dx ; f1
-0193: 42 0f b7 6c 37 02             ; movzx ebp, word [rdi+r14+2]
-0199: 66 c1 c5 08                   ; rol bp, 8
-019d: 48 0f bf ed                   ; movsx rbp, bp ; t1
-01a1: 48 39 d1                      ; cmp rcx, rdx ; coord <= f1?
-01a4: 7f 4e                         ; jg mp_nx ; -> 0x1f4
+0159: 41 bd 01 00 00 00
+015f: 4d 39 d5
+0162: 0f 83 9d 00 00 00
+0168: 49 83 fd 40
+016c: 0f 83 93 00 00 00
+0172: 4f 8d 34 a9
+0176: 41 81 e6 ff 0f 00 00
+017d: 49 39 de
+0180: 0f 87 a6 00 00 00
+0186: 42 0f b7 14 37
+018b: 66 c1 c2 08
+018f: 48 0f bf d2
+0193: 42 0f b7 6c 37 02
+0199: 66 c1 c5 08
+019d: 48 0f bf ed
+01a1: 48 39 d1
+01a4: 7f 4e
 ; Found segment: if f1 <= f0 -> res = t1
-01a6: 4c 39 da                      ; cmp rdx, r11
-01a9: 7f 08                         ; jg do_lerp ; -> 0x1b3
-01ab: 48 89 e8                      ; mov rax, rbp
-01ae: e9 52 00 00 00                ; jmp do_clamp ; -> 0x205
+01a6: 4c 39 da
+01a9: 7f 08
+01ab: 48 89 e8
+01ae: e9 52 00 00 00
 ; Exact integer lerp: den(r14) = f1 - f0 (>0), num(rax) = (coord - f0)*(t1 - t0)
-01b3: 49 89 d6                      ; do_lerp: mov r14, rdx
-01b6: 4d 29 de                      ; sub r14, r11 ; den (>0)
-01b9: 48 89 c8                      ; mov rax, rcx
-01bc: 4c 29 d8                      ; sub rax, r11 ; coord - f0
-01bf: 48 89 ea                      ; mov rdx, rbp
-01c2: 4c 29 e2                      ; sub rdx, r12 ; t1 - t0
-01c5: 48 0f af c2                   ; imul rax, rdx ; num
-01c9: 4c 89 f2                      ; mov rdx, r14
-01cc: 48 d1 ea                      ; shr rdx, 1 ; den >> 1
-01cf: 48 85 c0                      ; test rax, rax
-01d2: 78 0d                         ; js lerp_neg ; -> 0x1e1
-01d4: 48 01 d0                      ; add rax, rdx
-01d7: 31 d2                         ; xor edx, edx
-01d9: 49 f7 f6                      ; div r14 ; (num + den/2) / den
-01dc: 4c 01 e0                      ; add rax, r12 ; + t0
-01df: eb 24                         ; jmp do_clamp ; -> 0x205
-01e1: 48 f7 d8                      ; lerp_neg: neg rax ; -num (>0)
-01e4: 48 01 d0                      ; add rax, rdx
-01e7: 31 d2                         ; xor edx, edx
-01e9: 49 f7 f6                      ; div r14
-01ec: 48 f7 d8                      ; neg rax
-01ef: 4c 01 e0                      ; add rax, r12
-01f2: eb 11                         ; jmp do_clamp ; -> 0x205
-01f4: 49 89 d3                      ; mp_nx: mov r11, rdx ; f0 = f1
-01f7: 49 89 ec                      ; mov r12, rbp ; t0 = t1
-01fa: 48 89 e8                      ; mov rax, rbp ; res = t1
-01fd: 49 ff c5                      ; inc r13
-0200: e9 5a ff ff ff                ; jmp mp_lp ; -> 0x15f
+01b3: 49 89 d6
+01b6: 4d 29 de
+01b9: 48 89 c8
+01bc: 4c 29 d8
+01bf: 48 89 ea
+01c2: 4c 29 e2
+01c5: 48 0f af c2
+01c9: 4c 89 f2
+01cc: 48 d1 ea
+01cf: 48 85 c0
+01d2: 78 0d
+01d4: 48 01 d0
+01d7: 31 d2
+01d9: 49 f7 f6
+01dc: 4c 01 e0
+01df: eb 24
+01e1: 48 f7 d8
+01e4: 48 01 d0
+01e7: 31 d2
+01e9: 49 f7 f6
+01ec: 48 f7 d8
+01ef: 4c 01 e0
+01f2: eb 11
+01f4: 49 89 d3
+01f7: 49 89 ec
+01fa: 48 89 e8
+01fd: 49 ff c5
+0200: e9 5a ff ff ff
 ; Clamp res(rax) to [-16384..16384]
-0205: 48 3d 00 c0 ff ff             ; do_clamp: cmp rax, -16384
-020b: 7d 07                         ; jge cl_hi ; -> 0x214
-020d: 48 c7 c0 00 c0 ff ff          ; mov rax, -16384
-0214: 48 3d 00 40 00 00             ; cl_hi: cmp rax, 16384
-021a: 7e 07                         ; jle ret_cmn ; -> 0x223
-021c: 48 c7 c0 00 40 00 00          ; mov rax, 16384
-0223: 41 5e                         ; ret_cmn: pop r14
-0225: 41 5d                         ; pop r13
-0227: 41 5c                         ; pop r12
-0229: 5d                            ; pop rbp
-022a: 5b                            ; pop rbx
-022b: c3                            ; ret
-022c: 48 c7 c0 00 80 ff ff          ; ret_err: mov rax, -32768
-0233: eb ee                         ; jmp ret_cmn ; -> 0x223
+0205: 48 3d 00 c0 ff ff
+020b: 7d 07
+020d: 48 c7 c0 00 c0 ff ff
+0214: 48 3d 00 40 00 00
+021a: 7e 07
+021c: 48 c7 c0 00 40 00 00
+0223: 41 5e
+0225: 41 5d
+0227: 41 5c
+0229: 5d
+022a: 5b
+022b: c3
+022c: 48 c7 c0 00 80 ff ff
+0233: eb ee

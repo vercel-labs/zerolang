@@ -113,10 +113,10 @@
         "intent.md": "sha256:20b8d58df64b77b889e0a31ecf5923be56d67a90c0061f1b3fd5a6433f4513aa",
         "spec.json": "sha256:14224d44c7e26ca34d6acc80da4d8733169b8d7a6ef1692e4c848a88835951c3",
         "tests/public.json": "sha256:9ae4be7ee4fcd3060810024087175a8b264fb61ad3d8fa675c96182589a853ba",
-        "x86_64/code.hex": "sha256:59c7d144861fbb3030834accad79048cd7e91eb71d72f7940f8718e27a0b43d0",
+        "x86_64/code.hex": "sha256:85b4e31189608be72753a8464886b4f4244bead85d2e9dd495d35ee9f6de2a4c",
         "x86_64/proof.json": "sha256:db35eecdfc041a2a6f91344ced5386f923521893188cb84909c4550b565ddc25"
       },
-      "bundle_digest": "sha256:e22e3a6153e65e3237184c4b35ff13bb02d9aaac7b4a511762fcc29e7184b1b8",
+      "bundle_digest": "sha256:2544d3f633624c7e4280c9c6f68bf38a7d0eeddad2d046210b3ba9808863fbf8",
       "tests_digest": "sha256:2dd9ddd24f0aadee4fbbf74b7c763e59573c3495b259e9c140c47e81e823baef"
     },
     "arm64": {
@@ -240,13 +240,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:bc4089b26a68a2ab83328abfe35428901ee59be02590fcd4362a22df131d8e51",
+        "arm64/code.hex": "sha256:b6d1e989333c91fd73fb3e44b507b03f137960bf376ea869c042845918e31088",
         "arm64/proof.json": "sha256:b4223030f592125de814fc817bc47471b68c61470f60e6ca5ecebcb7831d5685",
         "intent.md": "sha256:20b8d58df64b77b889e0a31ecf5923be56d67a90c0061f1b3fd5a6433f4513aa",
         "spec.json": "sha256:14224d44c7e26ca34d6acc80da4d8733169b8d7a6ef1692e4c848a88835951c3",
         "tests/public.json": "sha256:9ae4be7ee4fcd3060810024087175a8b264fb61ad3d8fa675c96182589a853ba"
       },
-      "bundle_digest": "sha256:88ec9e1bd4b51655af6f3c93dc6d3898ca8648887f54e16d7405c262768eb693",
+      "bundle_digest": "sha256:4d55a2c6b46ac5997fae9fdd8f0d85337d70e2d93812a9e6391a9beff0e0d25e",
       "tests_digest": "sha256:2dd9ddd24f0aadee4fbbf74b7c763e59573c3495b259e9c140c47e81e823baef"
     },
     "wasm32": {
@@ -306,12 +306,12 @@
       },
       "files": {
         "intent.md": "sha256:20b8d58df64b77b889e0a31ecf5923be56d67a90c0061f1b3fd5a6433f4513aa",
-        "wasm32/code.hex": "sha256:3b53c6be481d02ee8341089ebf3dd2d3711d90ab61d43849b94eab753dea48e6",
+        "wasm32/code.hex": "sha256:902b934e225699ae4d4fd1b2fcf2398a5a9b21610fc1eca268e79b0b05d04eb7",
         "wasm32/proof.json": "sha256:dd2ede953f6566fca6c3b871b9dfe077009fd97f28ffc7a0c03a54deba943782",
         "wasm32/spec.json": "sha256:ab8eef17084d5ac14d76fbbee547493a7d3826b762b90be5beb9c755d66d661f",
         "wasm32/tests/public.json": "sha256:c3bac32a13da08b69959b13081e9ca7b6624dd1c662ae20537aba5a9fcb669de"
       },
-      "bundle_digest": "sha256:ac14fa5f39cb0c7b558291705ae6c968467ea1be59fc06d5ab5f06fa86f595d2",
+      "bundle_digest": "sha256:a73350e7b60dbe2d6b202d37de770b935d510106140e2bdcc2f1a7136fb42bbb",
       "tests_digest": "sha256:653be77db78f5b9ccd902d57ce13a1041bce22c458db0b89fe24dc2204b5f08d",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): bit-exact reverse byte search soundness (idx < len && buf[idx] == needle&0xff, exact last-byte & penultimate-byte witnesses, absent-byte boundary proof on -1, empty-buffer -1) and mem_unchanged_all."
     }

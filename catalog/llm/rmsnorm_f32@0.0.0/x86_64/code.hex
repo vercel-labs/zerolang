@@ -1,53 +1,53 @@
-0000: 48 85 c9          ; test rcx, rcx
-0003: 0f 84 bc 00 00 00 ; je done
-0009: 0f 57 c0          ; xorps xmm0, xmm0
-000c: 49 89 f9          ; mov r9, rdi
-000f: 49 89 ca          ; mov r10, rcx
-0012: 49 83 fa 00       ; ss_loop: cmp r10, 0
-0016: 76 17             ; jbe after_ss
-0018: f3 41 0f 10 09    ; movss xmm1, [r9]
-001d: f3 0f 59 c9       ; mulss xmm1, xmm1
-0021: f3 0f 58 c1       ; addss xmm0, xmm1
-0025: 49 83 c1 04       ; add r9, 4
-0029: 49 83 ea 01       ; sub r10, 1
-002d: eb e3             ; jmp ss_loop
-002f: f3 48 0f 2a c9    ; after_ss: cvtsi2ss xmm1, rcx
-0034: f3 0f 5e c1       ; divss xmm0, xmm1
-0038: 66 41 0f 6e c8    ; movd xmm1, r8d
-003d: f3 0f 58 c1       ; addss xmm0, xmm1
-0041: f3 0f 51 c0       ; after_mean: sqrtss xmm0, xmm0
-0045: b8 00 00 80 3f    ; after_sqrt: mov eax, 0x3f800000
-004a: 66 0f 6e c8       ; movd xmm1, eax
-004e: f3 0f 5e c8       ; divss xmm1, xmm0
-0052: f3 0f 10 17       ; after_inv: movss xmm2, [rdi]
-0056: f3 0f 59 d1       ; mulss xmm2, xmm1
-005a: f3 0f 10 1e       ; movss xmm3, [rsi]
-005e: f3 0f 59 d3       ; mulss xmm2, xmm3
-0062: f3 0f 11 12       ; movss [rdx], xmm2
-0066: 48 83 f9 01       ; cmp rcx, 1
-006a: 74 59             ; je done
-006c: f3 0f 10 57 04    ; movss xmm2, [rdi + 4]
-0071: f3 0f 59 d1       ; mulss xmm2, xmm1
-0075: f3 0f 10 5e 04    ; movss xmm3, [rsi + 4]
-007a: f3 0f 59 d3       ; mulss xmm2, xmm3
-007e: f3 0f 11 52 04    ; movss [rdx + 4], xmm2
-0083: 48 83 f9 02       ; cmp rcx, 2
-0087: 74 3c             ; je done
-0089: 48 83 c7 08       ; add rdi, 8
-008d: 48 83 c6 08       ; add rsi, 8
-0091: 48 83 c2 08       ; add rdx, 8
-0095: 48 83 e9 02       ; sub rcx, 2
-0099: 48 83 f9 00       ; tail_loop: cmp rcx, 0
-009d: 76 26             ; jbe done
-009f: f3 0f 10 17       ; movss xmm2, [rdi]
-00a3: f3 0f 59 d1       ; mulss xmm2, xmm1
-00a7: f3 0f 10 1e       ; movss xmm3, [rsi]
-00ab: f3 0f 59 d3       ; mulss xmm2, xmm3
-00af: f3 0f 11 12       ; movss [rdx], xmm2
-00b3: 48 83 c7 04       ; add rdi, 4
-00b7: 48 83 c6 04       ; add rsi, 4
-00bb: 48 83 c2 04       ; add rdx, 4
-00bf: 48 83 e9 01       ; sub rcx, 1
-00c3: eb d4             ; jmp tail_loop
-00c5: 31 c0             ; done: xor eax, eax
-00c7: c3                ; ret
+0000: 48 85 c9
+0003: 0f 84 bc 00 00 00
+0009: 0f 57 c0
+000c: 49 89 f9
+000f: 49 89 ca
+0012: 49 83 fa 00
+0016: 76 17
+0018: f3 41 0f 10 09
+001d: f3 0f 59 c9
+0021: f3 0f 58 c1
+0025: 49 83 c1 04
+0029: 49 83 ea 01
+002d: eb e3
+002f: f3 48 0f 2a c9
+0034: f3 0f 5e c1
+0038: 66 41 0f 6e c8
+003d: f3 0f 58 c1
+0041: f3 0f 51 c0
+0045: b8 00 00 80 3f
+004a: 66 0f 6e c8
+004e: f3 0f 5e c8
+0052: f3 0f 10 17
+0056: f3 0f 59 d1
+005a: f3 0f 10 1e
+005e: f3 0f 59 d3
+0062: f3 0f 11 12
+0066: 48 83 f9 01
+006a: 74 59
+006c: f3 0f 10 57 04
+0071: f3 0f 59 d1
+0075: f3 0f 10 5e 04
+007a: f3 0f 59 d3
+007e: f3 0f 11 52 04
+0083: 48 83 f9 02
+0087: 74 3c
+0089: 48 83 c7 08
+008d: 48 83 c6 08
+0091: 48 83 c2 08
+0095: 48 83 e9 02
+0099: 48 83 f9 00
+009d: 76 26
+009f: f3 0f 10 17
+00a3: f3 0f 59 d1
+00a7: f3 0f 10 1e
+00ab: f3 0f 59 d3
+00af: f3 0f 11 12
+00b3: 48 83 c7 04
+00b7: 48 83 c6 04
+00bb: 48 83 c2 04
+00bf: 48 83 e9 01
+00c3: eb d4
+00c5: 31 c0
+00c7: c3

@@ -1,7 +1,7 @@
 ; smtp/is_permanent_err (linux-x86_64, zerolang-leaf-v1)
 ; rdi = code (u32) -> rax = 1 if 500 <= code <= 559, else 0
-0000: 8d 8f 0c fe ff ff ; lea ecx, [rdi - 500]
-0006: 31 c0             ; xor eax, eax
-0008: 83 f9 3b          ; cmp ecx, 59
-000b: 0f 96 c0          ; setbe al
-000e: c3                ; ret
+0000: 8d 8f 0c fe ff ff
+0006: 31 c0
+0008: 83 f9 3b
+000b: 0f 96 c0
+000e: c3

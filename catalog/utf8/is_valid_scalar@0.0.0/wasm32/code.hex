@@ -13,4 +13,4 @@
 0038: 0a 15                                                 ; code section
 003a: 01 13                                                 ; 1 body
 003c: 00                                                    ; 0 locals
-003d: 20 00 41 ff ff c3 00 4d 20 00 41 0b 76 41 1b 47 71 0b ; cp <= 0x10ffff && (cp>>11) != 0x1b
+003d: 20 00 41 ff ff c3 00 4d 20 00 41 0b 76 41 1b 47 71 0b

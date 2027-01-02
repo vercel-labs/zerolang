@@ -1,101 +1,101 @@
-0000: 53                    ; push rbx
-0001: 41 54                 ; push r12
-0003: 41 55                 ; push r13
-0005: 48 c7 c0 ff ff ff ff  ; mov rax, -1
-000c: 48 39 f1              ; cmp rcx, rsi
-000f: 0f 87 5c 01 00 00     ; ja fail
-0015: 45 31 c0              ; xor r8d, r8d
-0018: 45 31 c9              ; xor r9d, r9d
-001b: 45 31 ed              ; xor r13d, r13d
-001e: 49 39 cd              ; seq: cmp r13, rcx
-0021: 0f 83 47 01 00 00     ; jae ok
-0027: 49 39 c8              ; cmp r8, rcx
-002a: 0f 83 3e 01 00 00     ; jae ok
-0030: 49 39 f0              ; cmp r8, rsi
-0033: 0f 83 38 01 00 00     ; jae fail
-0039: 46 0f b6 1c 02        ; movzx r11d, byte [rdx+r8]
-003e: 49 ff c0              ; inc r8
-0041: 4d 89 da              ; mov r10, r11
-0044: 49 c1 ea 04           ; shr r10, 4
-0048: 49 83 fa 0f           ; cmp r10, 15
-004c: 75 32                 ; jne lit_copy
-004e: 49 39 c8              ; lit_ext: cmp r8, rcx
-0051: 0f 83 1a 01 00 00     ; jae fail
-0057: 49 39 f0              ; cmp r8, rsi
-005a: 0f 83 11 01 00 00     ; jae fail
-0060: 42 0f b6 1c 02        ; movzx ebx, byte [rdx+r8]
-0065: 49 ff c0              ; inc r8
-0068: 49 01 da              ; add r10, rbx
-006b: 49 81 fa 00 10 00 00  ; cmp r10, 4096
-0072: 0f 87 f9 00 00 00     ; ja fail
-0078: 81 fb ff 00 00 00     ; cmp ebx, 255
-007e: 74 ce                 ; je lit_ext
-0080: 4d 85 d2              ; lit_copy: test r10, r10
-0083: 74 2f                 ; jz after_lit
-0085: 49 39 c8              ; cmp r8, rcx
-0088: 0f 83 e3 00 00 00     ; jae fail
-008e: 49 39 f0              ; cmp r8, rsi
-0091: 0f 83 da 00 00 00     ; jae fail
-0097: 49 39 f1              ; cmp r9, rsi
-009a: 0f 83 d1 00 00 00     ; jae fail
-00a0: 42 0f b6 1c 02        ; movzx ebx, byte [rdx+r8]
-00a5: 42 88 1c 0f           ; mov byte [rdi+r9], bl
-00a9: 49 ff c0              ; inc r8
-00ac: 49 ff c1              ; inc r9
-00af: 49 ff ca              ; dec r10
-00b2: eb cc                 ; jmp lit_copy
-00b4: 49 39 c8              ; after_lit: cmp r8, rcx
-00b7: 0f 83 b1 00 00 00     ; jae ok
-00bd: 49 39 f0              ; cmp r8, rsi
-00c0: 0f 83 ab 00 00 00     ; jae fail
-00c6: 42 0f b6 1c 02        ; movzx ebx, byte [rdx+r8]
-00cb: 49 ff c0              ; inc r8
-00ce: 49 39 c8              ; cmp r8, rcx
-00d1: 0f 83 9a 00 00 00     ; jae fail
-00d7: 49 39 f0              ; cmp r8, rsi
-00da: 0f 83 91 00 00 00     ; jae fail
-00e0: 46 0f b6 24 02        ; movzx r12d, byte [rdx+r8]
-00e5: 49 ff c0              ; inc r8
-00e8: 41 c1 e4 08           ; shl r12d, 8
-00ec: 44 09 e3              ; or ebx, r12d
-00ef: 48 85 db              ; test rbx, rbx
-00f2: 0f 84 79 00 00 00     ; jz fail
-00f8: 4c 39 cb              ; cmp rbx, r9
-00fb: 0f 87 70 00 00 00     ; ja fail
-0101: 4d 89 da              ; mov r10, r11
-0104: 49 83 e2 0f           ; and r10, 15
-0108: 49 83 fa 0f           ; cmp r10, 15
-010c: 75 27                 ; jne match_add4
-010e: 49 39 c8              ; match_ext: cmp r8, rcx
-0111: 73 5e                 ; jae fail
-0113: 49 39 f0              ; cmp r8, rsi
-0116: 73 59                 ; jae fail
-0118: 46 0f b6 24 02        ; movzx r12d, byte [rdx+r8]
-011d: 49 ff c0              ; inc r8
-0120: 4d 01 e2              ; add r10, r12
-0123: 49 81 fa 00 10 00 00  ; cmp r10, 4096
-012a: 77 45                 ; ja fail
-012c: 41 81 fc ff 00 00 00  ; cmp r12d, 255
-0133: 74 d9                 ; je match_ext
-0135: 49 83 c2 04           ; match_add4: add r10, 4
-0139: 4d 85 d2              ; match_copy: test r10, r10
-013c: 74 28                 ; jz next_seq
-013e: 49 39 f1              ; cmp r9, rsi
-0141: 73 2e                 ; jae fail
-0143: 4d 89 cc              ; mov r12, r9
-0146: 49 29 dc              ; sub r12, rbx
-0149: 41 81 e4 ff 0f 00 00  ; and r12d, 0xfff
-0150: 49 39 f4              ; cmp r12, rsi
-0153: 73 1c                 ; jae fail
-0155: 46 0f b6 1c 27        ; movzx r11d, byte [rdi+r12]
-015a: 46 88 1c 0f           ; mov byte [rdi+r9], r11b
-015e: 49 ff c1              ; inc r9
-0161: 49 ff ca              ; dec r10
-0164: eb d3                 ; jmp match_copy
-0166: 49 ff c5              ; next_seq: inc r13
-0169: e9 b0 fe ff ff        ; jmp seq
-016e: 4c 89 c8              ; ok: mov rax, r9
-0171: 41 5d                 ; fail: pop r13
-0173: 41 5c                 ; pop r12
-0175: 5b                    ; pop rbx
-0176: c3                    ; ret
+0000: 53
+0001: 41 54
+0003: 41 55
+0005: 48 c7 c0 ff ff ff ff
+000c: 48 39 f1
+000f: 0f 87 5c 01 00 00
+0015: 45 31 c0
+0018: 45 31 c9
+001b: 45 31 ed
+001e: 49 39 cd
+0021: 0f 83 47 01 00 00
+0027: 49 39 c8
+002a: 0f 83 3e 01 00 00
+0030: 49 39 f0
+0033: 0f 83 38 01 00 00
+0039: 46 0f b6 1c 02
+003e: 49 ff c0
+0041: 4d 89 da
+0044: 49 c1 ea 04
+0048: 49 83 fa 0f
+004c: 75 32
+004e: 49 39 c8
+0051: 0f 83 1a 01 00 00
+0057: 49 39 f0
+005a: 0f 83 11 01 00 00
+0060: 42 0f b6 1c 02
+0065: 49 ff c0
+0068: 49 01 da
+006b: 49 81 fa 00 10 00 00
+0072: 0f 87 f9 00 00 00
+0078: 81 fb ff 00 00 00
+007e: 74 ce
+0080: 4d 85 d2
+0083: 74 2f
+0085: 49 39 c8
+0088: 0f 83 e3 00 00 00
+008e: 49 39 f0
+0091: 0f 83 da 00 00 00
+0097: 49 39 f1
+009a: 0f 83 d1 00 00 00
+00a0: 42 0f b6 1c 02
+00a5: 42 88 1c 0f
+00a9: 49 ff c0
+00ac: 49 ff c1
+00af: 49 ff ca
+00b2: eb cc
+00b4: 49 39 c8
+00b7: 0f 83 b1 00 00 00
+00bd: 49 39 f0
+00c0: 0f 83 ab 00 00 00
+00c6: 42 0f b6 1c 02
+00cb: 49 ff c0
+00ce: 49 39 c8
+00d1: 0f 83 9a 00 00 00
+00d7: 49 39 f0
+00da: 0f 83 91 00 00 00
+00e0: 46 0f b6 24 02
+00e5: 49 ff c0
+00e8: 41 c1 e4 08
+00ec: 44 09 e3
+00ef: 48 85 db
+00f2: 0f 84 79 00 00 00
+00f8: 4c 39 cb
+00fb: 0f 87 70 00 00 00
+0101: 4d 89 da
+0104: 49 83 e2 0f
+0108: 49 83 fa 0f
+010c: 75 27
+010e: 49 39 c8
+0111: 73 5e
+0113: 49 39 f0
+0116: 73 59
+0118: 46 0f b6 24 02
+011d: 49 ff c0
+0120: 4d 01 e2
+0123: 49 81 fa 00 10 00 00
+012a: 77 45
+012c: 41 81 fc ff 00 00 00
+0133: 74 d9
+0135: 49 83 c2 04
+0139: 4d 85 d2
+013c: 74 28
+013e: 49 39 f1
+0141: 73 2e
+0143: 4d 89 cc
+0146: 49 29 dc
+0149: 41 81 e4 ff 0f 00 00
+0150: 49 39 f4
+0153: 73 1c
+0155: 46 0f b6 1c 27
+015a: 46 88 1c 0f
+015e: 49 ff c1
+0161: 49 ff ca
+0164: eb d3
+0166: 49 ff c5
+0169: e9 b0 fe ff ff
+016e: 4c 89 c8
+0171: 41 5d
+0173: 41 5c
+0175: 5b
+0176: c3

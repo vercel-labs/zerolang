@@ -1,6 +1,6 @@
 ; ip/dscp_of (linux-x86_64, zerolang-leaf-v1)
 ; rdi = tos (0..255) -> rax = 6-bit RFC 2474 DSCP ((tos >> 2) & 0x3f, 0..63)
-0000: 89 f8    ; mov eax, edi
-0002: c1 e8 02 ; shr eax, 2
-0005: 83 e0 3f ; and eax, 0x3f
-0008: c3       ; ret
+0000: 89 f8
+0002: c1 e8 02
+0005: 83 e0 3f
+0008: c3

@@ -104,10 +104,10 @@
         "intent.md": "sha256:12091b4e381e217f2b38c676682b977ca13204463229743001da24701c5f0dd0",
         "spec.json": "sha256:074e8be2c6b92858d1d4916d8cb1db798e4233396029519feaa3f7b8d03f364e",
         "tests/public.json": "sha256:1883669b924a8f8d1cf3e4324479d6adb44917678e5b11829a23000c4dd3f3fd",
-        "x86_64/code.hex": "sha256:a7d00c166c17d9fcc592391a9242cdeda27559e492267be0f3bd88d018d7f0d3",
+        "x86_64/code.hex": "sha256:bfa09fcf37892e653dbce109c0ba3019a89a12ff0472249b87bf132ef241e1d4",
         "x86_64/proof.json": "sha256:a7bdc70c5fee5138ed8c951b8b7f94bba1d576d5db76790d4ced9f0ec39067f5"
       },
-      "bundle_digest": "sha256:c2bdb7b5db05b9e8a62a1370d81695d7f2fe9ece46ed517680e24880354738d3",
+      "bundle_digest": "sha256:68fdc8ffeb7a27b35b83f02811bd1838a18960ee1b7af15a99d4d845cae2f384",
       "tests_digest": "sha256:0b4ae0e3345eb3cdc46f62721502cad9af8b248a79fc4fc4195a42d1ef94e749"
     },
     "arm64": {
@@ -222,13 +222,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:4558b926e56e04406fecae6505b6710ea07ee38900befc47b5c99acf63eeae70",
+        "arm64/code.hex": "sha256:b5bd84a50c6169ebd5c569ac0ee17527f796a3dd2317dcfa9d7787eac8c40453",
         "arm64/proof.json": "sha256:a01b49e644da69c063757ca9c4c6ebbdf8dddfd0ddc383bc4f816cae16f37077",
         "intent.md": "sha256:12091b4e381e217f2b38c676682b977ca13204463229743001da24701c5f0dd0",
         "spec.json": "sha256:074e8be2c6b92858d1d4916d8cb1db798e4233396029519feaa3f7b8d03f364e",
         "tests/public.json": "sha256:1883669b924a8f8d1cf3e4324479d6adb44917678e5b11829a23000c4dd3f3fd"
       },
-      "bundle_digest": "sha256:eec74f0f26c257c1d6f849326bb3ca0d36ae40984f21d875fafcf9189a58b791",
+      "bundle_digest": "sha256:b2d85a6e1dd73cc8a437eae0a5672d7aeaac79d994107729c969cd1eb30fec3e",
       "tests_digest": "sha256:0b4ae0e3345eb3cdc46f62721502cad9af8b248a79fc4fc4195a42d1ef94e749"
     },
     "wasm32": {
@@ -277,12 +277,12 @@
       },
       "files": {
         "intent.md": "sha256:12091b4e381e217f2b38c676682b977ca13204463229743001da24701c5f0dd0",
-        "wasm32/code.hex": "sha256:9692bae1af00d8058a21eb148f0ea98ede95c03c6849de6db9d6792b8850cf7c",
+        "wasm32/code.hex": "sha256:00024ae2ddb2e2966cd9973ebcf9001097c3485ea782575fe6d8df354f58209b",
         "wasm32/proof.json": "sha256:5003d5179dbd2ea1901f1fce6ba944b531a69bec79ca82fbc6661f457cafa35f",
         "wasm32/spec.json": "sha256:98da4a5855db565da2621772993af27440d52f91bd452df3c8eb965ac1f4f3fa",
         "wasm32/tests/public.json": "sha256:3c73c1e0d3637ff77c3c983690326456ea194f82c726235b373b5538c04e919c"
       },
-      "bundle_digest": "sha256:d9ee2feaf00b36b48d585d90681a65fff8aca8cb6c95bc7b76e44a29a0cc64e5",
+      "bundle_digest": "sha256:92bf352b7de88cd8506961cb4008879f5cf1cad497c61fda80541ef668344bdf",
       "tests_digest": "sha256:d208c9eaad16233da7630ddbad6cb8d2f1bbc8cb95a3dee07137b34228b7cafc",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): 100% universal bit-exact RFC 6455 §5.2 WebSocket payload length decoding (7-bit, 16-bit BE, 64-bit BE with MSB==0 check, and short/OOB 0 guard) and mem_unchanged_all."
     }

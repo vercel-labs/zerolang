@@ -1,8 +1,8 @@
 ; flac-arm64/metadata_block_type (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = hdr_byte (u8) -> x0 = (hdr_byte & 0x7f) if <= 6, else -1
-0000: 00 18 00 12 ; and w0, w0, #0x7f
-0004: 1f 18 00 71 ; cmp w0, #6
-0008: 48 00 00 54 ; b.hi fail
-000c: c0 03 5f d6 ; ret
-0010: 00 00 80 92 ; fail: movn x0, #0
-0014: c0 03 5f d6 ; ret
+0000: 00 18 00 12
+0004: 1f 18 00 71
+0008: 48 00 00 54
+000c: c0 03 5f d6
+0010: 00 00 80 92
+0014: c0 03 5f d6

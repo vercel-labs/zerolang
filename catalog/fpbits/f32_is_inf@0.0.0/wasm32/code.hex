@@ -14,4 +14,4 @@
 0035: 01                                                 ; 1 body
 0036: 12                                                 ; body size
 0037: 00                                                 ; 0 locals
-0038: 20 00 41 ff ff ff ff 07 71 41 80 80 80 fc 07 46 0b ; (bits & 0x7fffffff) == 0x7f800000, end
+0038: 20 00 41 ff ff ff ff 07 71 41 80 80 80 fc 07 46 0b

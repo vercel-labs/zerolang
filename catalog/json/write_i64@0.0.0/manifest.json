@@ -110,10 +110,10 @@
         "intent.md": "sha256:b0e9bd99123d147f472c664b0984336dfe7e674f8fdc076028a8f278966d5ecf",
         "spec.json": "sha256:2d5afebf77366e2e8fe173a7f32a7dd7d12f59a8dadabde6a63adaca0b110686",
         "tests/public.json": "sha256:996ebe044bb7c4a4268974b4284172ce20270b50d34cff249bbab3a897594860",
-        "x86_64/code.hex": "sha256:8150c9ec0df869b613580ab87f83ce629bc4f01a349da1a5a3645d445a4e4b55",
+        "x86_64/code.hex": "sha256:dd8c333652265e7bcd169b6b450cc9d7102f9471a9de9182442191e76d863153",
         "x86_64/proof.json": "sha256:db1b9382decfd4bbec8dd8f487a1c9bc53bdf02ddfa8ae5bc4cb0afa49bb9a42"
       },
-      "bundle_digest": "sha256:f223a2676f9416a40c9520e424bd4eb7ff07aca8a9bece88b31ec0ac0db7b4ea",
+      "bundle_digest": "sha256:6e7682bb3fcc1400ec98912fe54add43facb2f122636564ff0ffe5cc5df72032",
       "tests_digest": "sha256:be23d4751ddc16bd55b45a281c289ec505aa0cfa82fc9f9af379e7face17ce65"
     },
     "arm64": {
@@ -234,13 +234,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:2db8117e40c4012390ca8db2b7ccc122c062b7041227cb24bdf7977a7a1eed1a",
+        "arm64/code.hex": "sha256:514d6d3dee312d7864fb3a17a5c2f6c519e19c36000c4157cffe075b6a31e5f2",
         "arm64/proof.json": "sha256:fdb848d86161998238890f6545f49d6a7779fa7b9a77cea4e424278e3af9be26",
         "intent.md": "sha256:b0e9bd99123d147f472c664b0984336dfe7e674f8fdc076028a8f278966d5ecf",
         "spec.json": "sha256:2d5afebf77366e2e8fe173a7f32a7dd7d12f59a8dadabde6a63adaca0b110686",
         "tests/public.json": "sha256:996ebe044bb7c4a4268974b4284172ce20270b50d34cff249bbab3a897594860"
       },
-      "bundle_digest": "sha256:0e1ef83a6f93b5b83dbf04112bc7045b1c47fd246c82f7c000f32d3a5dd4d396",
+      "bundle_digest": "sha256:685508c00dd867a095b53ab625ad0fd8c7ae0c9fe20e0c417f2c157e717715b6",
       "tests_digest": "sha256:be23d4751ddc16bd55b45a281c289ec505aa0cfa82fc9f9af379e7face17ce65"
     },
     "wasm32": {
@@ -294,12 +294,12 @@
       },
       "files": {
         "intent.md": "sha256:b0e9bd99123d147f472c664b0984336dfe7e674f8fdc076028a8f278966d5ecf",
-        "wasm32/code.hex": "sha256:00e8bc18209c1f350f11b334237b0cfa215677d158dc24c3a4409ab500fab739",
+        "wasm32/code.hex": "sha256:32dbffbf973da7732a22db88238097d72af63dcd5374ce9b6075c8afd6b4d771",
         "wasm32/proof.json": "sha256:6471ac1e86d6207a695d7701c4cd11b530cf46f4d6a339ab6d73e523682fa96b",
         "wasm32/spec.json": "sha256:8c30a456855f4ea25205de36dbf58b48aca4926df7ed8f4536f904abec31274d",
         "wasm32/tests/public.json": "sha256:015320ec3f65ed2954ad7b8ce2826c7029b2fcfe4e52e7d8c1de2989d9a52cb1"
       },
-      "bundle_digest": "sha256:a75f2f42b6f49876f4ebb4500f3223a3ccafd1441af572b6aa1ba94e10e9fdec",
+      "bundle_digest": "sha256:65ee4dfdf86fed6988613deb71556f8e426a440d301abbf5cadf049db4df4ac8",
       "tests_digest": "sha256:0cbab5f9c9d8e404f550aac3a049e51918bd4f6e9efb7ef6885202074cdaa2a9",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires dst + cap <= 65536): zero/oversized-cap -1 + mem_unchanged_all, frame_outside(dst, 0, cap), exact '0', '1'..'9', and '-9'..'-1' output witnesses, negative sign dst[0] == '-', and 1 <= written <= min(cap, 20) on success; multi-digit formatting and INT64_MIN/MAX are additionally verified by the concrete test suite."
     }

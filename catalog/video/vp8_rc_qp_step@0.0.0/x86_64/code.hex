@@ -1,88 +1,88 @@
 ; video/vp8_rc_qp_step@0.0.0 — linux-x86_64 (zerolang-simd-v1, ZERO STACK!)
 ; rdi=state(32B), rsi=actual_bits(0..100M) -> rax (next_q in 0..127 or -1)
-0000: 48 81 fe 00 e1 f5 05          ; cmp rsi, 100000000
-0007: 0f 87 0b 01 00 00             ; ja ret_err ; -> 0x118
+0000: 48 81 fe 00 e1 f5 05
+0007: 0f 87 0b 01 00 00
 ; Load state[0..7]: r8=tbits, r9=blev, rcx=bsh, r10=cur_q, r11=min_q, rdx=max_q, r12? NO! Use only caller-saved (rax,rcx,rdx,rsi,rdi,r8..r11) -> ZERO pushes, ZERO stack!
-000d: 44 8b 07                      ; mov r8d, dword [rdi] ; tbits
-0010: 49 81 f8 e8 03 00 00          ; cmp r8, 1000
-0017: 0f 82 fb 00 00 00             ; jb ret_err ; -> 0x118
-001d: 49 81 f8 80 96 98 00          ; cmp r8, 10000000
-0024: 0f 87 ee 00 00 00             ; ja ret_err ; -> 0x118
-002a: 8b 4f 08                      ; mov ecx, dword [rdi+8] ; bsh
-002d: 48 83 f9 0a                   ; cmp rcx, 10
-0031: 0f 82 e1 00 00 00             ; jb ret_err ; -> 0x118
-0037: 48 83 f9 1a                   ; cmp rcx, 26
-003b: 0f 87 d7 00 00 00             ; ja ret_err ; -> 0x118
+000d: 44 8b 07
+0010: 49 81 f8 e8 03 00 00
+0017: 0f 82 fb 00 00 00
+001d: 49 81 f8 80 96 98 00
+0024: 0f 87 ee 00 00 00
+002a: 8b 4f 08
+002d: 48 83 f9 0a
+0031: 0f 82 e1 00 00 00
+0037: 48 83 f9 1a
+003b: 0f 87 d7 00 00 00
 ; bcap(rax) = 1ULL << bsh
-0041: b8 01 00 00 00                ; mov eax, 1
-0046: 48 d3 e0                      ; shl rax, cl ; bcap
-0049: 49 39 c0                      ; cmp r8, rax ; tbits <= bcap
-004c: 0f 87 c6 00 00 00             ; ja ret_err ; -> 0x118
-0052: 44 8b 4f 04                   ; mov r9d, dword [rdi+4] ; blev
-0056: 49 39 c1                      ; cmp r9, rax ; blev <= bcap
-0059: 0f 87 b9 00 00 00             ; ja ret_err ; -> 0x118
-005f: 44 8b 57 0c                   ; mov r10d, dword [rdi+12] ; cur_q
-0063: 49 83 fa 7f                   ; cmp r10, 127
-0067: 0f 87 ab 00 00 00             ; ja ret_err ; -> 0x118
-006d: 44 8b 5f 10                   ; mov r11d, dword [rdi+16] ; min_q
-0071: 49 83 fb 7f                   ; cmp r11, 127
-0075: 0f 87 9d 00 00 00             ; ja ret_err ; -> 0x118
-007b: 8b 57 14                      ; mov edx, dword [rdi+20] ; max_q
-007e: 48 83 fa 7f                   ; cmp rdx, 127
-0082: 0f 87 90 00 00 00             ; ja ret_err ; -> 0x118
-0088: 4c 39 da                      ; cmp rdx, r11 ; max_q >= min_q
-008b: 0f 82 87 00 00 00             ; jb ret_err ; -> 0x118
+0041: b8 01 00 00 00
+0046: 48 d3 e0
+0049: 49 39 c0
+004c: 0f 87 c6 00 00 00
+0052: 44 8b 4f 04
+0056: 49 39 c1
+0059: 0f 87 b9 00 00 00
+005f: 44 8b 57 0c
+0063: 49 83 fa 7f
+0067: 0f 87 ab 00 00 00
+006d: 44 8b 5f 10
+0071: 49 83 fb 7f
+0075: 0f 87 9d 00 00 00
+007b: 8b 57 14
+007e: 48 83 fa 7f
+0082: 0f 87 90 00 00 00
+0088: 4c 39 da
+008b: 0f 82 87 00 00 00
 ; Validate mdelta ([rdi+24]) in [1..32]
-0091: 8b 4f 18                      ; mov ecx, dword [rdi+24] ; mdelta (reload bsh when shifting!)
-0094: 85 c9                         ; test ecx, ecx
-0096: 0f 84 7c 00 00 00             ; jz ret_err ; -> 0x118
-009c: 48 83 f9 20                   ; cmp rcx, 32
-00a0: 0f 87 72 00 00 00             ; ja ret_err ; -> 0x118
+0091: 8b 4f 18
+0094: 85 c9
+0096: 0f 84 7c 00 00 00
+009c: 48 83 f9 20
+00a0: 0f 87 72 00 00 00
 ; nlev(r9) = clamp(blev + tbits - actual_bits, 0, bcap(rax))
-00a6: 4d 01 c1                      ; add r9, r8
-00a9: 49 29 f1                      ; sub r9, rsi
-00ac: 4d 85 c9                      ; test r9, r9
-00af: 79 03                         ; jns nl_hi ; -> 0x0b4
-00b1: 45 31 c9                      ; xor r9d, r9d
-00b4: 49 39 c1                      ; nl_hi: cmp r9, rax
-00b7: 76 03                         ; jbe nl_ok ; -> 0x0bc
-00b9: 49 89 c1                      ; mov r9, rax
+00a6: 4d 01 c1
+00a9: 49 29 f1
+00ac: 4d 85 c9
+00af: 79 03
+00b1: 45 31 c9
+00b4: 49 39 c1
+00b7: 76 03
+00b9: 49 89 c1
 ; Write state[1] = nlev now!
-00bc: 44 89 4f 04                   ; nl_ok: mov dword [rdi+4], r9d
+00bc: 44 89 4f 04
 ; deficit(r8) = bcap - nlev; des_q(r8) = min_q + ((deficit*(max_q - min_q) + (bcap>>1)) >> bsh)
-00c0: 49 89 c0                      ; mov r8, rax ; bcap
-00c3: 4d 29 c8                      ; sub r8, r9 ; deficit
-00c6: 48 89 d6                      ; mov rsi, rdx ; max_q
-00c9: 4c 29 de                      ; sub rsi, r11 ; max_q - min_q
-00cc: 4c 0f af c6                   ; imul r8, rsi
-00d0: 48 d1 e8                      ; shr rax, 1 ; bcap >> 1
-00d3: 49 01 c0                      ; add r8, rax
-00d6: 8b 4f 08                      ; mov ecx, dword [rdi+8] ; bsh (10..26)
-00d9: 49 d3 e8                      ; shr r8, cl
-00dc: 4d 01 d8                      ; add r8, r11 ; des_q
+00c0: 49 89 c0
+00c3: 4d 29 c8
+00c6: 48 89 d6
+00c9: 4c 29 de
+00cc: 4c 0f af c6
+00d0: 48 d1 e8
+00d3: 49 01 c0
+00d6: 8b 4f 08
+00d9: 49 d3 e8
+00dc: 4d 01 d8
 ; diff(r8) = clamp(des_q - cur_q, -mdelta, +mdelta)
-00df: 4d 29 d0                      ; sub r8, r10 ; diff
-00e2: 8b 4f 18                      ; mov ecx, dword [rdi+24] ; mdelta
-00e5: 49 39 c8                      ; cmp r8, rcx
-00e8: 7e 03                         ; jle df_lo ; -> 0x0ed
-00ea: 49 89 c8                      ; mov r8, rcx
-00ed: 48 f7 d9                      ; df_lo: neg rcx ; -mdelta
-00f0: 49 39 c8                      ; cmp r8, rcx
-00f3: 7d 03                         ; jge df_ok ; -> 0x0f8
-00f5: 49 89 c8                      ; mov r8, rcx
+00df: 4d 29 d0
+00e2: 8b 4f 18
+00e5: 49 39 c8
+00e8: 7e 03
+00ea: 49 89 c8
+00ed: 48 f7 d9
+00f0: 49 39 c8
+00f3: 7d 03
+00f5: 49 89 c8
 ; next_q(rax) = clamp(cur_q + diff, min_q(r11), max_q(rdx))
-00f8: 4b 8d 04 02                   ; df_ok: lea rax, [r10+r8]
-00fc: 4c 39 d8                      ; cmp rax, r11
-00ff: 7d 03                         ; jge nq_hi ; -> 0x104
-0101: 4c 89 d8                      ; mov rax, r11
-0104: 48 39 d0                      ; nq_hi: cmp rax, rdx
-0107: 7e 03                         ; jle nq_ok ; -> 0x10c
-0109: 48 89 d0                      ; mov rax, rdx
+00f8: 4b 8d 04 02
+00fc: 4c 39 d8
+00ff: 7d 03
+0101: 4c 89 d8
+0104: 48 39 d0
+0107: 7e 03
+0109: 48 89 d0
 ; Store state[3]=next_q, state[7]=fidx+1 & return next_q
-010c: 89 47 0c                      ; nq_ok: mov dword [rdi+12], eax
-010f: 8b 4f 1c                      ; mov ecx, dword [rdi+28]
-0112: ff c1                         ; inc ecx
-0114: 89 4f 1c                      ; mov dword [rdi+28], ecx
-0117: c3                            ; ret
-0118: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-011f: c3                            ; ret
+010c: 89 47 0c
+010f: 8b 4f 1c
+0112: ff c1
+0114: 89 4f 1c
+0117: c3
+0118: 48 c7 c0 ff ff ff ff
+011f: c3

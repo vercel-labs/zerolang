@@ -1,25 +1,25 @@
-0000: 48 85 f6             ; test rsi, rsi
-0003: 74 3b                ; jz bad (-> 0040)
-0005: 48 81 fe 00 10 00 00 ; cmp rsi, 4096
-000c: 77 32                ; ja bad (-> 0040)
-000e: 48 39 f2             ; cmp rdx, rsi
-0011: 73 2d                ; jae bad (-> 0040)
-0013: 8b 04 97             ; mov eax, [rdi + rdx*4]
-0016: 89 c1                ; mov ecx, eax
-0018: 83 e1 01             ; and ecx, 1
-001b: 75 23                ; jnz bad (-> 0040)
-001d: c1 e8 01             ; shr eax, 1
-0020: ff c0                ; inc eax
-0022: 25 ff ff ff 7f       ; and eax, 0x7fffffff
-0027: 85 c0                ; test eax, eax
-0029: 75 02                ; jnz ok_g (-> 002d)
-002b: ff c0                ; inc eax
-002d: 89 c1                ; ok_g: mov ecx, eax
-002f: c1 e1 01             ; shl ecx, 1
-0032: 83 c9 01             ; or ecx, 1
-0035: 89 0c 97             ; mov [rdi + rdx*4], ecx
-0038: 48 c1 e0 20          ; shl rax, 32
-003c: 48 09 d0             ; or rax, rdx
-003f: c3                   ; ret
-0040: 31 c0                ; bad: xor eax, eax
-0042: c3                   ; ret
+0000: 48 85 f6
+0003: 74 3b
+0005: 48 81 fe 00 10 00 00
+000c: 77 32
+000e: 48 39 f2
+0011: 73 2d
+0013: 8b 04 97
+0016: 89 c1
+0018: 83 e1 01
+001b: 75 23
+001d: c1 e8 01
+0020: ff c0
+0022: 25 ff ff ff 7f
+0027: 85 c0
+0029: 75 02
+002b: ff c0
+002d: 89 c1
+002f: c1 e1 01
+0032: 83 c9 01
+0035: 89 0c 97
+0038: 48 c1 e0 20
+003c: 48 09 d0
+003f: c3
+0040: 31 c0
+0042: c3

@@ -1,18 +1,18 @@
 ; utf16-arm64/is_noncharacter (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = cp (u32) -> x0 = 1 if Unicode noncharacter, else 0
-0000: e1 ff 9f d2 ; movz x1, #0xffff
-0004: 01 02 a0 f2 ; movk x1, #0x10, lsl #16
-0008: 1f 00 01 eb ; cmp x0, x1
-000c: 68 01 00 54 ; b.hi ret0
-0010: 01 ba 9f d2 ; movz x1, #0xfdd0
-0014: 01 00 01 cb ; sub x1, x0, x1
-0018: 3f 7c 00 f1 ; cmp x1, #0x1f
-001c: a9 00 00 54 ; b.ls ret1
-0020: c1 ff 9f d2 ; movz x1, #0xfffe
-0024: 02 00 01 8a ; and x2, x0, x1
-0028: 5f 00 01 eb ; cmp x2, x1
-002c: 61 00 00 54 ; b.ne ret0
-0030: 20 00 80 d2 ; ret1: mov x0, #1
-0034: c0 03 5f d6 ; ret
-0038: 00 00 80 d2 ; ret0: mov x0, #0
-003c: c0 03 5f d6 ; ret
+0000: e1 ff 9f d2
+0004: 01 02 a0 f2
+0008: 1f 00 01 eb
+000c: 68 01 00 54
+0010: 01 ba 9f d2
+0014: 01 00 01 cb
+0018: 3f 7c 00 f1
+001c: a9 00 00 54
+0020: c1 ff 9f d2
+0024: 02 00 01 8a
+0028: 5f 00 01 eb
+002c: 61 00 00 54
+0030: 20 00 80 d2
+0034: c0 03 5f d6
+0038: 00 00 80 d2
+003c: c0 03 5f d6

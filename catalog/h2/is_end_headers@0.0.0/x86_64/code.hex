@@ -1,17 +1,17 @@
 ; h2/is_end_headers (linux-x86_64, zerolang-leaf-v1)
 ; rdi = hdr, rsi = len -> rax = 1 if len >= 9 and hdr[3] in {1, 5, 9} and (hdr[4] & 0x04), else 0
-0000: 48 83 fe 09 ; cmp rsi, 9
-0004: 72 1e       ; jb ret0 (0024)
-0006: 0f b6 47 03 ; movzx eax, byte ptr [rdi + 3]
-000a: 83 f8 01    ; cmp eax, 1
-000d: 74 0a       ; je chk_flag (0019)
-000f: 83 f8 05    ; cmp eax, 5
-0012: 74 05       ; je chk_flag (0019)
-0014: 83 f8 09    ; cmp eax, 9
-0017: 75 0b       ; jne ret0 (0024)
-0019: 0f b6 47 04 ; chk_flag: movzx eax, byte ptr [rdi + 4]
-001d: c1 e8 02    ; shr eax, 2
-0020: 83 e0 01    ; and eax, 1
-0023: c3          ; ret
-0024: 31 c0       ; ret0: xor eax, eax
-0026: c3          ; ret
+0000: 48 83 fe 09
+0004: 72 1e
+0006: 0f b6 47 03
+000a: 83 f8 01
+000d: 74 0a
+000f: 83 f8 05
+0012: 74 05
+0014: 83 f8 09
+0017: 75 0b
+0019: 0f b6 47 04
+001d: c1 e8 02
+0020: 83 e0 01
+0023: c3
+0024: 31 c0
+0026: c3

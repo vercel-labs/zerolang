@@ -11,4 +11,4 @@
 002c: 01                                                       ; 1 body
 002d: 0b                                                       ; body size (11)
 002e: 00                                                       ; 0 locals
-002f: 20 00 41 f4 03 6b 41 3b 4d 0b                            ; (code - 500) <=u 59; end
+002f: 20 00 41 f4 03 6b 41 3b 4d 0b

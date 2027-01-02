@@ -175,9 +175,9 @@
       "files": {
         "intent.md": "sha256:cdff0537f544ad2de89209406566798ff6315e910f5868fe75f1eb998b27f673",
         "tests/public.json": "sha256:46632c8a8b1b4bb679b1566f93ea7b60f5b3f1a0a853c13ffe07beecedd14e05",
-        "x86_64/code.hex": "sha256:7ed2e35886e0df4179442f16f5c17b6c56184f2f5cbb7654b25bef3737e48cc6"
+        "x86_64/code.hex": "sha256:907eab5d9dc20e61a4f2320b41ab60aced33cbd5db3b81907040d62f60396790"
       },
-      "bundle_digest": "sha256:6103ffa17e8cbaaac83d9639cafe86e0813809e4bc9f8c3f5682ba5f7ceb0e02",
+      "bundle_digest": "sha256:f60d0cbc63a2d61e11da0b5deeaf3c1ced00c9c5ce559e5f1bf35d4d96213dd9",
       "tests_digest": "sha256:020c26436c6b4365373489068da3b1272cdcd1a3b9cb865c28968e4f2d4b6162"
     },
     "arm64": {
@@ -364,11 +364,11 @@
         "code_bytes": 584
       },
       "files": {
-        "arm64/code.hex": "sha256:72c2c51c14c3636aa069cd8d0259cd244ac02679e87ec3a54358327dbc405e83",
+        "arm64/code.hex": "sha256:9d7dfd0d288425d82d4ee6e6da5d864d495c16abab5983fc6e3761174f214faa",
         "intent.md": "sha256:cdff0537f544ad2de89209406566798ff6315e910f5868fe75f1eb998b27f673",
         "tests/public.json": "sha256:46632c8a8b1b4bb679b1566f93ea7b60f5b3f1a0a853c13ffe07beecedd14e05"
       },
-      "bundle_digest": "sha256:8fd319b3b26d00bde64eb2d2ba625c1130b7a31ef10533df9c037e005413986d",
+      "bundle_digest": "sha256:d51121e6ee9a3a26224f4caff19e752a35bf506115e88ba692cf9b69e42270ad",
       "tests_digest": "sha256:020c26436c6b4365373489068da3b1272cdcd1a3b9cb865c28968e4f2d4b6162"
     },
     "wasm32": {
@@ -437,12 +437,12 @@
       },
       "files": {
         "intent.md": "sha256:cdff0537f544ad2de89209406566798ff6315e910f5868fe75f1eb998b27f673",
-        "wasm32/code.hex": "sha256:48663fd6c73fe685c67b0b95e18ba4f49b7f4612d3a643a1081fdf00e0ac2cfe",
+        "wasm32/code.hex": "sha256:63b5f3aa32679e49daafe1d12fdc8c603610d7825caa722dacb92f189f8d3222",
         "wasm32/proof.json": "sha256:80789d8a889af7793abbb84484accc3db86e572539558b43d93f29d54d76784e",
         "wasm32/spec.json": "sha256:4fbc8c2af8a1c4b1faa5ee733356a8bdc4947e43ed21c86bcea46cb3423a7e3e",
         "wasm32/tests/public.json": "sha256:c91999380718dcb5d9a3959d57d1729e81b90fbc7a40f9bd253d6c3f18b33a20"
       },
-      "bundle_digest": "sha256:1a62f4127b56b1e93ce2082c257e03a13e8ce4998ada575f1bf8a595b26c01a1",
+      "bundle_digest": "sha256:a046d1f039c92072fa55379459ea5c0e8ae8808e37a5cfd2fb8d058ce2b2d451",
       "tests_digest": "sha256:ee039d639a865fa430a41ac3a4c3fcbf18fd7a59ec4ee79db6d171ea5501db63",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint gids/forms/subtable in 64KiB): frame_outside(gids, 0, okB ? count*4 : 0), OOB/invalid-header -> -1, substituted == -1 or <= count, count == 0 -> 0, exact Format-1 SingleSubst + Coverage-1 witness (GID 10 + delta 5 -> GID 15, substituted=1), and outer/coverage loop termination; Format-2 subtables, Coverage-2 ranges, and multi-glyph runs are additionally verified by the concrete test suite."
     }

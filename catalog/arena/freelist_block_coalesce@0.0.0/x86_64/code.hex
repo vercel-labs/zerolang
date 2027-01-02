@@ -1,20 +1,20 @@
-0000: 48 8b 07             ; mov rax, [rdi]        ; left
-0003: 48 8b 4f 08          ; mov rcx, [rdi+8]      ; right
-0007: 48 85 c0             ; test rax, rax
-000a: 74 21                ; jz zero (-> 002d)
-000c: 48 85 c9             ; test rcx, rcx
-000f: 74 1c                ; jz zero (-> 002d)
-0011: 48 89 c2             ; mov rdx, rax
-0014: 48 09 ca             ; or rdx, rcx
-0017: 48 83 e2 01          ; and rdx, 1
-001b: 75 10                ; jnz zero (-> 002d)
-001d: 48 01 c8             ; add rax, rcx          ; sum = left + right
-0020: 72 0f                ; jb ovf (-> 0031)
-0022: 48 89 07             ; mov [rdi], rax
-0025: 31 d2                ; xor edx, edx
-0027: 48 89 57 08          ; mov [rdi+8], rdx
-002b: eb 0b                ; jmp done (-> 0038)
-002d: 31 c0                ; zero: xor eax, eax
-002f: eb 07                ; jmp done (-> 0038)
-0031: 48 c7 c0 ff ff ff ff ; ovf: mov rax, -1
-0038: c3                   ; done: ret
+0000: 48 8b 07
+0003: 48 8b 4f 08
+0007: 48 85 c0
+000a: 74 21
+000c: 48 85 c9
+000f: 74 1c
+0011: 48 89 c2
+0014: 48 09 ca
+0017: 48 83 e2 01
+001b: 75 10
+001d: 48 01 c8
+0020: 72 0f
+0022: 48 89 07
+0025: 31 d2
+0027: 48 89 57 08
+002b: eb 0b
+002d: 31 c0
+002f: eb 07
+0031: 48 c7 c0 ff ff ff ff
+0038: c3

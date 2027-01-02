@@ -1,26 +1,26 @@
 ; tls/handshake_hdr_write (linux-x86_64, zerolang-leaf-v1)
 ; rdi=ht, rsi=body_len, rdx=out, rcx=out_len -> rax = 4 on success, -1 on error
-0000: 48 83 f9 04             ; cmp rcx, 4
-0004: 72 39                   ; jb fail
-0006: 48 83 ff 18             ; cmp rdi, 24
-000a: 77 33                   ; ja fail
-000c: 89 f9                   ; mov ecx, edi
-000e: b8 16 f9 11 01          ; mov eax, 0x0111f916
-0013: d3 e8                   ; shr eax, cl
-0015: a8 01                   ; test al, 1
-0017: 74 26                   ; jz fail
-0019: 48 81 fe ff ff ff 00    ; cmp rsi, 0xffffff
-0020: 77 1d                   ; ja fail
-0022: 40 88 3a                ; mov byte ptr [rdx], dil
-0025: 89 f0                   ; mov eax, esi
-0027: c1 e8 10                ; shr eax, 16
-002a: 88 42 01                ; mov byte ptr [rdx + 1], al
-002d: 89 f0                   ; mov eax, esi
-002f: c1 e8 08                ; shr eax, 8
-0032: 88 42 02                ; mov byte ptr [rdx + 2], al
-0035: 40 88 72 03             ; mov byte ptr [rdx + 3], sil
-0039: b8 04 00 00 00          ; mov eax, 4
-003e: c3                      ; ret
-003f: 31 c0                   ; fail: xor eax, eax
-0041: 48 ff c8                ; dec rax
-0044: c3                      ; ret
+0000: 48 83 f9 04
+0004: 72 39
+0006: 48 83 ff 18
+000a: 77 33
+000c: 89 f9
+000e: b8 16 f9 11 01
+0013: d3 e8
+0015: a8 01
+0017: 74 26
+0019: 48 81 fe ff ff ff 00
+0020: 77 1d
+0022: 40 88 3a
+0025: 89 f0
+0027: c1 e8 10
+002a: 88 42 01
+002d: 89 f0
+002f: c1 e8 08
+0032: 88 42 02
+0035: 40 88 72 03
+0039: b8 04 00 00 00
+003e: c3
+003f: 31 c0
+0041: 48 ff c8
+0044: c3

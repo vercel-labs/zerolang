@@ -1,72 +1,72 @@
-0000: c2 08 00 b4 ; cbz  x2, ret_zero            ; -> 0x118
-0004: 5f 04 40 f1 ; cmp  x2, #4096
-0008: 88 08 00 54 ; b.hi ret_zero                ; -> 0x118
-000c: e6 03 02 aa ; mov  x6, x2 ; save n_samples
-0010: 00 00 40 bd ; ldr  s0, [x0] ; phase
-0014: 01 04 40 bd ; ldr  s1, [x0, #4] ; freq_norm
-0018: 02 08 40 bd ; ldr  s2, [x0, #8] ; pitch_decay
-001c: 03 0c 40 bd ; ldr  s3, [x0, #12] ; body_env
-0020: 04 10 40 bd ; ldr  s4, [x0, #16] ; body_decay
-0024: 05 14 40 bd ; ldr  s5, [x0, #20] ; click_env
-0028: 03 18 40 b9 ; ldr  w3, [x0, #24] ; rng_state
-002c: 06 1c 40 bd ; ldr  s6, [x0, #28] ; gain
-0030: 11 10 2e 1e ; fmov s17, #1.0
-0034: 12 10 2c 1e ; fmov s18, #0.5
-0038: 13 10 22 1e ; fmov s19, #4.0
-003c: 04 00 80 52 ; movz w4, #0 ; 1/32768 = 0x38000000
-0040: 04 00 a7 72 ; movk w4, #0x3800, lsl #16
-0044: 94 00 27 1e ; fmov s20, w4 ; 1/32768
-0048: a4 99 99 52 ; movz w4, #0xcccd ; 0.4f = 0x3ecccccd (patched)
-004c: 84 d9 a7 72 ; movk w4, #0x3ecc, lsl #16
-0050: 95 00 27 1e ; fmov s21, w4 ; 0.4f
-0054: e4 a3 90 52 ; movz w4, #0x851f ; 0.92f = 0x3f6b851f (patched)
-0058: 64 ed a7 72 ; movk w4, #0x3f6b, lsl #16
-005c: 96 00 27 1e ; fmov s22, w4 ; 0.92f
-0060: e4 4d 82 52 ; movz w4, #0x126f ; 0.001f = 0x3a83126f (patched)
-0064: 64 50 a7 72 ; movk w4, #0x3a83, lsl #16
-0068: 97 00 27 1e ; fmov s23, w4 ; 0.001f
-006c: 82 04 00 b4 ; sloop: cbz x2, done_synth    ; -> 0x0fc
-0070: 07 28 32 1e ; fadd s7, s0, s18 ; wrap phase in [-0.5, 0.5]
-0074: e4 00 38 9e ; fcvtzs x4, s7
-0078: 90 00 22 9e ; scvtf s16, x4
-007c: e0 20 30 1e ; fcmp s7, s16
-0080: 4a 00 00 54 ; b.ge ph_ok                   ; -> 0x088
-0084: 10 3a 31 1e ; fsub s16, s16, s17
-0088: 00 38 30 1e ; ph_ok: fsub s0, s0, s16 ; phase wrapped
-008c: 07 28 20 1e ; fadd s7, s0, s0 ; t in [-1, 1]
-0090: f0 c0 20 1e ; fabs s16, s7
-0094: 30 3a 30 1e ; fsub s16, s17, s16
-0098: e7 08 30 1e ; fmul s7, s7, s16
-009c: e7 08 33 1e ; fmul s7, s7, s19 ; psin(phase)
-00a0: f8 08 23 1e ; fmul s24, s7, s3 ; body = psin * body_env in s24
-00a4: 63 34 03 4a ; eor  w3, w3, w3, lsl #13 ; xorshift32
-00a8: 63 44 43 4a ; eor  w3, w3, w3, lsr #17
-00ac: 63 14 03 4a ; eor  w3, w3, w3, lsl #5
-00b0: 64 3c 00 12 ; and  w4, w3, #0xffff
-00b4: 87 00 23 1e ; ucvtf s7, w4
-00b8: e7 08 34 1e ; fmul s7, s7, s20
-00bc: e7 38 31 1e ; fsub s7, s7, s17 ; wn in [-1, 1)
-00c0: e7 08 25 1e ; fmul s7, s7, s5 ; * click_env
-00c4: e7 08 35 1e ; fmul s7, s7, s21 ; * 0.4
-00c8: e7 28 38 1e ; fadd s7, s7, s24 ; body + click
-00cc: e7 08 26 1e ; fmul s7, s7, s6 ; * gain
-00d0: 30 00 40 bd ; ldr  s16, [x1]
-00d4: 10 2a 27 1e ; fadd s16, s16, s7 ; additive mix
-00d8: 30 00 00 bd ; str  s16, [x1]
-00dc: 21 10 00 91 ; add  x1, x1, #4
-00e0: 00 28 21 1e ; fadd s0, s0, s1 ; phase += freq_norm
-00e4: 21 08 22 1e ; fmul s1, s1, s2 ; freq_norm *= pitch_decay
-00e8: 21 48 37 1e ; fmax s1, s1, s23 ; >= 0.001
-00ec: 63 08 24 1e ; fmul s3, s3, s4 ; body_env *= body_decay
-00f0: a5 08 36 1e ; fmul s5, s5, s22 ; click_env *= 0.92
-00f4: 42 04 00 d1 ; sub  x2, x2, #1
-00f8: dd ff ff 17 ; b    sloop                   ; -> 0x06c
-00fc: 00 00 00 bd ; done_synth: str s0, [x0]
-0100: 01 04 00 bd ; str  s1, [x0, #4]
-0104: 03 0c 00 bd ; str  s3, [x0, #12]
-0108: 05 14 00 bd ; str  s5, [x0, #20]
-010c: 03 18 00 b9 ; str  w3, [x0, #24]
-0110: e0 03 06 aa ; mov  x0, x6
-0114: c0 03 5f d6 ; ret
-0118: 00 00 80 d2 ; ret_zero: movz x0, #0
-011c: c0 03 5f d6 ; ret
+0000: c2 08 00 b4
+0004: 5f 04 40 f1
+0008: 88 08 00 54
+000c: e6 03 02 aa
+0010: 00 00 40 bd
+0014: 01 04 40 bd
+0018: 02 08 40 bd
+001c: 03 0c 40 bd
+0020: 04 10 40 bd
+0024: 05 14 40 bd
+0028: 03 18 40 b9
+002c: 06 1c 40 bd
+0030: 11 10 2e 1e
+0034: 12 10 2c 1e
+0038: 13 10 22 1e
+003c: 04 00 80 52
+0040: 04 00 a7 72
+0044: 94 00 27 1e
+0048: a4 99 99 52
+004c: 84 d9 a7 72
+0050: 95 00 27 1e
+0054: e4 a3 90 52
+0058: 64 ed a7 72
+005c: 96 00 27 1e
+0060: e4 4d 82 52
+0064: 64 50 a7 72
+0068: 97 00 27 1e
+006c: 82 04 00 b4
+0070: 07 28 32 1e
+0074: e4 00 38 9e
+0078: 90 00 22 9e
+007c: e0 20 30 1e
+0080: 4a 00 00 54
+0084: 10 3a 31 1e
+0088: 00 38 30 1e
+008c: 07 28 20 1e
+0090: f0 c0 20 1e
+0094: 30 3a 30 1e
+0098: e7 08 30 1e
+009c: e7 08 33 1e
+00a0: f8 08 23 1e
+00a4: 63 34 03 4a
+00a8: 63 44 43 4a
+00ac: 63 14 03 4a
+00b0: 64 3c 00 12
+00b4: 87 00 23 1e
+00b8: e7 08 34 1e
+00bc: e7 38 31 1e
+00c0: e7 08 25 1e
+00c4: e7 08 35 1e
+00c8: e7 28 38 1e
+00cc: e7 08 26 1e
+00d0: 30 00 40 bd
+00d4: 10 2a 27 1e
+00d8: 30 00 00 bd
+00dc: 21 10 00 91
+00e0: 00 28 21 1e
+00e4: 21 08 22 1e
+00e8: 21 48 37 1e
+00ec: 63 08 24 1e
+00f0: a5 08 36 1e
+00f4: 42 04 00 d1
+00f8: dd ff ff 17
+00fc: 00 00 00 bd
+0100: 01 04 00 bd
+0104: 03 0c 00 bd
+0108: 05 14 00 bd
+010c: 03 18 00 b9
+0110: e0 03 06 aa
+0114: c0 03 5f d6
+0118: 00 00 80 d2
+011c: c0 03 5f d6

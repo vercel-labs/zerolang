@@ -1,33 +1,33 @@
 ; regex/literal_prefix_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = pat, rsi = len -> rax = leading literal prefix length (0..len)
-0000: 31 c0          ; xor eax, eax
-0002: 48 39 f0       ; loop: cmp rax, rsi
-0005: 73 47          ; jae done
-0007: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
-000b: 83 f9 24       ; cmp ecx, 0x24
-000e: 74 3e          ; je done
-0010: 8d 51 d8       ; lea edx, [rcx - 0x28]
-0013: 83 fa 03       ; cmp edx, 3
-0016: 76 1f          ; jbe meta
-0018: 83 f9 2e       ; cmp ecx, 0x2e
-001b: 74 31          ; je done
-001d: 83 f9 3f       ; cmp ecx, 0x3f
-0020: 74 15          ; je meta
-0022: 8d 51 a5       ; lea edx, [rcx - 0x5b]
-0025: 83 fa 03       ; cmp edx, 3
-0028: 76 24          ; jbe done
-002a: 8d 51 85       ; lea edx, [rcx - 0x7b]
-002d: 83 fa 02       ; cmp edx, 2
-0030: 76 05          ; jbe meta
-0032: 48 ff c0       ; inc rax
-0035: eb cb          ; jmp loop
-0037: 48 85 c0       ; meta: test rax, rax
-003a: 74 12          ; jz done
-003c: 83 f9 2a       ; cmp ecx, 0x2a
-003f: 74 0a          ; je dec_ret
-0041: 83 f9 3f       ; cmp ecx, 0x3f
-0044: 74 05          ; je dec_ret
-0046: 83 f9 7b       ; cmp ecx, 0x7b
-0049: 75 03          ; jne done
-004b: 48 ff c8       ; dec_ret: dec rax
-004e: c3             ; done: ret
+0000: 31 c0
+0002: 48 39 f0
+0005: 73 47
+0007: 0f b6 0c 07
+000b: 83 f9 24
+000e: 74 3e
+0010: 8d 51 d8
+0013: 83 fa 03
+0016: 76 1f
+0018: 83 f9 2e
+001b: 74 31
+001d: 83 f9 3f
+0020: 74 15
+0022: 8d 51 a5
+0025: 83 fa 03
+0028: 76 24
+002a: 8d 51 85
+002d: 83 fa 02
+0030: 76 05
+0032: 48 ff c0
+0035: eb cb
+0037: 48 85 c0
+003a: 74 12
+003c: 83 f9 2a
+003f: 74 0a
+0041: 83 f9 3f
+0044: 74 05
+0046: 83 f9 7b
+0049: 75 03
+004b: 48 ff c8
+004e: c3

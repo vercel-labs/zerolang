@@ -1,30 +1,30 @@
 ; tar/octal_format (linux-x86_64, zerolang-leaf-v1)
 ; rdi=val, rsi=out, rdx=out_len, rcx=width -> rax=width on success, or -1 (without modifying out)
-0000: 48 83 f9 02       ; cmp rcx, 2
-0004: 72 48             ; jb fail
-0006: 48 83 f9 0c       ; cmp rcx, 12
-000a: 77 42             ; ja fail
-000c: 48 39 d1          ; cmp rcx, rdx
-000f: 77 3d             ; ja fail
-0011: 49 89 ca          ; mov r10, rcx
-0014: 4c 8d 41 ff       ; lea r8, [rcx - 1]
-0018: 4b 8d 0c 40       ; lea rcx, [r8 + r8*2]
-001c: 48 89 f8          ; mov rax, rdi
-001f: 48 d3 e8          ; shr rax, cl
-0022: 48 85 c0          ; test rax, rax
-0025: 75 27             ; jnz fail
-0027: 42 c6 04 06 00    ; mov byte ptr [rsi + r8], 0
-002c: 48 89 f8          ; mov rax, rdi
-002f: 49 ff c8          ; loop: dec r8
-0032: 41 89 c1          ; mov r9d, eax
-0035: 41 83 e1 07       ; and r9d, 7
-0039: 41 83 c1 30       ; add r9d, 0x30
-003d: 46 88 0c 06       ; mov byte ptr [rsi + r8], r9b
-0041: 48 c1 e8 03       ; shr rax, 3
-0045: 4d 85 c0          ; test r8, r8
-0048: 75 e5             ; jnz loop
-004a: 4c 89 d0          ; mov rax, r10
-004d: c3                ; ret
-004e: 31 c0             ; fail: xor eax, eax
-0050: 48 ff c8          ; dec rax
-0053: c3                ; ret
+0000: 48 83 f9 02
+0004: 72 48
+0006: 48 83 f9 0c
+000a: 77 42
+000c: 48 39 d1
+000f: 77 3d
+0011: 49 89 ca
+0014: 4c 8d 41 ff
+0018: 4b 8d 0c 40
+001c: 48 89 f8
+001f: 48 d3 e8
+0022: 48 85 c0
+0025: 75 27
+0027: 42 c6 04 06 00
+002c: 48 89 f8
+002f: 49 ff c8
+0032: 41 89 c1
+0035: 41 83 e1 07
+0039: 41 83 c1 30
+003d: 46 88 0c 06
+0041: 48 c1 e8 03
+0045: 4d 85 c0
+0048: 75 e5
+004a: 4c 89 d0
+004d: c3
+004e: 31 c0
+0050: 48 ff c8
+0053: c3

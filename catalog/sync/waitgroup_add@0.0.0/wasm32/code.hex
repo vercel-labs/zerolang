@@ -14,15 +14,15 @@
 003b: 01                                                                      ; 1 function body
 003c: 8d 01                                                                   ; body size
 003e: 01 01 7e                                                                ; 1 local: c (local 3: i64)
-0041: 20 00 41 f8 ff 03 4b 04 40 41 ff ff ff ff 07 0f 0b                      ; if cnt > 65528 return 0x7fffffff
-0052: 20 01 41 fe ff ff ff 07 4b 04 40 41 ff ff ff ff 07 0f 0b                ; if delta > 0x7ffffffe return 0x7fffffff
-0065: 20 00 29 03 00 22 03 42 fe ff ff ff 07 56 04 40 41 ff ff ff ff 07 0f 0b ; c=cnt[0]; if c>0x7ffffffe return 0x7fffffff
-007d: 20 02 04 40                                                             ; if is_done != 0
-0081: 20 03 20 01 ad 54 04 40 41 ff ff ff ff 07 0f 0b                         ; if c <u delta return 0x7fffffff
-0091: 20 00 20 03 20 01 ad 7d 22 03 37 03 00                                  ; c = c - delta; cnt[0] = c
-009e: 20 03 a7 0f                                                             ; return i32.wrap(c)
-00a2: 0b                                                                      ; end if
-00a3: 20 01 ad 42 fe ff ff ff 07 20 03 7d 56 04 40 41 ff ff ff ff 07 0f 0b    ; if delta >u (0x7ffffffe - c) return 0x7fffffff
-00ba: 20 00 20 03 20 01 ad 7c 22 03 37 03 00                                  ; c = c + delta; cnt[0] = c
-00c7: 20 03 a7                                                                ; i32.wrap(c)
-00ca: 0b                                                                      ; end func
+0041: 20 00 41 f8 ff 03 4b 04 40 41 ff ff ff ff 07 0f 0b
+0052: 20 01 41 fe ff ff ff 07 4b 04 40 41 ff ff ff ff 07 0f 0b
+0065: 20 00 29 03 00 22 03 42 fe ff ff ff 07 56 04 40 41 ff ff ff ff 07 0f 0b
+007d: 20 02 04 40
+0081: 20 03 20 01 ad 54 04 40 41 ff ff ff ff 07 0f 0b
+0091: 20 00 20 03 20 01 ad 7d 22 03 37 03 00
+009e: 20 03 a7 0f
+00a2: 0b
+00a3: 20 01 ad 42 fe ff ff ff 07 20 03 7d 56 04 40 41 ff ff ff ff 07 0f 0b
+00ba: 20 00 20 03 20 01 ad 7c 22 03 37 03 00
+00c7: 20 03 a7
+00ca: 0b

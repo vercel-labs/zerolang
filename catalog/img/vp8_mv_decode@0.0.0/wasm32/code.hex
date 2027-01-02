@@ -15,11 +15,11 @@
 0040: 8f 07                                                                                                             ; body 0
 0042: 01 12 7f                                                                                                          ; 18 i32 locals (5..21 + 22=addr)
 ; Bounds guards:
-0045: 20 01 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                                                                         ; in_len <= 1 MiB
-0053: 20 00 41 80 80 80 08 20 01 6b 4b 04 40 41 7f 0f 0b                                                                ; in_buf <= 16M - in_len
-0064: 20 02 41 f0 ff ff 07 4b 04 40 41 7f 0f 0b                                                                         ; state_io <= 16M - 16
-0072: 20 03 41 da ff ff 07 4b 04 40 41 7f 0f 0b                                                                         ; mv_probs <= 16M - 38
-0080: 20 04 41 fc ff ff 07 4b 04 40 41 7f 0f 0b                                                                         ; out_mv <= 16M - 4
+0045: 20 01 41 80 80 c0 00 4b 04 40 41 7f 0f 0b
+0053: 20 00 41 80 80 80 08 20 01 6b 4b 04 40 41 7f 0f 0b
+0064: 20 02 41 f0 ff ff 07 4b 04 40 41 7f 0f 0b
+0072: 20 03 41 da ff ff 07 4b 04 40 41 7f 0f 0b
+0080: 20 04 41 fc ff ff 07 4b 04 40 41 7f 0f 0b
 ; Check all 38 probs nonzero (with explicit addr <= 16M-1 guard):
 008e: 41 00 21 0e 02 40 03 40 20 0e 41 26 4f 0d 01 20 03 20 0e 6a 22 16 41 ff ff ff 07 4b 04 40 41 7f 0f 0b 20 16 2d 00 00 45 04 40 41 7f 0f 0b 20 0e 41 01 6a 21 0e 0c 00 0b 0b
 ; Load state_io:

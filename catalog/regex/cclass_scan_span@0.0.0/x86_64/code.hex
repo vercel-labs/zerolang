@@ -1,16 +1,16 @@
 ; regex/cclass_scan_span (linux-x86_64, zerolang-leaf-v1)
 ; rdi = bitmap (32 bytes), rsi = text (span rdx), rdx = len -> rax = leading span matching bitmap
-0000: 31 c0             ; xor eax, eax
-0002: 48 39 d0          ; loop: cmp rax, rdx
-0005: 73 21             ; jae done
-0007: 0f b6 0c 06       ; movzx ecx, byte ptr [rsi + rax]
-000b: 41 89 c8          ; mov r8d, ecx
-000e: 41 c1 e8 03       ; shr r8d, 3
-0012: 46 0f b6 0c 07    ; movzx r9d, byte ptr [rdi + r8]
-0017: 83 e1 07          ; and ecx, 7
-001a: 41 d3 e9          ; shr r9d, cl
-001d: 41 f6 c1 01       ; test r9b, 1
-0021: 74 05             ; jz done
-0023: 48 ff c0          ; inc rax
-0026: eb da             ; jmp loop
-0028: c3                ; done: ret
+0000: 31 c0
+0002: 48 39 d0
+0005: 73 21
+0007: 0f b6 0c 06
+000b: 41 89 c8
+000e: 41 c1 e8 03
+0012: 46 0f b6 0c 07
+0017: 83 e1 07
+001a: 41 d3 e9
+001d: 41 f6 c1 01
+0021: 74 05
+0023: 48 ff c0
+0026: eb da
+0028: c3

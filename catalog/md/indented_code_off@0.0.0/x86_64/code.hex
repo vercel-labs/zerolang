@@ -1,23 +1,23 @@
 ; md/indented_code_off (linux-x86_64, zerolang-leaf-v1)
 ; rdi = line, rsi = len -> rax = byte offset where column >= 4 is reached (1..4), or -1
-0000: 31 c9       ; xor ecx, ecx
-0002: 31 d2       ; xor edx, edx
-0004: 48 39 f1    ; loop: cmp rcx, rsi
-0007: 73 22       ; jae fail
-0009: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
-000d: 3c 20       ; cmp al, 0x20
-000f: 75 04       ; jne chk_tab
-0011: ff c2       ; inc edx
-0013: eb 0a       ; jmp step
-0015: 3c 09       ; chk_tab: cmp al, 0x09
-0017: 75 12       ; jne fail
-0019: 83 e2 fc    ; and edx, -4
-001c: 83 c2 04    ; add edx, 4
-001f: 48 ff c1    ; step: inc rcx
-0022: 83 fa 04    ; cmp edx, 4
-0025: 72 dd       ; jb loop
-0027: 48 89 c8    ; mov rax, rcx
-002a: c3          ; ret
-002b: 31 c0       ; fail: xor eax, eax
-002d: 48 ff c8    ; dec rax
-0030: c3          ; ret
+0000: 31 c9
+0002: 31 d2
+0004: 48 39 f1
+0007: 73 22
+0009: 0f b6 04 0f
+000d: 3c 20
+000f: 75 04
+0011: ff c2
+0013: eb 0a
+0015: 3c 09
+0017: 75 12
+0019: 83 e2 fc
+001c: 83 c2 04
+001f: 48 ff c1
+0022: 83 fa 04
+0025: 72 dd
+0027: 48 89 c8
+002a: c3
+002b: 31 c0
+002d: 48 ff c8
+0030: c3

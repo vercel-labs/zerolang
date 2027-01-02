@@ -1,42 +1,42 @@
 ; tls/aead_nonce_xor (linux-x86_64, zerolang-leaf-v1)
 ; rdi=iv, rsi=len, rdx=seq (u64), rcx=out -> rax = 12 on success, -1 if len < 12
-0000: 48 83 fe 0c    ; cmp rsi, 12
-0004: 72 6d          ; jb fail
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 89 01          ; mov dword ptr [rcx], eax
-000a: 48 89 d0       ; mov rax, rdx
-000d: 48 c1 e8 38    ; shr rax, 56
-0011: 32 47 04       ; xor al, byte ptr [rdi + 4]
-0014: 88 41 04       ; mov byte ptr [rcx + 4], al
-0017: 48 89 d0       ; mov rax, rdx
-001a: 48 c1 e8 30    ; shr rax, 48
-001e: 32 47 05       ; xor al, byte ptr [rdi + 5]
-0021: 88 41 05       ; mov byte ptr [rcx + 5], al
-0024: 48 89 d0       ; mov rax, rdx
-0027: 48 c1 e8 28    ; shr rax, 40
-002b: 32 47 06       ; xor al, byte ptr [rdi + 6]
-002e: 88 41 06       ; mov byte ptr [rcx + 6], al
-0031: 48 89 d0       ; mov rax, rdx
-0034: 48 c1 e8 20    ; shr rax, 32
-0038: 32 47 07       ; xor al, byte ptr [rdi + 7]
-003b: 88 41 07       ; mov byte ptr [rcx + 7], al
-003e: 48 89 d0       ; mov rax, rdx
-0041: 48 c1 e8 18    ; shr rax, 24
-0045: 32 47 08       ; xor al, byte ptr [rdi + 8]
-0048: 88 41 08       ; mov byte ptr [rcx + 8], al
-004b: 48 89 d0       ; mov rax, rdx
-004e: 48 c1 e8 10    ; shr rax, 16
-0052: 32 47 09       ; xor al, byte ptr [rdi + 9]
-0055: 88 41 09       ; mov byte ptr [rcx + 9], al
-0058: 48 89 d0       ; mov rax, rdx
-005b: 48 c1 e8 08    ; shr rax, 8
-005f: 32 47 0a       ; xor al, byte ptr [rdi + 10]
-0062: 88 41 0a       ; mov byte ptr [rcx + 10], al
-0065: 89 d0          ; mov eax, edx
-0067: 32 47 0b       ; xor al, byte ptr [rdi + 11]
-006a: 88 41 0b       ; mov byte ptr [rcx + 11], al
-006d: b8 0c 00 00 00 ; mov eax, 12
-0072: c3             ; ret
-0073: 31 c0          ; fail: xor eax, eax
-0075: 48 ff c8       ; dec rax
-0078: c3             ; ret
+0000: 48 83 fe 0c
+0004: 72 6d
+0006: 8b 07
+0008: 89 01
+000a: 48 89 d0
+000d: 48 c1 e8 38
+0011: 32 47 04
+0014: 88 41 04
+0017: 48 89 d0
+001a: 48 c1 e8 30
+001e: 32 47 05
+0021: 88 41 05
+0024: 48 89 d0
+0027: 48 c1 e8 28
+002b: 32 47 06
+002e: 88 41 06
+0031: 48 89 d0
+0034: 48 c1 e8 20
+0038: 32 47 07
+003b: 88 41 07
+003e: 48 89 d0
+0041: 48 c1 e8 18
+0045: 32 47 08
+0048: 88 41 08
+004b: 48 89 d0
+004e: 48 c1 e8 10
+0052: 32 47 09
+0055: 88 41 09
+0058: 48 89 d0
+005b: 48 c1 e8 08
+005f: 32 47 0a
+0062: 88 41 0a
+0065: 89 d0
+0067: 32 47 0b
+006a: 88 41 0b
+006d: b8 0c 00 00 00
+0072: c3
+0073: 31 c0
+0075: 48 ff c8
+0078: c3

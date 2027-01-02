@@ -1,114 +1,114 @@
-0000: 02 0e 00 b4 ; cbz  x2, ret_zero            ; -> 0x1c0
-0004: e3 0d 00 b4 ; cbz  x3, ret_zero            ; -> 0x1c0
-0008: 5f 00 20 f1 ; cmp  x2, #2048
-000c: a8 0d 00 54 ; b.hi ret_zero                ; -> 0x1c0
-0010: 7f 00 20 f1 ; cmp  x3, #2048
-0014: 68 0d 00 54 ; b.hi ret_zero                ; -> 0x1c0
-0018: 85 00 40 b9 ; ldr  w5, [x4] ; horizon_y
-001c: bf 00 03 eb ; cmp  x5, x3 ; horizon_y >= h?
-0020: 02 0d 00 54 ; b.hs ret_zero                ; -> 0x1c0
-0024: 10 04 00 4f ; movi v16.4s, #0 ; 0.0f
-0028: 11 10 2e 1e ; fmov s17, #1.0 ; 1.0f
-002c: 2b 02 26 1e ; fmov w11, s17 ; 0x3f800000 (1.0f bits for alpha)
-0030: 12 10 2c 1e ; fmov s18, #0.5 ; 0.5f
-0034: 13 10 22 1e ; fmov s19, #4.0 ; 4.0f
-0038: 54 00 23 9e ; ucvtf s20, x2 ; f32(w)
-003c: 95 3a 31 1e ; fsub s21, s20, s17 ; wm1 = w - 1
-0040: 66 00 05 cb ; sub  x6, x3, x5 ; water_rows = h - horizon_y
-0044: d6 00 23 9e ; ucvtf s22, x6 ; water_span = f32(h - horizon_y)
-0048: b7 00 23 9e ; ucvtf s23, x5 ; f32(horizon_y)
-004c: 06 00 80 d2 ; movz x6, #0 ; y = 0
-0050: df 00 03 eb ; yloop: cmp x6, x3
-0054: a2 0a 00 54 ; b.hs done_all                ; -> 0x1a8
-0058: df 00 05 eb ; cmp  x6, x5 ; y < horizon_y -> copy sky row
-005c: 42 01 00 54 ; b.hs water_row               ; -> 0x084
-0060: 07 00 80 d2 ; movz x7, #0 ; x = 0
-0064: ff 00 02 eb ; sloop: cmp x7, x2
-0068: c2 09 00 54 ; b.hs ynext                   ; -> 0x1a0
-006c: c8 7c 02 9b ; mul  x8, x6, x2 ; y * w
-0070: 08 01 07 8b ; add  x8, x8, x7 ; idx
-0074: 00 78 e8 3c ; ldr  q0, [x0, x8, lsl #4]
-0078: 20 78 a8 3c ; str  q0, [x1, x8, lsl #4]
-007c: e7 04 00 91 ; add  x7, x7, #1
-0080: f9 ff ff 17 ; b    sloop                   ; -> 0x064
-0084: c7 00 05 cb ; water_row: sub x7, x6, x5 ; y - horizon_y
-0088: e0 00 23 9e ; ucvtf s0, x7
-008c: 00 28 31 1e ; fadd s0, s0, s17 ; dy_w = (y - horizon_y) + 1.0
-0090: 01 18 36 1e ; fdiv s1, s0, s22 ; v_norm = dy_w / water_span
-0094: 22 3a 21 1e ; fsub s2, s17, s1 ; om = 1 - v_norm
-0098: 43 08 22 1e ; fmul s3, s2, s2
-009c: 63 08 23 1e ; fmul s3, s3, s3
-00a0: 63 08 22 1e ; fmul s3, s3, s2 ; om^5
-00a4: 82 1c 40 bd ; ldr  s2, [x4, #28] ; f0
-00a8: 24 3a 22 1e ; fsub s4, s17, s2
-00ac: 63 08 24 1e ; fmul s3, s3, s4
-00b0: 78 28 22 1e ; fadd s24, s3, s2 ; fres in s24
-00b4: 08 03 26 1e ; fmov w8, s24
-00b8: 18 0d 04 4e ; dup  v24.4s, w8 ; [fres, fres, fres, fres] (all 128 bits defined!)
-00bc: 83 04 c0 3d ; ldr  q3, [x4, #16] ; [atten_r, atten_g, atten_b, f0] (all 128 bits defined!)
-00c0: 78 dc 38 6e ; fmul v24.4s, v3.4s, v24.4s ; [atten_r*fres, atten_g*fres, atten_b*fres, ...] in q24!
-00c4: 82 04 40 bd ; ldr  s2, [x4, #4] ; ripple_amp
-00c8: 59 08 21 1e ; fmul s25, s2, s1 ; amp_y in s25
-00cc: 07 00 80 d2 ; movz x7, #0 ; x = 0
-00d0: ff 00 02 eb ; wloop: cmp x7, x2
-00d4: 62 06 00 54 ; b.hs ynext                   ; -> 0x1a0
-00d8: e2 00 23 9e ; ucvtf s2, x7 ; fx
-00dc: 83 08 40 bd ; ldr  s3, [x4, #8] ; ripple_freq
-00e0: 44 08 23 1e ; fmul s4, s2, s3
-00e4: 84 18 34 1e ; fdiv s4, s4, s20 ; fx*freq / w
-00e8: 48 33 93 52 ; movz w8, #0x999a ; 0.15f = 0x3e19999a
-00ec: 28 c3 a7 72 ; movk w8, #0x3e19, lsl #16
-00f0: 05 01 27 1e ; fmov s5, w8
-00f4: 05 08 25 1e ; fmul s5, s0, s5 ; dy_w * 0.15
-00f8: 84 28 25 1e ; fadd s4, s4, s5
-00fc: 85 0c 40 bd ; ldr  s5, [x4, #12] ; phase
-0100: 84 28 25 1e ; fadd s4, s4, s5 ; u_w
-0104: 85 28 32 1e ; fadd s5, s4, s18
-0108: a8 00 38 9e ; fcvtzs x8, s5
-010c: 03 01 22 9e ; scvtf s3, x8
-0110: a0 20 23 1e ; fcmp s5, s3
-0114: 4a 00 00 54 ; b.ge rw_ok                   ; -> 0x11c
-0118: 63 38 31 1e ; fsub s3, s3, s17
-011c: 84 38 23 1e ; rw_ok: fsub s4, s4, s3
-0120: 84 28 24 1e ; fadd s4, s4, s4 ; tu
-0124: 85 c0 20 1e ; fabs s5, s4
-0128: 25 3a 25 1e ; fsub s5, s17, s5
-012c: 84 08 25 1e ; fmul s4, s4, s5
-0130: 84 08 33 1e ; fmul s4, s4, s19 ; wave
-0134: 85 08 39 1e ; fmul s5, s4, s25 ; disp_x
-0138: 43 28 25 1e ; fadd s3, s2, s5 ; rx
-013c: 63 48 30 1e ; fmax s3, s3, s16
-0140: 63 58 35 1e ; fmin s3, s3, s21
-0144: 68 00 39 9e ; fcvtzu x8, s3 ; ix
-0148: 08 29 40 92 ; and  x8, x8, #0x7ff
-014c: 1f 01 02 eb ; cmp  x8, x2
-0150: 82 03 00 54 ; b.hs ret_zero                ; -> 0x1c0
-0154: a5 08 32 1e ; fmul s5, s5, s18 ; 0.5 * disp_x
-0158: e3 3a 20 1e ; fsub s3, s23, s0
-015c: 63 28 25 1e ; fadd s3, s3, s5 ; ry
-0160: 63 48 30 1e ; fmax s3, s3, s16
-0164: 63 58 37 1e ; fmin s3, s3, s23
-0168: 69 00 39 9e ; fcvtzu x9, s3 ; iy
-016c: 29 29 40 92 ; and  x9, x9, #0x7ff
-0170: 3f 01 03 eb ; cmp  x9, x3
-0174: 62 02 00 54 ; b.hs ret_zero                ; -> 0x1c0
-0178: 2a 7d 02 9b ; mul  x10, x9, x2
-017c: 4a 01 08 8b ; add  x10, x10, x8 ; src_idx
-0180: 02 78 ea 3c ; ldr  q2, [x0, x10, lsl #4] ; load reflected RGBA32F!
-0184: 42 dc 38 6e ; fmul v2.4s, v2.4s, v24.4s ; [out_r, out_g, out_b, ...]
-0188: 62 1d 1c 4e ; mov  v2.s[3], w11 ; alpha = 1.0f!
-018c: ca 7c 02 9b ; mul  x10, x6, x2
-0190: 4a 01 07 8b ; add  x10, x10, x7 ; dst_idx
-0194: 22 78 aa 3c ; str  q2, [x1, x10, lsl #4] ; store water pixel!
-0198: e7 04 00 91 ; add  x7, x7, #1
-019c: cd ff ff 17 ; b    wloop                   ; -> 0x0d0
-01a0: c6 04 00 91 ; ynext: add x6, x6, #1
-01a4: ab ff ff 17 ; b    yloop                   ; -> 0x050
-01a8: 60 00 05 cb ; done_all: sub x0, x3, x5
-01ac: 00 2c 40 92 ; and  x0, x0, #0xfff
-01b0: 1f 00 03 eb ; cmp  x0, x3
-01b4: 68 00 00 54 ; b.hi ret_zero                ; -> 0x1c0
-01b8: 00 7c 02 9b ; mul  x0, x0, x2 ; (h - horizon_y) * w
-01bc: c0 03 5f d6 ; ret
-01c0: 00 00 80 d2 ; ret_zero: movz x0, #0
-01c4: c0 03 5f d6 ; ret
+0000: 02 0e 00 b4
+0004: e3 0d 00 b4
+0008: 5f 00 20 f1
+000c: a8 0d 00 54
+0010: 7f 00 20 f1
+0014: 68 0d 00 54
+0018: 85 00 40 b9
+001c: bf 00 03 eb
+0020: 02 0d 00 54
+0024: 10 04 00 4f
+0028: 11 10 2e 1e
+002c: 2b 02 26 1e
+0030: 12 10 2c 1e
+0034: 13 10 22 1e
+0038: 54 00 23 9e
+003c: 95 3a 31 1e
+0040: 66 00 05 cb
+0044: d6 00 23 9e
+0048: b7 00 23 9e
+004c: 06 00 80 d2
+0050: df 00 03 eb
+0054: a2 0a 00 54
+0058: df 00 05 eb
+005c: 42 01 00 54
+0060: 07 00 80 d2
+0064: ff 00 02 eb
+0068: c2 09 00 54
+006c: c8 7c 02 9b
+0070: 08 01 07 8b
+0074: 00 78 e8 3c
+0078: 20 78 a8 3c
+007c: e7 04 00 91
+0080: f9 ff ff 17
+0084: c7 00 05 cb
+0088: e0 00 23 9e
+008c: 00 28 31 1e
+0090: 01 18 36 1e
+0094: 22 3a 21 1e
+0098: 43 08 22 1e
+009c: 63 08 23 1e
+00a0: 63 08 22 1e
+00a4: 82 1c 40 bd
+00a8: 24 3a 22 1e
+00ac: 63 08 24 1e
+00b0: 78 28 22 1e
+00b4: 08 03 26 1e
+00b8: 18 0d 04 4e
+00bc: 83 04 c0 3d
+00c0: 78 dc 38 6e
+00c4: 82 04 40 bd
+00c8: 59 08 21 1e
+00cc: 07 00 80 d2
+00d0: ff 00 02 eb
+00d4: 62 06 00 54
+00d8: e2 00 23 9e
+00dc: 83 08 40 bd
+00e0: 44 08 23 1e
+00e4: 84 18 34 1e
+00e8: 48 33 93 52
+00ec: 28 c3 a7 72
+00f0: 05 01 27 1e
+00f4: 05 08 25 1e
+00f8: 84 28 25 1e
+00fc: 85 0c 40 bd
+0100: 84 28 25 1e
+0104: 85 28 32 1e
+0108: a8 00 38 9e
+010c: 03 01 22 9e
+0110: a0 20 23 1e
+0114: 4a 00 00 54
+0118: 63 38 31 1e
+011c: 84 38 23 1e
+0120: 84 28 24 1e
+0124: 85 c0 20 1e
+0128: 25 3a 25 1e
+012c: 84 08 25 1e
+0130: 84 08 33 1e
+0134: 85 08 39 1e
+0138: 43 28 25 1e
+013c: 63 48 30 1e
+0140: 63 58 35 1e
+0144: 68 00 39 9e
+0148: 08 29 40 92
+014c: 1f 01 02 eb
+0150: 82 03 00 54
+0154: a5 08 32 1e
+0158: e3 3a 20 1e
+015c: 63 28 25 1e
+0160: 63 48 30 1e
+0164: 63 58 37 1e
+0168: 69 00 39 9e
+016c: 29 29 40 92
+0170: 3f 01 03 eb
+0174: 62 02 00 54
+0178: 2a 7d 02 9b
+017c: 4a 01 08 8b
+0180: 02 78 ea 3c
+0184: 42 dc 38 6e
+0188: 62 1d 1c 4e
+018c: ca 7c 02 9b
+0190: 4a 01 07 8b
+0194: 22 78 aa 3c
+0198: e7 04 00 91
+019c: cd ff ff 17
+01a0: c6 04 00 91
+01a4: ab ff ff 17
+01a8: 60 00 05 cb
+01ac: 00 2c 40 92
+01b0: 1f 00 03 eb
+01b4: 68 00 00 54
+01b8: 00 7c 02 9b
+01bc: c0 03 5f d6
+01c0: 00 00 80 d2
+01c4: c0 03 5f d6

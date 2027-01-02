@@ -1,106 +1,106 @@
 ; utf8/nth_char_off (linux-x86_64, zerolang-func-v2)
 ; rdi = buf, rsi = len, rdx = n -> rax = byte offset of n-th valid codepoint (0..len-1) or -1
 ; rcx=i, rax=cp_idx, r8d=c, r9d=st (0..7), r10=start_off, r11d=tmp
-0000: 31 c0                ; xor eax, eax
-0002: 31 c9                ; xor ecx, ecx
-0004: 45 31 c9             ; xor r9d, r9d
-0007: 45 31 d2             ; xor r10d, r10d
-000a: 48 39 f1             ; loop: cmp rcx, rsi
-000d: 0f 83 6b 01 00 00    ; jae fail
-0013: 44 0f b6 04 0f       ; movzx r8d, byte ptr [rdi + rcx]
-0018: 45 85 c9             ; test r9d, r9d
-001b: 0f 85 a2 00 00 00    ; jne cont_st
-0021: 49 89 ca             ; mov r10, rcx
-0024: 41 83 f8 7f          ; cmp r8d, 0x7f
-0028: 77 11                ; ja not_ascii
-002a: 48 39 d0             ; cmp rax, rdx
-002d: 75 04                ; jne asc_inc
-002f: 4c 89 d0             ; mov rax, r10
-0032: c3                   ; ret
-0033: 48 ff c0             ; asc_inc: inc rax
-0036: e9 3b 01 00 00       ; jmp next
-003b: 41 81 f8 c2 00 00 00 ; not_ascii: cmp r8d, 0xc2
-0042: 0f 82 36 01 00 00    ; jb fail
-0048: 41 81 f8 df 00 00 00 ; cmp r8d, 0xdf
-004f: 77 08                ; ja chk_e0
-0051: 41 b1 01             ; mov r9b, 1
-0054: e9 1d 01 00 00       ; jmp next
-0059: 41 81 f8 e0 00 00 00 ; chk_e0: cmp r8d, 0xe0
-0060: 75 08                ; jne chk_ed
-0062: 41 b1 03             ; mov r9b, 3
-0065: e9 0c 01 00 00       ; jmp next
-006a: 41 81 f8 ed 00 00 00 ; chk_ed: cmp r8d, 0xed
-0071: 75 08                ; jne chk_ef
-0073: 41 b1 04             ; mov r9b, 4
-0076: e9 fb 00 00 00       ; jmp next
-007b: 41 81 f8 ef 00 00 00 ; chk_ef: cmp r8d, 0xef
-0082: 77 08                ; ja chk_f0
-0084: 41 b1 02             ; mov r9b, 2
-0087: e9 ea 00 00 00       ; jmp next
-008c: 41 81 f8 f0 00 00 00 ; chk_f0: cmp r8d, 0xf0
-0093: 75 08                ; jne chk_f3
-0095: 41 b1 05             ; mov r9b, 5
-0098: e9 d9 00 00 00       ; jmp next
-009d: 41 81 f8 f3 00 00 00 ; chk_f3: cmp r8d, 0xf3
-00a4: 77 08                ; ja chk_f4
-00a6: 41 b1 06             ; mov r9b, 6
-00a9: e9 c8 00 00 00       ; jmp next
-00ae: 41 81 f8 f4 00 00 00 ; chk_f4: cmp r8d, 0xf4
-00b5: 0f 85 c3 00 00 00    ; jne fail
-00bb: 41 b1 07             ; mov r9b, 7
-00be: e9 b3 00 00 00       ; jmp next
-00c3: 41 83 f9 01          ; cont_st: cmp r9d, 1
-00c7: 75 25                ; jne st2
-00c9: 45 8d 98 80 ff ff ff ; lea r11d, [r8 - 0x80]
-00d0: 41 83 fb 3f          ; cmp r11d, 0x3f
-00d4: 0f 87 a4 00 00 00    ; ja fail
-00da: 45 31 c9             ; xor r9d, r9d
-00dd: 48 39 d0             ; cmp rax, rdx
-00e0: 75 04                ; jne cp_inc
-00e2: 4c 89 d0             ; mov rax, r10
-00e5: c3                   ; ret
-00e6: 48 ff c0             ; cp_inc: inc rax
-00e9: e9 88 00 00 00       ; jmp next
-00ee: 41 83 f9 02          ; st2: cmp r9d, 2
-00f2: 75 12                ; jne st3
-00f4: 45 8d 98 80 ff ff ff ; lea r11d, [r8 - 0x80]
-00fb: 41 83 fb 3f          ; cmp r11d, 0x3f
-00ff: 77 7d                ; ja fail
-0101: 41 b1 01             ; mov r9b, 1
-0104: eb 70                ; jmp next
-0106: 41 83 f9 03          ; st3: cmp r9d, 3
-010a: 75 12                ; jne st4
-010c: 45 8d 98 60 ff ff ff ; lea r11d, [r8 - 0xa0]
-0113: 41 83 fb 1f          ; cmp r11d, 0x1f
-0117: 77 65                ; ja fail
-0119: 41 b1 01             ; mov r9b, 1
-011c: eb 58                ; jmp next
-011e: 41 83 f9 04          ; st4: cmp r9d, 4
-0122: 75 12                ; jne st5
-0124: 45 8d 98 80 ff ff ff ; lea r11d, [r8 - 0x80]
-012b: 41 83 fb 1f          ; cmp r11d, 0x1f
-012f: 77 4d                ; ja fail
-0131: 41 b1 01             ; mov r9b, 1
-0134: eb 40                ; jmp next
-0136: 41 83 f9 05          ; st5: cmp r9d, 5
-013a: 75 12                ; jne st6
-013c: 45 8d 98 70 ff ff ff ; lea r11d, [r8 - 0x90]
-0143: 41 83 fb 2f          ; cmp r11d, 0x2f
-0147: 77 35                ; ja fail
-0149: 41 b1 02             ; mov r9b, 2
-014c: eb 28                ; jmp next
-014e: 41 83 f9 06          ; st6: cmp r9d, 6
-0152: 75 12                ; jne st7
-0154: 45 8d 98 80 ff ff ff ; lea r11d, [r8 - 0x80]
-015b: 41 83 fb 3f          ; cmp r11d, 0x3f
-015f: 77 1d                ; ja fail
-0161: 41 b1 02             ; mov r9b, 2
-0164: eb 10                ; jmp next
-0166: 45 8d 98 80 ff ff ff ; st7: lea r11d, [r8 - 0x80]
-016d: 41 83 fb 0f          ; cmp r11d, 0x0f
-0171: 77 0b                ; ja fail
-0173: 41 b1 02             ; mov r9b, 2
-0176: 48 ff c1             ; next: inc rcx
-0179: e9 8c fe ff ff       ; jmp loop
-017e: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-0185: c3                   ; ret
+0000: 31 c0
+0002: 31 c9
+0004: 45 31 c9
+0007: 45 31 d2
+000a: 48 39 f1
+000d: 0f 83 6b 01 00 00
+0013: 44 0f b6 04 0f
+0018: 45 85 c9
+001b: 0f 85 a2 00 00 00
+0021: 49 89 ca
+0024: 41 83 f8 7f
+0028: 77 11
+002a: 48 39 d0
+002d: 75 04
+002f: 4c 89 d0
+0032: c3
+0033: 48 ff c0
+0036: e9 3b 01 00 00
+003b: 41 81 f8 c2 00 00 00
+0042: 0f 82 36 01 00 00
+0048: 41 81 f8 df 00 00 00
+004f: 77 08
+0051: 41 b1 01
+0054: e9 1d 01 00 00
+0059: 41 81 f8 e0 00 00 00
+0060: 75 08
+0062: 41 b1 03
+0065: e9 0c 01 00 00
+006a: 41 81 f8 ed 00 00 00
+0071: 75 08
+0073: 41 b1 04
+0076: e9 fb 00 00 00
+007b: 41 81 f8 ef 00 00 00
+0082: 77 08
+0084: 41 b1 02
+0087: e9 ea 00 00 00
+008c: 41 81 f8 f0 00 00 00
+0093: 75 08
+0095: 41 b1 05
+0098: e9 d9 00 00 00
+009d: 41 81 f8 f3 00 00 00
+00a4: 77 08
+00a6: 41 b1 06
+00a9: e9 c8 00 00 00
+00ae: 41 81 f8 f4 00 00 00
+00b5: 0f 85 c3 00 00 00
+00bb: 41 b1 07
+00be: e9 b3 00 00 00
+00c3: 41 83 f9 01
+00c7: 75 25
+00c9: 45 8d 98 80 ff ff ff
+00d0: 41 83 fb 3f
+00d4: 0f 87 a4 00 00 00
+00da: 45 31 c9
+00dd: 48 39 d0
+00e0: 75 04
+00e2: 4c 89 d0
+00e5: c3
+00e6: 48 ff c0
+00e9: e9 88 00 00 00
+00ee: 41 83 f9 02
+00f2: 75 12
+00f4: 45 8d 98 80 ff ff ff
+00fb: 41 83 fb 3f
+00ff: 77 7d
+0101: 41 b1 01
+0104: eb 70
+0106: 41 83 f9 03
+010a: 75 12
+010c: 45 8d 98 60 ff ff ff
+0113: 41 83 fb 1f
+0117: 77 65
+0119: 41 b1 01
+011c: eb 58
+011e: 41 83 f9 04
+0122: 75 12
+0124: 45 8d 98 80 ff ff ff
+012b: 41 83 fb 1f
+012f: 77 4d
+0131: 41 b1 01
+0134: eb 40
+0136: 41 83 f9 05
+013a: 75 12
+013c: 45 8d 98 70 ff ff ff
+0143: 41 83 fb 2f
+0147: 77 35
+0149: 41 b1 02
+014c: eb 28
+014e: 41 83 f9 06
+0152: 75 12
+0154: 45 8d 98 80 ff ff ff
+015b: 41 83 fb 3f
+015f: 77 1d
+0161: 41 b1 02
+0164: eb 10
+0166: 45 8d 98 80 ff ff ff
+016d: 41 83 fb 0f
+0171: 77 0b
+0173: 41 b1 02
+0176: 48 ff c1
+0179: e9 8c fe ff ff
+017e: 48 c7 c0 ff ff ff ff
+0185: c3

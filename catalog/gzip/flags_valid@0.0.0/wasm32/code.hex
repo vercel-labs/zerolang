@@ -13,4 +13,4 @@
 0034: 0a 09                                        ; code section
 0036: 01 07                                        ; 1 body, 7 bytes
 0038: 00                                           ; 0 locals
-0039: 20 00 41 1f 4d 0b                            ; return flg <=u 0x1f; end
+0039: 20 00 41 1f 4d 0b

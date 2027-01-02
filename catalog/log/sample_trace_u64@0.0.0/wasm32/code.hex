@@ -14,9 +14,9 @@
 003c: 01                                                                ; 1 body
 003d: 4e                                                                ; body size (78 bytes)
 003e: 00                                                                ; 0 locals
-003f: 20 01 50 04 40 42 00 0f 0b                                        ; if threshold == 0 return 0
-0048: 20 01 42 7f 51 04 40 42 01 0f 0b                                  ; if threshold == UINT64_MAX return 1
-0053: 20 00 20 00 42 1e 88 85 42 b9 cb 93 e7 d1 ed 91 ac bf 7f 7e 21 00 ; x = (x ^ (x >>> 30)) * 0xbf58476d1ce4e5b9
-0069: 20 00 20 00 42 1b 88 85 42 eb a3 c4 99 b1 b7 92 e8 94 7f 7e 21 00 ; x = (x ^ (x >>> 27)) * 0x94d049bb133111eb
-007f: 20 00 20 00 42 1f 88 85                                           ; x ^ (x >>> 31)
-0087: 20 01 54 ad 0b                                                    ; i64.extend_i32_u(mixed <u threshold); end
+003f: 20 01 50 04 40 42 00 0f 0b
+0048: 20 01 42 7f 51 04 40 42 01 0f 0b
+0053: 20 00 20 00 42 1e 88 85 42 b9 cb 93 e7 d1 ed 91 ac bf 7f 7e 21 00
+0069: 20 00 20 00 42 1b 88 85 42 eb a3 c4 99 b1 b7 92 e8 94 7f 7e 21 00
+007f: 20 00 20 00 42 1f 88 85
+0087: 20 01 54 ad 0b

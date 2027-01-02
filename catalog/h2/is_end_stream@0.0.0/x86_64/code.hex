@@ -1,12 +1,12 @@
 ; h2/is_end_stream (linux-x86_64, zerolang-leaf-v1)
 ; rdi = hdr, rsi = len -> rax = 1 if len >= 9 and frame type in {DATA(0), HEADERS(1)} and (flags & 0x01), else 0
-0000: 48 83 fe 09 ; cmp rsi, 9
-0004: 72 11       ; jb ret0 (0017)
-0006: 0f b6 47 03 ; movzx eax, byte ptr [rdi + 3]
-000a: 83 f8 01    ; cmp eax, 1
-000d: 77 08       ; ja ret0 (0017)
-000f: 0f b6 47 04 ; movzx eax, byte ptr [rdi + 4]
-0013: 83 e0 01    ; and eax, 1
-0016: c3          ; ret
-0017: 31 c0       ; ret0: xor eax, eax
-0019: c3          ; ret
+0000: 48 83 fe 09
+0004: 72 11
+0006: 0f b6 47 03
+000a: 83 f8 01
+000d: 77 08
+000f: 0f b6 47 04
+0013: 83 e0 01
+0016: c3
+0017: 31 c0
+0019: c3

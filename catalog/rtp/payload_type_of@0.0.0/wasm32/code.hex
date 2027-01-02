@@ -14,5 +14,5 @@
 003a: 01                                                    ; 1 body
 003b: 08                                                    ; body size (8 bytes)
 003c: 00                                                    ; 0 locals
-003d: 20 00 41 ff 00 71                                     ; b1 & 0x7f
-0043: 0b                                                    ; end
+003d: 20 00 41 ff 00 71
+0043: 0b

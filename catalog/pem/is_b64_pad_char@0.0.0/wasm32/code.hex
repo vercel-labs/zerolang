@@ -14,4 +14,4 @@
 003a: 01                                                             ; 1 body
 003b: 07                                                             ; body size
 003c: 00                                                             ; 0 locals
-003d: 20 00 41 3d 46 0b                                              ; return ch == '='; end
+003d: 20 00 41 3d 46 0b

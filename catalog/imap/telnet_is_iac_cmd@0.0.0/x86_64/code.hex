@@ -1,14 +1,14 @@
 ; imap/telnet_is_iac_cmd (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 2, buf[0] == 0xff (RFC 854 Telnet IAC), and buf[1] >= 0xf0 (command), else 0
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 1b          ; jb ret0
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 3d ff 00 00 00 ; cmp eax, 0xff
-000e: 75 11          ; jne ret0
-0010: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-0014: 3d f0 00 00 00 ; cmp eax, 0xf0
-0019: 72 06          ; jb ret0
-001b: b8 01 00 00 00 ; mov eax, 1
-0020: c3             ; ret
-0021: 31 c0          ; ret0: xor eax, eax
-0023: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 1b
+0006: 0f b6 07
+0009: 3d ff 00 00 00
+000e: 75 11
+0010: 0f b6 47 01
+0014: 3d f0 00 00 00
+0019: 72 06
+001b: b8 01 00 00 00
+0020: c3
+0021: 31 c0
+0023: c3

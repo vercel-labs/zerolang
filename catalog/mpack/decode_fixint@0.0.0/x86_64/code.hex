@@ -1,14 +1,14 @@
 ; mpack/decode_fixint (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = signed value (-32..127) if MessagePack fixint, else 256
-0000: 48 85 f6          ; test rsi, rsi
-0003: 74 19             ; jz fail
-0005: 0f b6 07          ; movzx eax, byte ptr [rdi]
-0008: 3d 7f 00 00 00    ; cmp eax, 0x7f
-000d: 77 01             ; ja chk_neg
-000f: c3                ; ret
-0010: 3d e0 00 00 00    ; chk_neg: cmp eax, 0xe0
-0015: 72 07             ; jb fail
-0017: 48 2d 00 01 00 00 ; sub rax, 256
-001d: c3                ; ret
-001e: b8 00 01 00 00    ; fail: mov eax, 256
-0023: c3                ; ret
+0000: 48 85 f6
+0003: 74 19
+0005: 0f b6 07
+0008: 3d 7f 00 00 00
+000d: 77 01
+000f: c3
+0010: 3d e0 00 00 00
+0015: 72 07
+0017: 48 2d 00 01 00 00
+001d: c3
+001e: b8 00 01 00 00
+0023: c3

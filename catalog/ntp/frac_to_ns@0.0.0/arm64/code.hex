@@ -1,8 +1,8 @@
 ; ntp-arm64/frac_to_ns (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = frac (u32) -> x0 = ((u64)frac * 1_000_000_000) >> 32 (0..999_999_999)
-0000: 01 40 99 d2 ; movz x1, #0xca00
-0004: 41 73 a7 f2 ; movk x1, #0x3b9a, lsl #16
-0008: 00 7c 01 9b ; mul x0, x0, x1
-000c: 00 fc 60 d3 ; lsr x0, x0, #32
-0010: 00 7c 40 92 ; and x0, x0, #0xffffffff
-0014: c0 03 5f d6 ; ret
+0000: 01 40 99 d2
+0004: 41 73 a7 f2
+0008: 00 7c 01 9b
+000c: 00 fc 60 d3
+0010: 00 7c 40 92
+0014: c0 03 5f d6

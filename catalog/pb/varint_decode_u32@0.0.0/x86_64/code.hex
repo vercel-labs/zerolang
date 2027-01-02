@@ -1,27 +1,27 @@
 ; pb/varint_decode_u32 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = decoded u32 (0..4294967295), or -1 on error
-0000: 31 c0          ; xor eax, eax (acc = 0)
-0002: 31 d2          ; xor edx, edx (i = 0)
-0004: 31 c9          ; xor ecx, ecx (sh = 0)
-0006: 48 39 f2       ; loop: cmp rdx, rsi
-0009: 73 33          ; jae fail
-000b: 48 83 fa 05    ; cmp rdx, 5
-000f: 73 2d          ; jae fail
-0011: 44 0f b6 04 17 ; movzx r8d, byte ptr [rdi + rdx]
-0016: 45 89 c1       ; mov r9d, r8d
-0019: 41 83 e1 7f    ; and r9d, 0x7f
-001d: 41 d3 e1       ; shl r9d, cl
-0020: 44 09 c8       ; or eax, r9d
-0023: 41 83 f8 7f    ; cmp r8d, 0x7f
-0027: 76 08          ; jbe term
-0029: 48 ff c2       ; inc rdx
-002c: 83 c1 07       ; add ecx, 7
-002f: eb d5          ; jmp loop
-0031: 48 83 fa 04    ; term: cmp rdx, 4
-0035: 75 06          ; jne ok
-0037: 41 83 f8 0f    ; cmp r8d, 0x0f
-003b: 77 01          ; ja fail
-003d: c3             ; ok: ret
-003e: 31 c0          ; fail: xor eax, eax
-0040: 48 ff c8       ; dec rax
-0043: c3             ; ret
+0000: 31 c0
+0002: 31 d2
+0004: 31 c9
+0006: 48 39 f2
+0009: 73 33
+000b: 48 83 fa 05
+000f: 73 2d
+0011: 44 0f b6 04 17
+0016: 45 89 c1
+0019: 41 83 e1 7f
+001d: 41 d3 e1
+0020: 44 09 c8
+0023: 41 83 f8 7f
+0027: 76 08
+0029: 48 ff c2
+002c: 83 c1 07
+002f: eb d5
+0031: 48 83 fa 04
+0035: 75 06
+0037: 41 83 f8 0f
+003b: 77 01
+003d: c3
+003e: 31 c0
+0040: 48 ff c8
+0043: c3

@@ -1,31 +1,31 @@
-0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
-0007: 48 85 d2              ; test rdx, rdx
-000a: 74 51                 ; jz done
-000c: 48 83 fa 0f           ; cmp rdx, 15
-0010: 77 4b                 ; ja done
-0012: 45 31 c0              ; xor r8d, r8d
-0015: 45 31 c9              ; xor r9d, r9d
-0018: 49 39 f0              ; loop: cmp r8, rsi
-001b: 73 25                 ; jae finish
-001d: 46 0f b6 14 07        ; movzx r10d, byte [rdi+r8]
-0022: 45 85 d2              ; test r10d, r10d
-0025: 74 16                 ; jz next
-0027: 49 39 d2              ; cmp r10, rdx
-002a: 77 31                 ; ja done
-002c: 89 d1                 ; mov ecx, edx
-002e: 44 29 d1              ; sub ecx, r10d
-0031: 41 bb 01 00 00 00     ; mov r11d, 1
-0037: 41 d3 e3              ; shl r11d, cl
-003a: 4d 01 d9              ; add r9, r11
-003d: 49 ff c0              ; next: inc r8
-0040: eb d6                 ; jmp loop
-0042: 89 d1                 ; finish: mov ecx, edx
-0044: 41 bb 01 00 00 00     ; mov r11d, 1
-004a: 41 d3 e3              ; shl r11d, cl
-004d: 4d 39 d9              ; cmp r9, r11
-0050: 77 0b                 ; ja done
-0052: 74 07                 ; je ret0
-0054: b8 01 00 00 00        ; mov eax, 1
-0059: eb 02                 ; jmp done
-005b: 31 c0                 ; ret0: xor eax, eax
-005d: c3                    ; done: ret
+0000: 48 c7 c0 ff ff ff ff
+0007: 48 85 d2
+000a: 74 51
+000c: 48 83 fa 0f
+0010: 77 4b
+0012: 45 31 c0
+0015: 45 31 c9
+0018: 49 39 f0
+001b: 73 25
+001d: 46 0f b6 14 07
+0022: 45 85 d2
+0025: 74 16
+0027: 49 39 d2
+002a: 77 31
+002c: 89 d1
+002e: 44 29 d1
+0031: 41 bb 01 00 00 00
+0037: 41 d3 e3
+003a: 4d 01 d9
+003d: 49 ff c0
+0040: eb d6
+0042: 89 d1
+0044: 41 bb 01 00 00 00
+004a: 41 d3 e3
+004d: 4d 39 d9
+0050: 77 0b
+0052: 74 07
+0054: b8 01 00 00 00
+0059: eb 02
+005b: 31 c0
+005d: c3

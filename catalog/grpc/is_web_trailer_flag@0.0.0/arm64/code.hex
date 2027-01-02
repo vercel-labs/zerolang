@@ -1,9 +1,9 @@
 ; grpc-arm64/is_web_trailer_flag (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = b0 (0..255) -> x0 = 1 if gRPC-Web trailers flag (0x80 or 0x81), else 0
-0000: 00 00 02 51 ; sub w0, w0, #0x80
-0004: 1f 04 00 71 ; cmp w0, #1
-0008: 69 00 00 54 ; b.ls ret1 (0014)
-000c: 00 00 80 d2 ; movz x0, #0
-0010: c0 03 5f d6 ; ret
-0014: 20 00 80 d2 ; ret1: movz x0, #1
-0018: c0 03 5f d6 ; ret
+0000: 00 00 02 51
+0004: 1f 04 00 71
+0008: 69 00 00 54
+000c: 00 00 80 d2
+0010: c0 03 5f d6
+0014: 20 00 80 d2
+0018: c0 03 5f d6

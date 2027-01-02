@@ -154,11 +154,11 @@
       "files": {
         "intent.md": "sha256:5a9823c35afe31c0946dbcf09099d0b8d2b39de891327743212381fb23086c40",
         "tests/public.json": "sha256:611fbcea7620863302f3fc9b76f45ea1db0f198b670db48c98f48aebfac4610a",
-        "x86_64/code.hex": "sha256:e7ef58065f9da3ec2e687be6f9358663cad1b33f3db39397f20d3083d26fca91",
+        "x86_64/code.hex": "sha256:d62fc3cc8fdbd06d2769196f12f4571c4faa12e3025863d65ab2e25fd9112f93",
         "x86_64/proof.json": "sha256:962ef83d4e9230539eaf4c21c20733c027021c71b8f38748ffc198cf0cd20cbc",
         "x86_64/spec.json": "sha256:c600b869e2aa394210ab70f20c3ccd0553b4d44fcf034d09ed58c0a9b5a521cd"
       },
-      "bundle_digest": "sha256:db3b4e401665f8f815071da815fbe39a356a2fdfb1174841d83b7bac0e016251",
+      "bundle_digest": "sha256:768b1737531d5a7afd41225b3dcea24103a3dca323276fe85881d0f15fbe3906",
       "tests_digest": "sha256:7b192815688089a520eb20957a7a2abfd35e9e1a1850aa68d3d45374e2e9f55a"
     },
     "arm64": {
@@ -340,13 +340,13 @@
       },
       "proof_notes": "Proved live in Z3 5.4.1 (FPCR RNE, stack_bytes=0): mem_unchanged_all across nb in [0, 120], exact +0.0f for nb=0, exact IEEE-754 binary16 scale decoding for all 63,488 normal/zero scales (w.d & x.d), and zero-quant annihilation across all 32 elements.",
       "files": {
-        "arm64/code.hex": "sha256:9dea93f6b5e4850dc5b6137af71fe809c60d4aed9003b22267b3672970dd1c3f",
+        "arm64/code.hex": "sha256:237cdf215e076e68c4a75f3f5af6b222bf1768d37086b4c891779ca02a1d64e1",
         "arm64/proof.json": "sha256:bd74dc8bb5753f1af2e48f3b11a5a85526b93db1674cf9e433f92233f1e91f99",
         "arm64/spec.json": "sha256:f02de3dad4f3735e5dc03ee6c37a76650c97358b27c2d32985133857b370f7c9",
         "intent.md": "sha256:5a9823c35afe31c0946dbcf09099d0b8d2b39de891327743212381fb23086c40",
         "tests/public.json": "sha256:611fbcea7620863302f3fc9b76f45ea1db0f198b670db48c98f48aebfac4610a"
       },
-      "bundle_digest": "sha256:f0771c3ebdc0a59d1ee952a96a839ae163bdfb8e33b5d265fa0d04337820a6c8",
+      "bundle_digest": "sha256:8ed4e407312abe456bfbc863af2995ca2912313b67d05af019d6dc5eeb349608",
       "tests_digest": "sha256:7b192815688089a520eb20957a7a2abfd35e9e1a1850aa68d3d45374e2e9f55a"
     },
     "wasm32": {
@@ -400,12 +400,12 @@
       "proof_notes": "Proved live in Z3 5.4.1 (wasm-canonical RNE): mem_unchanged_all across nb in [0, 120], exact +0.0f for nb=0, exact IEEE-754 binary16 scale decoding for all 63,488 normal/zero scales (w.d & x.d), and zero-quant annihilation across all 32 elements. Exhaustive 65,536-input binary16 oracle + multi-block tests pass bit-exact.",
       "files": {
         "intent.md": "sha256:5a9823c35afe31c0946dbcf09099d0b8d2b39de891327743212381fb23086c40",
-        "wasm32/code.hex": "sha256:16956039a6b4b2f6174112c945eed9aac530e96756c44756d0d23b97baab5819",
+        "wasm32/code.hex": "sha256:778bb35e710a45e5bb756759629e25ce453572190d0af040a8c0452bba56008f",
         "wasm32/proof.json": "sha256:f2da69e62fdd4c35e8f1f8f0913783064a0d16f665a82782372986c3b66f914b",
         "wasm32/spec.json": "sha256:d3ecefbf56133f9a48ae6d08c554d0ea0ce358603ee8a9b1f972cc698d09f010",
         "wasm32/tests/public.json": "sha256:a8fee74e7b970c1697e601bba748756e19436c5cb9258e35b2f3ed4c463812ec"
       },
-      "bundle_digest": "sha256:8cf279604b0741ed6ff3bdb58c6bfe192ecc4ee66aee29ea07d4376f8df0994f",
+      "bundle_digest": "sha256:ca71b3073fdbf0d87814ba7866285aa95ba92eb515fecf7a83a4ec65955ffa53",
       "tests_digest": "sha256:84c259d01fc14296d4c2633754eafe85335139f1784dad9b0d42a7a113836269"
     }
   }

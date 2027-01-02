@@ -1,16 +1,16 @@
 ; csv-arm64/tsv_field_end (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = offset of first HT (0x09), LF (0x0a), or CR (0x0d) in [buf, buf + len), else len
-0000: 02 00 80 d2 ; movz x2, #0
-0004: 5f 00 01 eb ; loop: cmp x2, x1
-0008: 42 01 00 54 ; b.hs done (0030)
-000c: 03 68 62 38 ; ldrb w3, [x0, x2]
-0010: 7f 24 00 71 ; cmp w3, #0x09
-0014: e0 00 00 54 ; b.eq done (0030)
-0018: 7f 28 00 71 ; cmp w3, #0x0a
-001c: a0 00 00 54 ; b.eq done (0030)
-0020: 7f 34 00 71 ; cmp w3, #0x0d
-0024: 60 00 00 54 ; b.eq done (0030)
-0028: 42 04 00 91 ; add x2, x2, #1
-002c: f6 ff ff 17 ; b loop (0004)
-0030: e0 03 02 aa ; done: mov x0, x2
-0034: c0 03 5f d6 ; ret
+0000: 02 00 80 d2
+0004: 5f 00 01 eb
+0008: 42 01 00 54
+000c: 03 68 62 38
+0010: 7f 24 00 71
+0014: e0 00 00 54
+0018: 7f 28 00 71
+001c: a0 00 00 54
+0020: 7f 34 00 71
+0024: 60 00 00 54
+0028: 42 04 00 91
+002c: f6 ff ff 17
+0030: e0 03 02 aa
+0034: c0 03 5f d6

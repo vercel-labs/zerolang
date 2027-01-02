@@ -1,42 +1,42 @@
 ; rast/msaa4x_resolve_rgba8@0.0.0 — linux-x86_64 (zerolang-simd-v1, ZERO STACK!)
 ; rdi=samples(4096B), rsi=n_pixels(1..256), rdx=out_rgba(1024B) -> rax (n_pixels or -1)
-0000: 48 85 f6                      ; test rsi, rsi
-0003: 0f 84 85 00 00 00             ; jz ret_err ; -> 0x08e
-0009: 48 81 fe 00 01 00 00          ; cmp rsi, 256
-0010: 0f 87 78 00 00 00             ; ja ret_err ; -> 0x08e
-0016: 45 31 c0                      ; xor r8d, r8d ; p = 0..n_pixels-1
-0019: 49 39 f0                      ; p_lp: cmp r8, rsi
-001c: 73 6c                         ; jae p_dn ; -> 0x08a
-001e: 49 81 f8 00 01 00 00          ; cmp r8, 256
-0025: 73 63                         ; jae p_dn ; -> 0x08a
-0027: 45 31 c9                      ; xor r9d, r9d ; lane = 0..3
-002a: 49 83 f9 04                   ; c_lp: cmp r9, 4
-002e: 73 55                         ; jae c_dn ; -> 0x085
-0030: 4c 89 c0                      ; mov rax, r8
-0033: 25 ff 00 00 00                ; and eax, 255
-0038: 48 c1 e0 04                   ; shl rax, 4 ; p * 16
-003c: 4c 89 c9                      ; mov rcx, r9
-003f: 83 e1 03                      ; and ecx, 3
-0042: 48 01 c8                      ; add rax, rcx ; sp_off
-0045: 44 0f b6 14 07                ; movzx r10d, byte [rdi+rax]
-004a: 44 0f b6 5c 07 04             ; movzx r11d, byte [rdi+rax+4]
-0050: 45 01 da                      ; add r10d, r11d
-0053: 44 0f b6 5c 07 08             ; movzx r11d, byte [rdi+rax+8]
-0059: 45 01 da                      ; add r10d, r11d
-005c: 44 0f b6 5c 07 0c             ; movzx r11d, byte [rdi+rax+12]
-0062: 45 01 da                      ; add r10d, r11d
-0065: 41 83 c2 02                   ; add r10d, 2
-0069: 41 c1 ea 02                   ; shr r10d, 2
-006d: 4c 89 c0                      ; mov rax, r8
-0070: 25 ff 00 00 00                ; and eax, 255
-0075: 48 c1 e0 02                   ; shl rax, 2
-0079: 48 01 c8                      ; add rax, rcx
-007c: 44 88 14 02                   ; mov byte [rdx+rax], r10b
-0080: 49 ff c1                      ; inc r9
-0083: eb a5                         ; jmp c_lp ; -> 0x02a
-0085: 49 ff c0                      ; c_dn: inc r8
-0088: eb 8f                         ; jmp p_lp ; -> 0x019
-008a: 48 89 f0                      ; p_dn: mov rax, rsi
-008d: c3                            ; ret
-008e: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-0095: c3                            ; ret
+0000: 48 85 f6
+0003: 0f 84 85 00 00 00
+0009: 48 81 fe 00 01 00 00
+0010: 0f 87 78 00 00 00
+0016: 45 31 c0
+0019: 49 39 f0
+001c: 73 6c
+001e: 49 81 f8 00 01 00 00
+0025: 73 63
+0027: 45 31 c9
+002a: 49 83 f9 04
+002e: 73 55
+0030: 4c 89 c0
+0033: 25 ff 00 00 00
+0038: 48 c1 e0 04
+003c: 4c 89 c9
+003f: 83 e1 03
+0042: 48 01 c8
+0045: 44 0f b6 14 07
+004a: 44 0f b6 5c 07 04
+0050: 45 01 da
+0053: 44 0f b6 5c 07 08
+0059: 45 01 da
+005c: 44 0f b6 5c 07 0c
+0062: 45 01 da
+0065: 41 83 c2 02
+0069: 41 c1 ea 02
+006d: 4c 89 c0
+0070: 25 ff 00 00 00
+0075: 48 c1 e0 02
+0079: 48 01 c8
+007c: 44 88 14 02
+0080: 49 ff c1
+0083: eb a5
+0085: 49 ff c0
+0088: eb 8f
+008a: 48 89 f0
+008d: c3
+008e: 48 c7 c0 ff ff ff ff
+0095: c3

@@ -1,24 +1,24 @@
 ; fmt/hex_byte_pair (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b (0..255), rsi = upper -> rax = (lo_hex << 8) | hi_hex
-0000: b9 57 00 00 00 ; mov ecx, 0x57
-0005: 48 85 f6       ; test rsi, rsi
-0008: 74 05          ; je hi_nib
-000a: b9 37 00 00 00 ; mov ecx, 0x37
-000f: 89 f8          ; hi_nib: mov eax, edi
-0011: c1 e8 04       ; shr eax, 4
-0014: 83 f8 09       ; cmp eax, 9
-0017: 77 05          ; ja hi_alpha
-0019: 83 c0 30       ; add eax, 0x30
-001c: eb 02          ; jmp lo_nib
-001e: 01 c8          ; hi_alpha: add eax, ecx
-0020: 89 fa          ; lo_nib: mov edx, edi
-0022: 83 e2 0f       ; and edx, 0x0f
-0025: 83 fa 09       ; cmp edx, 9
-0028: 77 05          ; ja lo_alpha
-002a: 83 c2 30       ; add edx, 0x30
-002d: eb 02          ; jmp pack
-002f: 01 ca          ; lo_alpha: add edx, ecx
-0031: c1 e2 08       ; pack: shl edx, 8
-0034: 09 d0          ; or eax, edx
-0036: 25 ff ff 00 00 ; and eax, 0xffff
-003b: c3             ; ret
+0000: b9 57 00 00 00
+0005: 48 85 f6
+0008: 74 05
+000a: b9 37 00 00 00
+000f: 89 f8
+0011: c1 e8 04
+0014: 83 f8 09
+0017: 77 05
+0019: 83 c0 30
+001c: eb 02
+001e: 01 c8
+0020: 89 fa
+0022: 83 e2 0f
+0025: 83 fa 09
+0028: 77 05
+002a: 83 c2 30
+002d: eb 02
+002f: 01 ca
+0031: c1 e2 08
+0034: 09 d0
+0036: 25 ff ff 00 00
+003b: c3

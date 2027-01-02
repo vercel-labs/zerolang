@@ -1,32 +1,32 @@
 ; yaml/double_quoted_end (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = offset after closing '"' (2..len), or -1
-0000: 48 83 fe 02          ; cmp rsi, 2
-0004: 72 42                ; jb fail
-0006: 80 3f 22             ; cmp byte ptr [rdi], 0x22
-0009: 75 3d                ; jne fail
-000b: b8 01 00 00 00       ; mov eax, 1
-0010: 31 d2                ; xor edx, edx
-0012: 48 39 f0             ; loop: cmp rax, rsi
-0015: 73 31                ; jae fail
-0017: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
-001b: 48 ff c0             ; inc rax
-001e: 85 d2                ; test edx, edx
-0020: 74 04                ; jz not_esc
-0022: 31 d2                ; xor edx, edx
-0024: eb ec                ; jmp loop
-0026: 83 f9 22             ; not_esc: cmp ecx, 0x22
-0029: 74 24                ; je done
-002b: 83 f9 5c             ; cmp ecx, 0x5c
-002e: 75 04                ; jne chk_ctl
-0030: ff c2                ; inc edx
-0032: eb de                ; jmp loop
-0034: 83 f9 20             ; chk_ctl: cmp ecx, 0x20
-0037: 73 d9                ; jae loop
-0039: 83 f9 09             ; cmp ecx, 0x09
-003c: 74 d4                ; je loop
-003e: 83 f9 0a             ; cmp ecx, 0x0a
-0041: 74 cf                ; je loop
-0043: 83 f9 0d             ; cmp ecx, 0x0d
-0046: 74 ca                ; je loop
-0048: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-004f: c3                   ; done: ret
+0000: 48 83 fe 02
+0004: 72 42
+0006: 80 3f 22
+0009: 75 3d
+000b: b8 01 00 00 00
+0010: 31 d2
+0012: 48 39 f0
+0015: 73 31
+0017: 0f b6 0c 07
+001b: 48 ff c0
+001e: 85 d2
+0020: 74 04
+0022: 31 d2
+0024: eb ec
+0026: 83 f9 22
+0029: 74 24
+002b: 83 f9 5c
+002e: 75 04
+0030: ff c2
+0032: eb de
+0034: 83 f9 20
+0037: 73 d9
+0039: 83 f9 09
+003c: 74 d4
+003e: 83 f9 0a
+0041: 74 cf
+0043: 83 f9 0d
+0046: 74 ca
+0048: 48 c7 c0 ff ff ff ff
+004f: c3

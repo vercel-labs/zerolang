@@ -1,13 +1,13 @@
 ; cose-arm64/pgp_pkt_tag (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = b0 (0..255) -> x0 = RFC 4880 §4.2 OpenPGP packet tag (0 if b0<0x80; b0&63 if b0>=0xc0; (b0>>2)&15 otherwise)
-0000: 1f 00 02 f1 ; cmp x0, #0x80
-0004: 03 01 00 54 ; b.lo ret0
-0008: 1f 00 03 f1 ; cmp x0, #0xc0
-000c: 82 00 00 54 ; b.hs new_fmt
-0010: 00 fc 42 d3 ; lsr x0, x0, #2
-0014: 00 0c 40 92 ; and x0, x0, #15
-0018: c0 03 5f d6 ; ret
-001c: 00 14 40 92 ; new_fmt: and x0, x0, #63
-0020: c0 03 5f d6 ; ret
-0024: 00 00 80 d2 ; ret0: mov x0, #0
-0028: c0 03 5f d6 ; ret
+0000: 1f 00 02 f1
+0004: 03 01 00 54
+0008: 1f 00 03 f1
+000c: 82 00 00 54
+0010: 00 fc 42 d3
+0014: 00 0c 40 92
+0018: c0 03 5f d6
+001c: 00 14 40 92
+0020: c0 03 5f d6
+0024: 00 00 80 d2
+0028: c0 03 5f d6

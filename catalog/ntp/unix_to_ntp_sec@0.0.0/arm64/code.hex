@@ -1,6 +1,6 @@
 ; ntp-arm64/unix_to_ntp_sec (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = unix_sec (u64) -> x0 = (unix_sec + 2208988800) mod 2^64
-0000: 01 d0 8f d2 ; movz x1, #0x7e80
-0004: 41 75 b0 f2 ; movk x1, #0x83aa, lsl #16
-0008: 00 00 01 8b ; add x0, x0, x1
-000c: c0 03 5f d6 ; ret
+0000: 01 d0 8f d2
+0004: 41 75 b0 f2
+0008: 00 00 01 8b
+000c: c0 03 5f d6

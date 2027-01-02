@@ -1,26 +1,26 @@
 ; log/sample_trace_u64 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = trace_id (u64), rsi = threshold (u64) -> rax = 1 if sampled else 0
-0000: 48 85 f6                      ; test rsi, rsi
-0003: 74 48                         ; jz ret_zero (004d)
-0005: 48 83 fe ff                   ; cmp rsi, -1
-0009: 74 45                         ; je ret_one (0050)
-000b: 48 89 f8                      ; mov rax, rdi
-000e: 48 89 c1                      ; mov rcx, rax
-0011: 48 c1 e9 1e                   ; shr rcx, 30
-0015: 48 31 c8                      ; xor rax, rcx
-0018: 48 b9 b9 e5 e4 1c 6d 47 58 bf ; mov rcx, 0xbf58476d1ce4e5b9
-0022: 48 0f af c1                   ; imul rax, rcx
-0026: 48 89 c1                      ; mov rcx, rax
-0029: 48 c1 e9 1b                   ; shr rcx, 27
-002d: 48 31 c8                      ; xor rax, rcx
-0030: 48 b9 eb 11 31 13 bb 49 d0 94 ; mov rcx, 0x94d049bb133111eb
-003a: 48 0f af c1                   ; imul rax, rcx
-003e: 48 89 c1                      ; mov rcx, rax
-0041: 48 c1 e9 1f                   ; shr rcx, 31
-0045: 48 31 c8                      ; xor rax, rcx
-0048: 48 39 f0                      ; cmp rax, rsi
-004b: 72 03                         ; jb ret_one (0050)
-004d: 31 c0                         ; ret_zero: xor eax, eax
-004f: c3                            ; ret
-0050: b8 01 00 00 00                ; ret_one: mov eax, 1
-0055: c3                            ; ret
+0000: 48 85 f6
+0003: 74 48
+0005: 48 83 fe ff
+0009: 74 45
+000b: 48 89 f8
+000e: 48 89 c1
+0011: 48 c1 e9 1e
+0015: 48 31 c8
+0018: 48 b9 b9 e5 e4 1c 6d 47 58 bf
+0022: 48 0f af c1
+0026: 48 89 c1
+0029: 48 c1 e9 1b
+002d: 48 31 c8
+0030: 48 b9 eb 11 31 13 bb 49 d0 94
+003a: 48 0f af c1
+003e: 48 89 c1
+0041: 48 c1 e9 1f
+0045: 48 31 c8
+0048: 48 39 f0
+004b: 72 03
+004d: 31 c0
+004f: c3
+0050: b8 01 00 00 00
+0055: c3

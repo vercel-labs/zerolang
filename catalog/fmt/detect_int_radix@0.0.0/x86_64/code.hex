@@ -1,33 +1,33 @@
 ; fmt/detect_int_radix (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = (radix << 8) | prefix_len, or 0 if empty
-0000: 48 85 f6       ; test rsi, rsi
-0003: 75 03          ; jne non_empty
-0005: 31 c0          ; xor eax, eax
-0007: c3             ; ret
-0008: 48 83 fe 02    ; non_empty: cmp rsi, 2
-000c: 72 3f          ; jb ret_dec
-000e: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0011: 3c 30          ; cmp al, '0'
-0013: 75 38          ; jne ret_dec
-0015: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-0019: 89 c2          ; mov edx, eax
-001b: 83 ca 20       ; or edx, 0x20
-001e: 83 fa 78       ; cmp edx, 'x'
-0021: 75 06          ; jne chk_b
-0023: b8 02 10 00 00 ; mov eax, 0x1002
-0028: c3             ; ret
-0029: 83 fa 62       ; chk_b: cmp edx, 'b'
-002c: 75 06          ; jne chk_o
-002e: b8 02 02 00 00 ; mov eax, 0x0202
-0033: c3             ; ret
-0034: 83 fa 6f       ; chk_o: cmp edx, 'o'
-0037: 75 06          ; jne chk_oct
-0039: b8 02 08 00 00 ; mov eax, 0x0802
-003e: c3             ; ret
-003f: 83 e8 30       ; chk_oct: sub eax, '0'
-0042: 83 f8 07       ; cmp eax, 7
-0045: 77 06          ; ja ret_dec
-0047: b8 01 08 00 00 ; mov eax, 0x0801
-004c: c3             ; ret
-004d: b8 00 0a 00 00 ; ret_dec: mov eax, 0x0a00
-0052: c3             ; ret
+0000: 48 85 f6
+0003: 75 03
+0005: 31 c0
+0007: c3
+0008: 48 83 fe 02
+000c: 72 3f
+000e: 0f b6 07
+0011: 3c 30
+0013: 75 38
+0015: 0f b6 47 01
+0019: 89 c2
+001b: 83 ca 20
+001e: 83 fa 78
+0021: 75 06
+0023: b8 02 10 00 00
+0028: c3
+0029: 83 fa 62
+002c: 75 06
+002e: b8 02 02 00 00
+0033: c3
+0034: 83 fa 6f
+0037: 75 06
+0039: b8 02 08 00 00
+003e: c3
+003f: 83 e8 30
+0042: 83 f8 07
+0045: 77 06
+0047: b8 01 08 00 00
+004c: c3
+004d: b8 00 0a 00 00
+0052: c3

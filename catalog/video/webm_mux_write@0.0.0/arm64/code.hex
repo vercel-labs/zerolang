@@ -1,167 +1,167 @@
 ; video/webm_mux_write@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
 ; x0=frame(frame_len), x1=frame_len(1..3072), x2=meta(16B), x3=out_buf(4096B), x4=out_cap(128..4096) -> x0 (113+frame_len or -1)
-0000: 41 13 00 b4 ; cbz x1, ret_err ; -> 0x268
-0004: 3f 00 30 f1 ; cmp x1, #3072
-0008: 08 13 00 54 ; b.hi ret_err ; -> 0x268
-000c: 9f 00 02 f1 ; cmp x4, #128
-0010: c3 12 00 54 ; b.lo ret_err ; -> 0x268
-0014: 9f 04 40 f1 ; cmp x4, #4096
-0018: 88 12 00 54 ; b.hi ret_err ; -> 0x268
-001c: 25 c4 01 91 ; add x5, x1, #113 ; tot = 113 + frame_len
-0020: bf 00 04 eb ; cmp x5, x4
-0024: 28 12 00 54 ; b.hi ret_err ; -> 0x268
+0000: 41 13 00 b4
+0004: 3f 00 30 f1
+0008: 08 13 00 54
+000c: 9f 00 02 f1
+0010: c3 12 00 54
+0014: 9f 04 40 f1
+0018: 88 12 00 54
+001c: 25 c4 01 91
+0020: bf 00 04 eb
+0024: 28 12 00 54
 ; Load & validate meta: x6=w, x7=h, x8=ts, x9=kf
-0028: 46 00 40 b9 ; ldr w6, [x2]
-002c: e6 11 00 b4 ; cbz x6, ret_err ; -> 0x268
-0030: ea ff 87 d2 ; movz x10, #16383
-0034: df 00 0a eb ; cmp x6, x10
-0038: 88 11 00 54 ; b.hi ret_err ; -> 0x268
-003c: 47 04 40 b9 ; ldr w7, [x2, #4]
-0040: 47 11 00 b4 ; cbz x7, ret_err ; -> 0x268
-0044: ff 00 0a eb ; cmp x7, x10
-0048: 08 11 00 54 ; b.hi ret_err ; -> 0x268
-004c: 48 08 40 b9 ; ldr w8, [x2, #8]
-0050: 49 0c 40 b9 ; ldr w9, [x2, #12]
-0054: 3f 05 00 f1 ; cmp x9, #1
-0058: 88 10 00 54 ; b.hi ret_err ; -> 0x268
+0028: 46 00 40 b9
+002c: e6 11 00 b4
+0030: ea ff 87 d2
+0034: df 00 0a eb
+0038: 88 11 00 54
+003c: 47 04 40 b9
+0040: 47 11 00 b4
+0044: ff 00 0a eb
+0048: 08 11 00 54
+004c: 48 08 40 b9
+0050: 49 0c 40 b9
+0054: 3f 05 00 f1
+0058: 88 10 00 54
 ; === WRITE 36-BYTE EBML HEADER (0..35) AS 9 u32 STORES ===
-005c: 4a a3 88 d2 ; movz x10, #0x451a
-0060: ea 7b b4 f2 ; movk x10, #0xa3df, lsl #16
-0064: 6a 00 00 b9 ; str w10, [x3]
-0068: ea 53 88 d2 ; movz x10, #0x429f
-006c: ca 30 b0 f2 ; movk x10, #0x8186, lsl #16
-0070: 6a 04 00 b9 ; str w10, [x3, #4]
-0074: 2a 40 88 d2 ; movz x10, #0x4201
-0078: ea 3e b0 f2 ; movk x10, #0x81f7, lsl #16
-007c: 6a 08 00 b9 ; str w10, [x3, #8]
-0080: 2a 40 88 d2 ; movz x10, #0x4201
-0084: 4a 3e b0 f2 ; movk x10, #0x81f2, lsl #16
-0088: 6a 0c 00 b9 ; str w10, [x3, #12]
-008c: 8a 40 88 d2 ; movz x10, #0x4204
-0090: 6a 3e b0 f2 ; movk x10, #0x81f3, lsl #16
-0094: 6a 10 00 b9 ; str w10, [x3, #16]
-0098: 0a 41 88 d2 ; movz x10, #0x4208
-009c: 4a 90 b0 f2 ; movk x10, #0x8482, lsl #16
-00a0: 6a 14 00 b9 ; str w10, [x3, #20]
-00a4: ea ae 8c d2 ; movz x10, #0x6577
-00a8: 4a ac ad f2 ; movk x10, #0x6d62, lsl #16
-00ac: 6a 18 00 b9 ; str w10, [x3, #24]
-00b0: 4a e8 90 d2 ; movz x10, #0x8742
-00b4: 2a 50 a0 f2 ; movk x10, #0x0281, lsl #16
-00b8: 6a 1c 00 b9 ; str w10, [x3, #28]
-00bc: 4a a8 90 d2 ; movz x10, #0x8542
-00c0: 2a 50 a0 f2 ; movk x10, #0x0281, lsl #16
-00c4: 6a 20 00 b9 ; str w10, [x3, #32]
+005c: 4a a3 88 d2
+0060: ea 7b b4 f2
+0064: 6a 00 00 b9
+0068: ea 53 88 d2
+006c: ca 30 b0 f2
+0070: 6a 04 00 b9
+0074: 2a 40 88 d2
+0078: ea 3e b0 f2
+007c: 6a 08 00 b9
+0080: 2a 40 88 d2
+0084: 4a 3e b0 f2
+0088: 6a 0c 00 b9
+008c: 8a 40 88 d2
+0090: 6a 3e b0 f2
+0094: 6a 10 00 b9
+0098: 0a 41 88 d2
+009c: 4a 90 b0 f2
+00a0: 6a 14 00 b9
+00a4: ea ae 8c d2
+00a8: 4a ac ad f2
+00ac: 6a 18 00 b9
+00b0: 4a e8 90 d2
+00b4: 2a 50 a0 f2
+00b8: 6a 1c 00 b9
+00bc: 4a a8 90 d2
+00c0: 2a 50 a0 f2
+00c4: 6a 20 00 b9
 ; === SEGMENT HEADER (36..43): 18 53 80 67 + VINT4_BE(69 + frame_len) ===
-00c8: 0a 63 8a d2 ; movz x10, #0x5318
-00cc: 0a f0 ac f2 ; movk x10, #0x6780, lsl #16
-00d0: 6a 24 00 b9 ; str w10, [x3, #36]
-00d4: 2b 14 01 91 ; add x11, x1, #69
-00d8: 0a 02 80 d2 ; movz x10, #0x10
-00dc: 6a a0 00 39 ; strb w10, [x3, #40]
-00e0: 7f a4 00 39 ; strb wzr, [x3, #41]
-00e4: 6a fd 48 d3 ; lsr x10, x11, #8
-00e8: 6a a8 00 39 ; strb w10, [x3, #42]
-00ec: 6b ac 00 39 ; strb w11, [x3, #43]
+00c8: 0a 63 8a d2
+00cc: 0a f0 ac f2
+00d0: 6a 24 00 b9
+00d4: 2b 14 01 91
+00d8: 0a 02 80 d2
+00dc: 6a a0 00 39
+00e0: 7f a4 00 39
+00e4: 6a fd 48 d3
+00e8: 6a a8 00 39
+00ec: 6b ac 00 39
 ; === INFO (44..55) + TRACKS STATIC PREFIX (56..83) ===
-00f0: aa 22 89 d2 ; movz x10, #0x4915
-00f4: 2a d5 ac f2 ; movk x10, #0x66a9, lsl #16
-00f8: 6a 2c 00 b9 ; str w10, [x3, #44]
-00fc: ea 50 85 d2 ; movz x10, #0x2a87
-0100: ea 3a b6 f2 ; movk x10, #0xb1d7, lsl #16
-0104: 6a 30 00 b9 ; str w10, [x3, #48]
-0108: 6a f0 81 d2 ; movz x10, #0x0f83
-010c: 4a 08 a8 f2 ; movk x10, #0x4042, lsl #16
-0110: 6a 34 00 b9 ; str w10, [x3, #52]
-0114: ca 82 8a d2 ; movz x10, #0x5416
-0118: ca 75 ad f2 ; movk x10, #0x6bae, lsl #16
-011c: 6a 38 00 b9 ; str w10, [x3, #56]
-0120: aa d3 95 d2 ; movz x10, #0xae9d
-0124: 6a f3 ba f2 ; movk x10, #0xd79b, lsl #16
-0128: 6a 3c 00 b9 ; str w10, [x3, #60]
-012c: 2a 30 80 d2 ; movz x10, #0x0181
-0130: 6a ae b8 f2 ; movk x10, #0xc573, lsl #16
-0134: 6a 40 00 b9 ; str w10, [x3, #64]
-0138: 2a 30 80 d2 ; movz x10, #0x0181
-013c: 6a 30 b0 f2 ; movk x10, #0x8183, lsl #16
-0140: 6a 44 00 b9 ; str w10, [x3, #68]
-0144: 2a c0 90 d2 ; movz x10, #0x8601
-0148: aa d0 aa f2 ; movk x10, #0x5685, lsl #16
-014c: 6a 48 00 b9 ; str w10, [x3, #72]
-0150: ea cb 8a d2 ; movz x10, #0x565f
-0154: 0a 0a a7 f2 ; movk x10, #0x3850, lsl #16
-0158: 6a 4c 00 b9 ; str w10, [x3, #76]
-015c: 0a 1c 91 d2 ; movz x10, #0x88e0
-0160: 0a 56 b0 f2 ; movk x10, #0x82b0, lsl #16
-0164: 6a 50 00 b9 ; str w10, [x3, #80]
+00f0: aa 22 89 d2
+00f4: 2a d5 ac f2
+00f8: 6a 2c 00 b9
+00fc: ea 50 85 d2
+0100: ea 3a b6 f2
+0104: 6a 30 00 b9
+0108: 6a f0 81 d2
+010c: 4a 08 a8 f2
+0110: 6a 34 00 b9
+0114: ca 82 8a d2
+0118: ca 75 ad f2
+011c: 6a 38 00 b9
+0120: aa d3 95 d2
+0124: 6a f3 ba f2
+0128: 6a 3c 00 b9
+012c: 2a 30 80 d2
+0130: 6a ae b8 f2
+0134: 6a 40 00 b9
+0138: 2a 30 80 d2
+013c: 6a 30 b0 f2
+0140: 6a 44 00 b9
+0144: 2a c0 90 d2
+0148: aa d0 aa f2
+014c: 6a 48 00 b9
+0150: ea cb 8a d2
+0154: 0a 0a a7 f2
+0158: 6a 4c 00 b9
+015c: 0a 1c 91 d2
+0160: 0a 56 b0 f2
+0164: 6a 50 00 b9
 ; 84..89: w_hi, w_lo, 0xba, 0x82, h_hi, h_lo
-0168: ca fc 48 d3 ; lsr x10, x6, #8
-016c: 6a 50 01 39 ; strb w10, [x3, #84]
-0170: 66 54 01 39 ; strb w6, [x3, #85]
-0174: 4a 17 80 d2 ; movz x10, #0xba
-0178: 6a 58 01 39 ; strb w10, [x3, #86]
-017c: 4a 10 80 d2 ; movz x10, #0x82
-0180: 6a 5c 01 39 ; strb w10, [x3, #87]
-0184: ea fc 48 d3 ; lsr x10, x7, #8
-0188: 6a 60 01 39 ; strb w10, [x3, #88]
-018c: 67 64 01 39 ; strb w7, [x3, #89]
+0168: ca fc 48 d3
+016c: 6a 50 01 39
+0170: 66 54 01 39
+0174: 4a 17 80 d2
+0178: 6a 58 01 39
+017c: 4a 10 80 d2
+0180: 6a 5c 01 39
+0184: ea fc 48 d3
+0188: 6a 60 01 39
+018c: 67 64 01 39
 ; === CLUSTER (90..112) ===
-0190: ea 03 80 d2 ; movz x10, #0x1f
-0194: 6a 68 01 39 ; strb w10, [x3, #90]
-0198: 6a 08 80 d2 ; movz x10, #0x43
-019c: 6a 6c 01 39 ; strb w10, [x3, #91]
-01a0: ca 16 80 d2 ; movz x10, #0xb6
-01a4: 6a 70 01 39 ; strb w10, [x3, #92]
-01a8: aa 0e 80 d2 ; movz x10, #0x75
-01ac: 6a 74 01 39 ; strb w10, [x3, #93]
-01b0: 2b 3c 00 91 ; add x11, x1, #15
-01b4: 0a 02 80 d2 ; movz x10, #0x10
-01b8: 6a 78 01 39 ; strb w10, [x3, #94]
-01bc: 7f 7c 01 39 ; strb wzr, [x3, #95]
-01c0: 6a fd 48 d3 ; lsr x10, x11, #8
-01c4: 6a 80 01 39 ; strb w10, [x3, #96]
-01c8: 6b 84 01 39 ; strb w11, [x3, #97]
+0190: ea 03 80 d2
+0194: 6a 68 01 39
+0198: 6a 08 80 d2
+019c: 6a 6c 01 39
+01a0: ca 16 80 d2
+01a4: 6a 70 01 39
+01a8: aa 0e 80 d2
+01ac: 6a 74 01 39
+01b0: 2b 3c 00 91
+01b4: 0a 02 80 d2
+01b8: 6a 78 01 39
+01bc: 7f 7c 01 39
+01c0: 6a fd 48 d3
+01c4: 6a 80 01 39
+01c8: 6b 84 01 39
 ; Timestamp e7 84 + ts BE32 (98..103)
-01cc: ea 1c 80 d2 ; movz x10, #0xe7
-01d0: 6a 88 01 39 ; strb w10, [x3, #98]
-01d4: 8a 10 80 d2 ; movz x10, #0x84
-01d8: 6a 8c 01 39 ; strb w10, [x3, #99]
-01dc: 0a fd 58 d3 ; lsr x10, x8, #24
-01e0: 6a 90 01 39 ; strb w10, [x3, #100]
-01e4: 0a fd 50 d3 ; lsr x10, x8, #16
-01e8: 6a 94 01 39 ; strb w10, [x3, #101]
-01ec: 0a fd 48 d3 ; lsr x10, x8, #8
-01f0: 6a 98 01 39 ; strb w10, [x3, #102]
-01f4: 68 9c 01 39 ; strb w8, [x3, #103]
+01cc: ea 1c 80 d2
+01d0: 6a 88 01 39
+01d4: 8a 10 80 d2
+01d8: 6a 8c 01 39
+01dc: 0a fd 58 d3
+01e0: 6a 90 01 39
+01e4: 0a fd 50 d3
+01e8: 6a 94 01 39
+01ec: 0a fd 48 d3
+01f0: 6a 98 01 39
+01f4: 68 9c 01 39
 ; SimpleBlock a3 + VINT4_BE(4 + frame_len) + 81 00 00 <kf<<7> (104..112)
-01f8: 6a 14 80 d2 ; movz x10, #0xa3
-01fc: 6a a0 01 39 ; strb w10, [x3, #104]
-0200: 2b 10 00 91 ; add x11, x1, #4
-0204: 0a 02 80 d2 ; movz x10, #0x10
-0208: 6a a4 01 39 ; strb w10, [x3, #105]
-020c: 7f a8 01 39 ; strb wzr, [x3, #106]
-0210: 6a fd 48 d3 ; lsr x10, x11, #8
-0214: 6a ac 01 39 ; strb w10, [x3, #107]
-0218: 6b b0 01 39 ; strb w11, [x3, #108]
-021c: 2a 10 80 d2 ; movz x10, #0x81
-0220: 6a b4 01 39 ; strb w10, [x3, #109]
-0224: 7f b8 01 39 ; strb wzr, [x3, #110]
-0228: 7f bc 01 39 ; strb wzr, [x3, #111]
-022c: 2a e1 79 d3 ; lsl x10, x9, #7
-0230: 6a c0 01 39 ; strb w10, [x3, #112]
+01f8: 6a 14 80 d2
+01fc: 6a a0 01 39
+0200: 2b 10 00 91
+0204: 0a 02 80 d2
+0208: 6a a4 01 39
+020c: 7f a8 01 39
+0210: 6a fd 48 d3
+0214: 6a ac 01 39
+0218: 6b b0 01 39
+021c: 2a 10 80 d2
+0220: 6a b4 01 39
+0224: 7f b8 01 39
+0228: 7f bc 01 39
+022c: 2a e1 79 d3
+0230: 6a c0 01 39
 ; === COPY VP8 FRAME PAYLOAD: i(x10) = 0..frame_len-1 ===
-0234: 0a 00 80 d2 ; movz x10, #0
-0238: 5f 01 30 f1 ; cp_lp: cmp x10, #3072
-023c: 22 01 00 54 ; b.hs cp_dn ; -> 0x260
-0240: 5f 01 01 eb ; cmp x10, x1
-0244: e2 00 00 54 ; b.hs cp_dn ; -> 0x260
-0248: 0b 00 0a 8b ; add x11, x0, x10
-024c: 6c 01 40 39 ; ldrb w12, [x11]
-0250: 6b 00 0a 8b ; add x11, x3, x10
-0254: 6c c5 01 39 ; strb w12, [x11, #113]
-0258: 4a 05 00 91 ; add x10, x10, #1
-025c: f7 ff ff 17 ; b cp_lp ; -> 0x238
-0260: e0 03 05 aa ; cp_dn: mov x0, x5 ; 113 + frame_len
-0264: c0 03 5f d6 ; ret
-0268: 00 00 80 92 ; ret_err: movn x0, #0
-026c: c0 03 5f d6 ; ret
+0234: 0a 00 80 d2
+0238: 5f 01 30 f1
+023c: 22 01 00 54
+0240: 5f 01 01 eb
+0244: e2 00 00 54
+0248: 0b 00 0a 8b
+024c: 6c 01 40 39
+0250: 6b 00 0a 8b
+0254: 6c c5 01 39
+0258: 4a 05 00 91
+025c: f7 ff ff 17
+0260: e0 03 05 aa
+0264: c0 03 5f d6
+0268: 00 00 80 92
+026c: c0 03 5f d6

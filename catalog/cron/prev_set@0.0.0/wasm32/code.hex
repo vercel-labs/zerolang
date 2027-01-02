@@ -14,11 +14,11 @@
 0034: 01                                                 ; 1 body
 0035: 3a                                                 ; body size
 0036: 01 02 7f                                           ; 2 i32 locals (i, best)
-0039: 41 c0 00 21 03                                     ; best = 64
-003e: 02 40                                              ; block $done
-0040: 03 40                                              ; loop $scan
-0042: 20 02 41 c0 00 4f 0d 01                            ; if i >=u 64 br $done
-004a: 20 02 20 01 4b 0d 01                               ; if i >u start br $done
-0051: 20 02 20 03 20 00 20 02 ad 88 a7 41 01 71 1b 21 03 ; best = select(i, best, (mask>>i)&1)
-0062: 20 02 41 01 6a 21 02 0c 00                         ; i += 1; br $scan
-006b: 0b 0b 20 03 0b                                     ; end loop, end block, local.get best, end
+0039: 41 c0 00 21 03
+003e: 02 40
+0040: 03 40
+0042: 20 02 41 c0 00 4f 0d 01
+004a: 20 02 20 01 4b 0d 01
+0051: 20 02 20 03 20 00 20 02 ad 88 a7 41 01 71 1b 21 03
+0062: 20 02 41 01 6a 21 02 0c 00
+006b: 0b 0b 20 03 0b

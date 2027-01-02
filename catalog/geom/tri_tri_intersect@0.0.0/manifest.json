@@ -135,7 +135,7 @@
           {
             "id": "geom/orient3d_exact",
             "version": "0.0.0",
-            "bundle_digest": "sha256:25b2750b9218fe0e153de50487e6d3a3e7f248f2908a791e5d3ddc4cce0418d5"
+            "bundle_digest": "sha256:d57e19376aaf19d1e6ee09244a65f3e96fb21e16189f187c9837b2d8c8a26b83"
           }
         ]
       },
@@ -143,9 +143,9 @@
       "files": {
         "intent.md": "sha256:0bec4230c5b82fa01d7e52db27ce36b1c7cf3dd2dcf59bdd72fa59b6242a8dd4",
         "tests/public.json": "sha256:66a74e2e94dcef6faa06c28f0af1e78af73b3bd225a7494c2b9e7dfe925c9d67",
-        "x86_64/code.hex": "sha256:b010f6ff8c0fb6fe54b8b55405d691d67433796a8ec16484074c6f39c1953c69"
+        "x86_64/code.hex": "sha256:e292f01d451f084f0d2f751d1677536838b0b1b1b2a6a8df6e5449a10241d271"
       },
-      "bundle_digest": "sha256:039170b60729a41dc7c0a78190b0b17c7c32b53148a1a4bbc83fcdb70386a6ae",
+      "bundle_digest": "sha256:395b6ae222d856d92fa96545378f3abcc7af6cab4ef948197488345d573bb6a2",
       "tests_digest": "sha256:2af293001f3289aa4afbc5e2182ed618deaae9df22b3998ee1ceb61ee540aa40"
     },
     "arm64": {
@@ -310,17 +310,17 @@
           {
             "id": "geom-arm64/orient3d_exact",
             "version": "0.0.0",
-            "bundle_digest": "sha256:b1ff163a8c2d6c8b6eb78e03d7a1940cdc4a23e923e2deffafc282e332f9d8bf"
+            "bundle_digest": "sha256:64dd3a531641aabe1a2e1bb2ac77302570d5de9cf0484d68f8ced69e05be1064"
           }
         ]
       },
       "proof_notes": "Verified arm64 implementation of geom/tri_tri_intersect@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:409ac531c837e164742761a3d536e5fdfbc6e4e7a133516dcba686d881e85587",
+        "arm64/code.hex": "sha256:9d799a3eb76fecef0b9817677088fe12f646f4cb5787579191aa601b7cb0f74a",
         "intent.md": "sha256:0bec4230c5b82fa01d7e52db27ce36b1c7cf3dd2dcf59bdd72fa59b6242a8dd4",
         "tests/public.json": "sha256:66a74e2e94dcef6faa06c28f0af1e78af73b3bd225a7494c2b9e7dfe925c9d67"
       },
-      "bundle_digest": "sha256:eb8742241eeb84b39e3d95a17ef64cecd83bbf718b319a81bdcdba19e782573a",
+      "bundle_digest": "sha256:fb2993dac118c463e4a7a107c314376ca2527c3f9d046850160eb9265b420b64",
       "tests_digest": "sha256:2af293001f3289aa4afbc5e2182ed618deaae9df22b3998ee1ceb61ee540aa40"
     },
     "wasm32": {
@@ -374,17 +374,17 @@
           {
             "id": "geom-wasm/orient3d_exact",
             "version": "0.0.0",
-            "bundle_digest": "sha256:a4e2eeda886a22fef008a7b4ee8503ab68eab5d1387a15a0f95682ab95b612f0"
+            "bundle_digest": "sha256:622586a875afa024052287a7a9a83cf576d4bc856c0e24e403fa990dabab3324"
           }
         ]
       },
       "proof_notes": "Verified wasm32 implementation of geom/tri_tri_intersect@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "intent.md": "sha256:0bec4230c5b82fa01d7e52db27ce36b1c7cf3dd2dcf59bdd72fa59b6242a8dd4",
-        "wasm32/code.hex": "sha256:9e1d6da8ac62ed6e765bdd64f6858410edfa303b3e8a83ce88394037014d0294",
+        "wasm32/code.hex": "sha256:c6b89e8ac54098f8c2b01bf789662f6364224a9250371812a6f8d8b8ee9169ce",
         "wasm32/tests/public.json": "sha256:79ed81c93f436bad9c7e602e380d71c0f0a05ed6f3e7fa7c3a3f34b2fd6a2f26"
       },
-      "bundle_digest": "sha256:78a6efeaee2143051c4d81c8a452d8c0cd7e086130e02b088c3fcf9ab6a46f55",
+      "bundle_digest": "sha256:cbe624e100e0b002d67c70834b779f38e424fa1d16c72d05ac721afbe124516b",
       "tests_digest": "sha256:69f973b071fad393648709dc8f053be61501632d0d8d6582a35680d939e1a04f"
     }
   }

@@ -216,9 +216,9 @@
       "files": {
         "intent.md": "sha256:d161bfc01d1da9008bbc914d57151c66b91e26b9c8d227ca6db294fc922a210e",
         "tests/public.json": "sha256:9946073ff982fab1a300b80f23e9a6c60e387f90304cda08d170fb2c2f1ccfcc",
-        "x86_64/code.hex": "sha256:ed0dd36c7f225d6f8f22df5a2f97003bcac415cbc3a31af952b0dd0ee965120e"
+        "x86_64/code.hex": "sha256:528fad45102aa992d2a86f052db9a0e161a5dd4b164eed3b73710a9bb85d1f2f"
       },
-      "bundle_digest": "sha256:fd38033398d75dee74daabf121d0823c561709eaeafd41ed36bc0eaa7cecdb15",
+      "bundle_digest": "sha256:6d9addc35da3300796e2a1d138e5f004fef2ca53db4d51c95895fbef23cb6c25",
       "tests_digest": "sha256:e2249d7103d564b2596351cf18bb70d3ef883677dd6d4cbecbc28cae7c44905c"
     },
     "arm64": {
@@ -462,13 +462,13 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/mesh_bevel_vertex@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:2b2e07c5334a738771cd28d439204c858194c81d46a4bd984f55a048dc60d498",
+        "arm64/code.hex": "sha256:94c0bc30ec6c33c127c94a76d44bc909a6b744cf8ed2db664a9858cf19c22c2e",
         "arm64/proof.json": "sha256:674153fa90ac0f3662a1bab5a57321dfcd78857f4cc4d1ac34d23c11d8a2d28f",
         "arm64/spec.json": "sha256:1751d174c1dd1d9e0a6fc79905aff4faa2d4bd62e6d9dc5ca72d760d566771ad",
         "intent.md": "sha256:d161bfc01d1da9008bbc914d57151c66b91e26b9c8d227ca6db294fc922a210e",
         "tests/public.json": "sha256:9946073ff982fab1a300b80f23e9a6c60e387f90304cda08d170fb2c2f1ccfcc"
       },
-      "bundle_digest": "sha256:f80c53701c35f84027aa26902d6ee504ab87f8474cd915d3588b714fae14984c",
+      "bundle_digest": "sha256:3257be56c8eb23dcdff3c15ba9e3f57054d0eb8f3165ada7ad6a4425a78e36e4",
       "tests_digest": "sha256:e2249d7103d564b2596351cf18bb70d3ef883677dd6d4cbecbc28cae7c44905c"
     },
     "wasm32": {
@@ -534,10 +534,10 @@
       "proof_notes": "Verified wasm32 implementation of geom/mesh_bevel_vertex@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "intent.md": "sha256:d161bfc01d1da9008bbc914d57151c66b91e26b9c8d227ca6db294fc922a210e",
-        "wasm32/code.hex": "sha256:cb97ef0c32eee31755ad85344b2d4a14a6b0173886c41819d3d704e2edd45b7f",
+        "wasm32/code.hex": "sha256:6b52622f80c0a118092afb2a5eabe37e6f04ec7541d21235b7b3432e6b80d8d2",
         "wasm32/tests/public.json": "sha256:89d8e19ab9ac09a0352a22c6563a88c0d85561905ea5aca94523ed8f96f1cffb"
       },
-      "bundle_digest": "sha256:17761894c2ca3ad447b0401f7249a10c70bae311991b0d92799905cf99b2efca",
+      "bundle_digest": "sha256:b99885a1ea92b4a461b1d56d0a73ca7133e61410d2eb352795ad6040493a7f4a",
       "tests_digest": "sha256:31da644d8d9f5585aa4bba89fa1a976667b713c88ee8bef86c4cc68fd8efe280"
     }
   }

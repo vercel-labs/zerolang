@@ -1,13 +1,13 @@
 ; timer/wheel_slot_at_level (linux-x86_64, zerolang-leaf-v1)
 ; rdi = tick (u64), rsi = level (0..255) -> rax = (tick >> (6 * level)) & 63 for level in 0..3, else -1
-0000: 83 fe 03 ; cmp esi, 3
-0003: 76 06    ; jbe ok
-0005: 31 c0    ; xor eax, eax
-0007: 48 ff c8 ; dec rax
-000a: c3       ; ret
-000b: 8d 0c 76 ; ok: lea ecx, [rsi + rsi*2]
-000e: 01 c9    ; add ecx, ecx
-0010: 48 89 f8 ; mov rax, rdi
-0013: 48 d3 e8 ; shr rax, cl
-0016: 83 e0 3f ; and eax, 63
-0019: c3       ; ret
+0000: 83 fe 03
+0003: 76 06
+0005: 31 c0
+0007: 48 ff c8
+000a: c3
+000b: 8d 0c 76
+000e: 01 c9
+0010: 48 89 f8
+0013: 48 d3 e8
+0016: 83 e0 3f
+0019: c3

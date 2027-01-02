@@ -1,26 +1,26 @@
 ; mime/multipart_delim_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 0 (none), 1 (--boundary), 2 (--boundary--)
-0000: 48 83 fe 03    ; cmp rsi, 3
-0004: 72 3d          ; jb ret0 (0x43)
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 83 f8 2d       ; cmp eax, 0x2d
-000c: 75 35          ; jne ret0 (0x43)
-000e: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
-0012: 83 f8 2d       ; cmp eax, 0x2d
-0015: 75 2c          ; jne ret0 (0x43)
-0017: 48 83 fe 05    ; cmp rsi, 5
-001b: 72 20          ; jb ret1 (0x3d)
-001d: 48 8d 4e fe    ; lea rcx, [rsi - 2]
-0021: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0025: 83 f8 2d       ; cmp eax, 0x2d
-0028: 75 13          ; jne ret1 (0x3d)
-002a: 48 8d 4e ff    ; lea rcx, [rsi - 1]
-002e: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0032: 83 f8 2d       ; cmp eax, 0x2d
-0035: 75 06          ; jne ret1 (0x3d)
-0037: b8 02 00 00 00 ; mov eax, 2
-003c: c3             ; ret
-003d: b8 01 00 00 00 ; ret1: mov eax, 1
-0042: c3             ; ret
-0043: 31 c0          ; ret0: xor eax, eax
-0045: c3             ; ret
+0000: 48 83 fe 03
+0004: 72 3d
+0006: 0f b6 07
+0009: 83 f8 2d
+000c: 75 35
+000e: 0f b6 47 01
+0012: 83 f8 2d
+0015: 75 2c
+0017: 48 83 fe 05
+001b: 72 20
+001d: 48 8d 4e fe
+0021: 0f b6 04 0f
+0025: 83 f8 2d
+0028: 75 13
+002a: 48 8d 4e ff
+002e: 0f b6 04 0f
+0032: 83 f8 2d
+0035: 75 06
+0037: b8 02 00 00 00
+003c: c3
+003d: b8 01 00 00 00
+0042: c3
+0043: 31 c0
+0045: c3

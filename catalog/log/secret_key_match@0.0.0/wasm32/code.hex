@@ -14,14 +14,14 @@
 003d: 01                                                                            ; 1 body
 003e: bc 01                                                                         ; body size (188 bytes)
 0040: 02 01 7f 01 7e                                                                ; locals: i (2: i32), acc (3: i64)
-0045: 02 40 03 40                                                                   ; block $done; loop $loop
-0049: 20 02 20 01 4f 0d 01                                                          ; if i >=u len br $done
-0050: 20 03 42 08 86 20 00 20 02 6a 2d 00 00 41 20 72 ad 84 22 03                   ; acc = (acc << 8) | (key[i] | 0x20)
-0064: 42 ff ff ff 07 83 42 f9 ca ad 03 51 04 40 41 01 0f 0b                         ; "key"
-0076: 20 03 42 ff ff ff ff 0f 83 42 f3 e6 85 83 07 51 04 40 41 01 0f 0b             ; "pass"
-008c: 20 03 42 ff ff ff ff 0f 83 42 e8 e8 d5 8b 06 51 04 40 41 01 0f 0b             ; "auth"
-00a2: 20 03 42 ff ff ff ff ff 1f 83 42 ee ca ad fb c6 0e 51 04 40 41 01 0f 0b       ; "token"
-00ba: 20 03 42 ff ff ff ff ff ff 3f 83 42 f4 ca c9 9b d6 ec 1c 51 04 40 41 01 0f 0b ; "secret"
-00d4: 20 03 42 ff ff ff ff ff ff 3f 83 42 e5 d2 ad fb f6 ed 18 51 04 40 41 01 0f 0b ; "cookie"
-00ee: 20 02 41 01 6a 21 02 0c 00 0b 0b                                              ; i += 1; br $loop; end; end
-00f9: 41 00 0b                                                                      ; return 0; end
+0045: 02 40 03 40
+0049: 20 02 20 01 4f 0d 01
+0050: 20 03 42 08 86 20 00 20 02 6a 2d 00 00 41 20 72 ad 84 22 03
+0064: 42 ff ff ff 07 83 42 f9 ca ad 03 51 04 40 41 01 0f 0b
+0076: 20 03 42 ff ff ff ff 0f 83 42 f3 e6 85 83 07 51 04 40 41 01 0f 0b
+008c: 20 03 42 ff ff ff ff 0f 83 42 e8 e8 d5 8b 06 51 04 40 41 01 0f 0b
+00a2: 20 03 42 ff ff ff ff ff 1f 83 42 ee ca ad fb c6 0e 51 04 40 41 01 0f 0b
+00ba: 20 03 42 ff ff ff ff ff ff 3f 83 42 f4 ca c9 9b d6 ec 1c 51 04 40 41 01 0f 0b
+00d4: 20 03 42 ff ff ff ff ff ff 3f 83 42 e5 d2 ad fb f6 ed 18 51 04 40 41 01 0f 0b
+00ee: 20 02 41 01 6a 21 02 0c 00 0b 0b
+00f9: 41 00 0b

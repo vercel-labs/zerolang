@@ -1,116 +1,116 @@
-0000: 45 31 c0                         ; xor r8d, r8d
-0003: 49 89 f9                         ; mov r9, rdi
-0006: 49 89 f2                         ; mov r10, rsi
-0009: 45 0f 57 e4                      ; xorps xmm12, xmm12
-000d: 41 bb 00 00 80 3f                ; mov r11d, 0x3f800000
-0013: 66 45 0f 6e eb                   ; movd xmm13, r11d
-0018: 49 39 d0                         ; cmp r8, rdx
-001b: 0f 83 d4 01 00 00                ; jae +0x1d4
-0021: f3 41 0f 10 41 0c                ; movss xmm0, [r9+12]
-0027: f3 41 0f 10 49 10                ; movss xmm1, [r9+16]
-002d: f3 41 0f 10 51 14                ; movss xmm2, [r9+20]
-0033: f3 41 0f 10 59 18                ; movss xmm3, [r9+24]
-0039: 0f 28 e0                         ; movaps xmm4, xmm0
-003c: f3 0f 59 e4                      ; mulss xmm4, xmm4
-0040: 0f 28 e9                         ; movaps xmm5, xmm1
-0043: f3 0f 59 ed                      ; mulss xmm5, xmm5
-0047: f3 0f 58 e5                      ; addss xmm4, xmm5
-004b: 0f 28 ea                         ; movaps xmm5, xmm2
-004e: f3 0f 59 ed                      ; mulss xmm5, xmm5
-0052: f3 0f 58 e5                      ; addss xmm4, xmm5
-0056: 0f 28 eb                         ; movaps xmm5, xmm3
-0059: f3 0f 59 ed                      ; mulss xmm5, xmm5
-005d: f3 0f 58 e5                      ; addss xmm4, xmm5
-0061: 41 0f 2f e4                      ; comiss xmm4, xmm12
-0065: 76 1e                            ; jbe +30
-0067: f3 0f 51 e4                      ; sqrtss xmm4, xmm4
-006b: 41 0f 28 ed                      ; movaps xmm5, xmm13
-006f: f3 0f 5e ec                      ; divss xmm5, xmm4
-0073: f3 0f 59 c5                      ; mulss xmm0, xmm5
-0077: f3 0f 59 cd                      ; mulss xmm1, xmm5
-007b: f3 0f 59 d5                      ; mulss xmm2, xmm5
-007f: f3 0f 59 dd                      ; mulss xmm3, xmm5
-0083: eb 0d                            ; jmp +13
-0085: 0f 57 c0                         ; xorps xmm0, xmm0
-0088: 0f 57 c9                         ; xorps xmm1, xmm1
-008b: 0f 57 d2                         ; xorps xmm2, xmm2
-008e: 41 0f 28 dd                      ; movaps xmm3, xmm13
-0092: 0f 28 e0                         ; movaps xmm4, xmm0
-0095: f3 0f 58 e4                      ; addss xmm4, xmm4
-0099: 0f 28 e9                         ; movaps xmm5, xmm1
-009c: f3 0f 58 ed                      ; addss xmm5, xmm5
-00a0: 0f 28 f2                         ; movaps xmm6, xmm2
-00a3: f3 0f 58 f6                      ; addss xmm6, xmm6
-00a7: 0f 28 fc                         ; movaps xmm7, xmm4
-00aa: f3 0f 59 f8                      ; mulss xmm7, xmm0
-00ae: 44 0f 28 c5                      ; movaps xmm8, xmm5
-00b2: f3 44 0f 59 c1                   ; mulss xmm8, xmm1
-00b7: 44 0f 28 ce                      ; movaps xmm9, xmm6
-00bb: f3 44 0f 59 ca                   ; mulss xmm9, xmm2
-00c0: 44 0f 28 d4                      ; movaps xmm10, xmm4
-00c4: f3 44 0f 59 d1                   ; mulss xmm10, xmm1
-00c9: 44 0f 28 dc                      ; movaps xmm11, xmm4
-00cd: f3 44 0f 59 da                   ; mulss xmm11, xmm2
-00d2: 44 0f 28 f5                      ; movaps xmm14, xmm5
-00d6: f3 44 0f 59 f2                   ; mulss xmm14, xmm2
-00db: f3 0f 59 e3                      ; mulss xmm4, xmm3
-00df: f3 0f 59 eb                      ; mulss xmm5, xmm3
-00e3: f3 0f 59 f3                      ; mulss xmm6, xmm3
-00e7: f3 41 0f 10 41 1c                ; movss xmm0, [r9+28]
-00ed: 41 0f 28 cd                      ; movaps xmm1, xmm13
-00f1: f3 41 0f 5c c8                   ; subss xmm1, xmm8
-00f6: f3 41 0f 5c c9                   ; subss xmm1, xmm9
-00fb: f3 0f 59 c8                      ; mulss xmm1, xmm0
-00ff: f3 41 0f 11 0a                   ; movss [r10], xmm1
-0104: 41 0f 28 ca                      ; movaps xmm1, xmm10
-0108: f3 0f 58 ce                      ; addss xmm1, xmm6
-010c: f3 0f 59 c8                      ; mulss xmm1, xmm0
-0110: f3 41 0f 11 4a 04                ; movss [r10+4], xmm1
-0116: 41 0f 28 cb                      ; movaps xmm1, xmm11
-011a: f3 0f 5c cd                      ; subss xmm1, xmm5
-011e: f3 0f 59 c8                      ; mulss xmm1, xmm0
-0122: f3 41 0f 11 4a 08                ; movss [r10+8], xmm1
-0128: f3 45 0f 11 62 0c                ; movss [r10+12], xmm12
-012e: f3 41 0f 10 41 20                ; movss xmm0, [r9+32]
-0134: 41 0f 28 ca                      ; movaps xmm1, xmm10
-0138: f3 0f 5c ce                      ; subss xmm1, xmm6
-013c: f3 0f 59 c8                      ; mulss xmm1, xmm0
-0140: f3 41 0f 11 4a 10                ; movss [r10+16], xmm1
-0146: 41 0f 28 cd                      ; movaps xmm1, xmm13
-014a: f3 0f 5c cf                      ; subss xmm1, xmm7
-014e: f3 41 0f 5c c9                   ; subss xmm1, xmm9
-0153: f3 0f 59 c8                      ; mulss xmm1, xmm0
-0157: f3 41 0f 11 4a 14                ; movss [r10+20], xmm1
-015d: 41 0f 28 ce                      ; movaps xmm1, xmm14
-0161: f3 0f 58 cc                      ; addss xmm1, xmm4
-0165: f3 0f 59 c8                      ; mulss xmm1, xmm0
-0169: f3 41 0f 11 4a 18                ; movss [r10+24], xmm1
-016f: f3 45 0f 11 62 1c                ; movss [r10+28], xmm12
-0175: f3 41 0f 10 41 24                ; movss xmm0, [r9+36]
-017b: 41 0f 28 cb                      ; movaps xmm1, xmm11
-017f: f3 0f 58 cd                      ; addss xmm1, xmm5
-0183: f3 0f 59 c8                      ; mulss xmm1, xmm0
-0187: f3 41 0f 11 4a 20                ; movss [r10+32], xmm1
-018d: 41 0f 28 ce                      ; movaps xmm1, xmm14
-0191: f3 0f 5c cc                      ; subss xmm1, xmm4
-0195: f3 0f 59 c8                      ; mulss xmm1, xmm0
-0199: f3 41 0f 11 4a 24                ; movss [r10+36], xmm1
-019f: 41 0f 28 cd                      ; movaps xmm1, xmm13
-01a3: f3 0f 5c cf                      ; subss xmm1, xmm7
-01a7: f3 41 0f 5c c8                   ; subss xmm1, xmm8
-01ac: f3 0f 59 c8                      ; mulss xmm1, xmm0
-01b0: f3 41 0f 11 4a 28                ; movss [r10+40], xmm1
-01b6: f3 45 0f 11 62 2c                ; movss [r10+44], xmm12
-01bc: f3 41 0f 10 01                   ; movss xmm0, [r9]
-01c1: f3 41 0f 11 42 30                ; movss [r10+48], xmm0
-01c7: f3 41 0f 10 41 04                ; movss xmm0, [r9+4]
-01cd: f3 41 0f 11 42 34                ; movss [r10+52], xmm0
-01d3: f3 41 0f 10 41 08                ; movss xmm0, [r9+8]
-01d9: f3 41 0f 11 42 38                ; movss [r10+56], xmm0
-01df: f3 45 0f 11 6a 3c                ; movss [r10+60], xmm13
-01e5: 49 ff c0                         ; inc r8
-01e8: 49 83 c1 28                      ; add r9, 40
-01ec: 49 83 c2 40                      ; add r10, 64
-01f0: e9 23 fe ff ff                   ; jmp -477
-01f5: 31 c0                            ; xor eax, eax
-01f7: c3                               ; ret
+0000: 45 31 c0
+0003: 49 89 f9
+0006: 49 89 f2
+0009: 45 0f 57 e4
+000d: 41 bb 00 00 80 3f
+0013: 66 45 0f 6e eb
+0018: 49 39 d0
+001b: 0f 83 d4 01 00 00
+0021: f3 41 0f 10 41 0c
+0027: f3 41 0f 10 49 10
+002d: f3 41 0f 10 51 14
+0033: f3 41 0f 10 59 18
+0039: 0f 28 e0
+003c: f3 0f 59 e4
+0040: 0f 28 e9
+0043: f3 0f 59 ed
+0047: f3 0f 58 e5
+004b: 0f 28 ea
+004e: f3 0f 59 ed
+0052: f3 0f 58 e5
+0056: 0f 28 eb
+0059: f3 0f 59 ed
+005d: f3 0f 58 e5
+0061: 41 0f 2f e4
+0065: 76 1e
+0067: f3 0f 51 e4
+006b: 41 0f 28 ed
+006f: f3 0f 5e ec
+0073: f3 0f 59 c5
+0077: f3 0f 59 cd
+007b: f3 0f 59 d5
+007f: f3 0f 59 dd
+0083: eb 0d
+0085: 0f 57 c0
+0088: 0f 57 c9
+008b: 0f 57 d2
+008e: 41 0f 28 dd
+0092: 0f 28 e0
+0095: f3 0f 58 e4
+0099: 0f 28 e9
+009c: f3 0f 58 ed
+00a0: 0f 28 f2
+00a3: f3 0f 58 f6
+00a7: 0f 28 fc
+00aa: f3 0f 59 f8
+00ae: 44 0f 28 c5
+00b2: f3 44 0f 59 c1
+00b7: 44 0f 28 ce
+00bb: f3 44 0f 59 ca
+00c0: 44 0f 28 d4
+00c4: f3 44 0f 59 d1
+00c9: 44 0f 28 dc
+00cd: f3 44 0f 59 da
+00d2: 44 0f 28 f5
+00d6: f3 44 0f 59 f2
+00db: f3 0f 59 e3
+00df: f3 0f 59 eb
+00e3: f3 0f 59 f3
+00e7: f3 41 0f 10 41 1c
+00ed: 41 0f 28 cd
+00f1: f3 41 0f 5c c8
+00f6: f3 41 0f 5c c9
+00fb: f3 0f 59 c8
+00ff: f3 41 0f 11 0a
+0104: 41 0f 28 ca
+0108: f3 0f 58 ce
+010c: f3 0f 59 c8
+0110: f3 41 0f 11 4a 04
+0116: 41 0f 28 cb
+011a: f3 0f 5c cd
+011e: f3 0f 59 c8
+0122: f3 41 0f 11 4a 08
+0128: f3 45 0f 11 62 0c
+012e: f3 41 0f 10 41 20
+0134: 41 0f 28 ca
+0138: f3 0f 5c ce
+013c: f3 0f 59 c8
+0140: f3 41 0f 11 4a 10
+0146: 41 0f 28 cd
+014a: f3 0f 5c cf
+014e: f3 41 0f 5c c9
+0153: f3 0f 59 c8
+0157: f3 41 0f 11 4a 14
+015d: 41 0f 28 ce
+0161: f3 0f 58 cc
+0165: f3 0f 59 c8
+0169: f3 41 0f 11 4a 18
+016f: f3 45 0f 11 62 1c
+0175: f3 41 0f 10 41 24
+017b: 41 0f 28 cb
+017f: f3 0f 58 cd
+0183: f3 0f 59 c8
+0187: f3 41 0f 11 4a 20
+018d: 41 0f 28 ce
+0191: f3 0f 5c cc
+0195: f3 0f 59 c8
+0199: f3 41 0f 11 4a 24
+019f: 41 0f 28 cd
+01a3: f3 0f 5c cf
+01a7: f3 41 0f 5c c8
+01ac: f3 0f 59 c8
+01b0: f3 41 0f 11 4a 28
+01b6: f3 45 0f 11 62 2c
+01bc: f3 41 0f 10 01
+01c1: f3 41 0f 11 42 30
+01c7: f3 41 0f 10 41 04
+01cd: f3 41 0f 11 42 34
+01d3: f3 41 0f 10 41 08
+01d9: f3 41 0f 11 42 38
+01df: f3 45 0f 11 6a 3c
+01e5: 49 ff c0
+01e8: 49 83 c1 28
+01ec: 49 83 c2 40
+01f0: e9 23 fe ff ff
+01f5: 31 c0
+01f7: c3

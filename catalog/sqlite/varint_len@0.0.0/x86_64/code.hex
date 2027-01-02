@@ -1,21 +1,21 @@
 ; sqlite/varint_len (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = encoded SQLite 3 varint length (1..9), or -1 if truncated
-0000: 31 c9          ; xor ecx, ecx
-0002: 48 83 f9 08    ; loop: cmp rcx, 8
-0006: 73 17          ; jae ninth (001f)
-0008: 48 39 f1       ; cmp rcx, rsi
-000b: 73 1e          ; jae fail (002b)
-000d: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0011: a8 80          ; test al, 0x80
-0013: 74 05          ; jz found (001a)
-0015: 48 ff c1       ; inc rcx
-0018: eb e8          ; jmp loop (0002)
-001a: 48 8d 41 01    ; found: lea rax, [rcx + 1]
-001e: c3             ; ret
-001f: 48 83 fe 09    ; ninth: cmp rsi, 9
-0023: 72 06          ; jb fail (002b)
-0025: b8 09 00 00 00 ; mov eax, 9
-002a: c3             ; ret
-002b: 31 c0          ; fail: xor eax, eax
-002d: 48 ff c8       ; dec rax
-0030: c3             ; ret
+0000: 31 c9
+0002: 48 83 f9 08
+0006: 73 17
+0008: 48 39 f1
+000b: 73 1e
+000d: 0f b6 04 0f
+0011: a8 80
+0013: 74 05
+0015: 48 ff c1
+0018: eb e8
+001a: 48 8d 41 01
+001e: c3
+001f: 48 83 fe 09
+0023: 72 06
+0025: b8 09 00 00 00
+002a: c3
+002b: 31 c0
+002d: 48 ff c8
+0030: c3

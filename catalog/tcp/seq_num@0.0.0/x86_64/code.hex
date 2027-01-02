@@ -1,18 +1,18 @@
 ; tcp/seq_num (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = big-endian u32 TCP sequence number at buf[4..8) if len >= 20, else -1
-0000: 48 83 fe 14 ; cmp rsi, 20
-0004: 72 20       ; jb fail
-0006: 0f b6 47 04 ; movzx eax, byte ptr [rdi + 4]
-000a: c1 e0 08    ; shl eax, 8
-000d: 0f b6 57 05 ; movzx edx, byte ptr [rdi + 5]
-0011: 09 d0       ; or eax, edx
-0013: c1 e0 08    ; shl eax, 8
-0016: 0f b6 57 06 ; movzx edx, byte ptr [rdi + 6]
-001a: 09 d0       ; or eax, edx
-001c: c1 e0 08    ; shl eax, 8
-001f: 0f b6 57 07 ; movzx edx, byte ptr [rdi + 7]
-0023: 09 d0       ; or eax, edx
-0025: c3          ; ret
-0026: 31 c0       ; fail: xor eax, eax
-0028: 48 ff c8    ; dec rax
-002b: c3          ; ret
+0000: 48 83 fe 14
+0004: 72 20
+0006: 0f b6 47 04
+000a: c1 e0 08
+000d: 0f b6 57 05
+0011: 09 d0
+0013: c1 e0 08
+0016: 0f b6 57 06
+001a: 09 d0
+001c: c1 e0 08
+001f: 0f b6 57 07
+0023: 09 d0
+0025: c3
+0026: 31 c0
+0028: 48 ff c8
+002b: c3

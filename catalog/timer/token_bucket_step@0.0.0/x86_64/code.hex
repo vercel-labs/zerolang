@@ -1,13 +1,13 @@
 ; timer/token_bucket_step (linux-x86_64, zerolang-leaf-v1)
 ; rdi = tokens, rsi = capacity, rdx = refill, rcx = cost (all 0..0x7fffffff)
 ; -> rax = avail - cost if avail >= cost else -1, where avail = min(tokens + refill, capacity)
-0000: 48 8d 04 17 ; lea rax, [rdi + rdx]
-0004: 48 39 f0    ; cmp rax, rsi
-0007: 48 0f 47 c6 ; cmova rax, rsi
-000b: 48 39 c8    ; cmp rax, rcx
-000e: 72 04       ; jb deny
-0010: 48 29 c8    ; sub rax, rcx
-0013: c3          ; ret
-0014: 31 c0       ; deny: xor eax, eax
-0016: 48 ff c8    ; dec rax
-0019: c3          ; ret
+0000: 48 8d 04 17
+0004: 48 39 f0
+0007: 48 0f 47 c6
+000b: 48 39 c8
+000e: 72 04
+0010: 48 29 c8
+0013: c3
+0014: 31 c0
+0016: 48 ff c8
+0019: c3

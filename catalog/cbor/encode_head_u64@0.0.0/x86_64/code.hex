@@ -1,43 +1,43 @@
 ; cbor/encode_head_u64 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst, rsi = cap, rdx = mt (0..255), rcx = val (u64) -> rax = bytes written (1, 2, 3, 5, 9), or 0
-0000: 48 83 fa 06          ; cmp rdx, 6
-0004: 77 6d                ; ja ret0
-0006: c1 e2 05             ; shl edx, 5
-0009: 48 83 f9 18          ; cmp rcx, 24
-000d: 73 0f                ; jae multi
-000f: 48 85 f6             ; test rsi, rsi
-0012: 74 5f                ; jz ret0
-0014: 09 ca                ; or edx, ecx
-0016: 88 17                ; mov byte ptr [rdi], dl
-0018: b8 01 00 00 00       ; mov eax, 1
-001d: c3                   ; ret
-001e: b8 01 00 00 00       ; multi: mov eax, 1
-0023: 83 ca 18             ; or edx, 24
-0026: 48 81 f9 00 01 00 00 ; cmp rcx, 256
-002d: 72 24                ; jb write_n
-002f: d1 e0                ; shl eax, 1
-0031: 83 c2 01             ; add edx, 1
-0034: 48 81 f9 00 00 01 00 ; cmp rcx, 65536
-003b: 72 16                ; jb write_n
-003d: d1 e0                ; shl eax, 1
-003f: 83 c2 01             ; add edx, 1
-0042: 49 89 c8             ; mov r8, rcx
-0045: 49 c1 e8 20          ; shr r8, 32
-0049: 4d 85 c0             ; test r8, r8
-004c: 74 05                ; jz write_n
-004e: d1 e0                ; shl eax, 1
-0050: 83 c2 01             ; add edx, 1
-0053: 4c 8d 40 01          ; write_n: lea r8, [rax + 1]
-0057: 4c 39 c6             ; cmp rsi, r8
-005a: 72 17                ; jb ret0
-005c: 88 17                ; mov byte ptr [rdi], dl
-005e: 48 39 f0             ; loop: cmp rax, rsi
-0061: 73 10                ; jae ret0
-0063: 88 0c 07             ; mov byte ptr [rdi + rax], cl
-0066: 48 c1 e9 08          ; shr rcx, 8
-006a: 48 ff c8             ; dec rax
-006d: 75 ef                ; jnz loop
-006f: 4c 89 c0             ; mov rax, r8
-0072: c3                   ; ret
-0073: 31 c0                ; ret0: xor eax, eax
-0075: c3                   ; ret
+0000: 48 83 fa 06
+0004: 77 6d
+0006: c1 e2 05
+0009: 48 83 f9 18
+000d: 73 0f
+000f: 48 85 f6
+0012: 74 5f
+0014: 09 ca
+0016: 88 17
+0018: b8 01 00 00 00
+001d: c3
+001e: b8 01 00 00 00
+0023: 83 ca 18
+0026: 48 81 f9 00 01 00 00
+002d: 72 24
+002f: d1 e0
+0031: 83 c2 01
+0034: 48 81 f9 00 00 01 00
+003b: 72 16
+003d: d1 e0
+003f: 83 c2 01
+0042: 49 89 c8
+0045: 49 c1 e8 20
+0049: 4d 85 c0
+004c: 74 05
+004e: d1 e0
+0050: 83 c2 01
+0053: 4c 8d 40 01
+0057: 4c 39 c6
+005a: 72 17
+005c: 88 17
+005e: 48 39 f0
+0061: 73 10
+0063: 88 0c 07
+0066: 48 c1 e9 08
+006a: 48 ff c8
+006d: 75 ef
+006f: 4c 89 c0
+0072: c3
+0073: 31 c0
+0075: c3

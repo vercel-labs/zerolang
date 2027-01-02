@@ -1,50 +1,50 @@
-0000: 00 00 40 bd ; ldr  s0, [x0]                ; px
-0004: 01 04 40 bd ; ldr  s1, [x0, #4]            ; py
-0008: 02 08 40 bd ; ldr  s2, [x0, #8]            ; pz
-000c: 23 00 40 bd ; ldr  s3, [x1]                ; half_len_x
-0010: 24 04 40 bd ; ldr  s4, [x1, #4]            ; half_height_y
-0014: 25 08 40 bd ; ldr  s5, [x1, #8]            ; spine_half_z
-0018: 26 0c 40 bd ; ldr  s6, [x1, #12]           ; edge_half_z
-001c: 27 10 40 bd ; ldr  s7, [x1, #16]           ; bevel_r
-0020: e3 4d 82 52 ; movz w3, #0x126f             ; 0.001f (0x3a83126f)
-0024: 63 50 a7 72 ; movk w3, #0x3a83, lsl #16
-0028: 70 00 27 1e ; fmov s16, w3                 ; 0.001f
-002c: 11 10 2e 1e ; fmov s17, #1.0               ; 1.0f
-0030: 12 04 00 4f ; movi v18.4s, #0              ; 0.0f
-0034: 93 28 24 1e ; fadd s19, s4, s4             ; full_h = 2 * half_height_y
-0038: 73 4a 30 1e ; fmax s19, s19, s16           ; max(full_h, 0.001)
-003c: 34 28 24 1e ; fadd s20, s1, s4             ; py + half_height_y
-0040: 94 1a 33 1e ; fdiv s20, s20, s19           ; (py + hh) / full_h
-0044: 94 4a 32 1e ; fmax s20, s20, s18           ; >= 0.0
-0048: 94 5a 31 1e ; fmin s20, s20, s17           ; ty in [0, 1]
-004c: b5 38 26 1e ; fsub s21, s5, s6             ; dz = spine - edge
-0050: b6 0a 34 1e ; fmul s22, s21, s20           ; dz * ty
-0054: d6 28 36 1e ; fadd s22, s6, s22            ; hz = edge + dz*ty
-0058: 00 c0 20 1e ; fabs s0, s0                  ; abs(px)
-005c: 00 38 23 1e ; fsub s0, s0, s3              ; qx
-0060: 21 c0 20 1e ; fabs s1, s1                  ; abs(py)
-0064: 21 38 24 1e ; fsub s1, s1, s4              ; qy
-0068: 42 c0 20 1e ; fabs s2, s2                  ; abs(pz)
-006c: 42 38 36 1e ; fsub s2, s2, s22             ; qz
-0070: 03 48 32 1e ; fmax s3, s0, s18             ; max(qx, 0)
-0074: 63 08 23 1e ; fmul s3, s3, s3              ; ox^2
-0078: 24 48 32 1e ; fmax s4, s1, s18             ; max(qy, 0)
-007c: 84 08 24 1e ; fmul s4, s4, s4              ; oy^2
-0080: 63 28 24 1e ; fadd s3, s3, s4
-0084: 44 48 32 1e ; fmax s4, s2, s18             ; max(qz, 0)
-0088: 84 08 24 1e ; fmul s4, s4, s4              ; oz^2
-008c: 63 28 24 1e ; fadd s3, s3, s4
-0090: 63 c0 21 1e ; fsqrt s3, s3                 ; outside = len(max(q, 0))
-0094: 00 48 21 1e ; fmax s0, s0, s1              ; max(qx, qy)
-0098: 00 48 22 1e ; fmax s0, s0, s2              ; max(qx, qy, qz)
-009c: 00 58 32 1e ; fmin s0, s0, s18             ; inside = min(max(q), 0)
-00a0: 00 28 23 1e ; fadd s0, s0, s3              ; raw_d = inside + outside
-00a4: b5 1a 33 1e ; fdiv s21, s21, s19           ; slope = dz / full_h
-00a8: b5 0a 35 1e ; fmul s21, s21, s21           ; slope^2
-00ac: b5 2a 31 1e ; fadd s21, s21, s17           ; 1 + slope^2
-00b0: b5 c2 21 1e ; fsqrt s21, s21               ; sqrt(1 + slope^2)
-00b4: 00 18 35 1e ; fdiv s0, s0, s21             ; raw_d / sqrt(1 + slope^2)
-00b8: 00 38 27 1e ; fsub s0, s0, s7              ; - bevel_r
-00bc: 40 00 00 bd ; str  s0, [x2]                ; store signed_dist
-00c0: 00 00 80 d2 ; movz x0, #0                  ; status = 0
-00c4: c0 03 5f d6 ; ret
+0000: 00 00 40 bd
+0004: 01 04 40 bd
+0008: 02 08 40 bd
+000c: 23 00 40 bd
+0010: 24 04 40 bd
+0014: 25 08 40 bd
+0018: 26 0c 40 bd
+001c: 27 10 40 bd
+0020: e3 4d 82 52
+0024: 63 50 a7 72
+0028: 70 00 27 1e
+002c: 11 10 2e 1e
+0030: 12 04 00 4f
+0034: 93 28 24 1e
+0038: 73 4a 30 1e
+003c: 34 28 24 1e
+0040: 94 1a 33 1e
+0044: 94 4a 32 1e
+0048: 94 5a 31 1e
+004c: b5 38 26 1e
+0050: b6 0a 34 1e
+0054: d6 28 36 1e
+0058: 00 c0 20 1e
+005c: 00 38 23 1e
+0060: 21 c0 20 1e
+0064: 21 38 24 1e
+0068: 42 c0 20 1e
+006c: 42 38 36 1e
+0070: 03 48 32 1e
+0074: 63 08 23 1e
+0078: 24 48 32 1e
+007c: 84 08 24 1e
+0080: 63 28 24 1e
+0084: 44 48 32 1e
+0088: 84 08 24 1e
+008c: 63 28 24 1e
+0090: 63 c0 21 1e
+0094: 00 48 21 1e
+0098: 00 48 22 1e
+009c: 00 58 32 1e
+00a0: 00 28 23 1e
+00a4: b5 1a 33 1e
+00a8: b5 0a 35 1e
+00ac: b5 2a 31 1e
+00b0: b5 c2 21 1e
+00b4: 00 18 35 1e
+00b8: 00 38 27 1e
+00bc: 40 00 00 bd
+00c0: 00 00 80 d2
+00c4: c0 03 5f d6

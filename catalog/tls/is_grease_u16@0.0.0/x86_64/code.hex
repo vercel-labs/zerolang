@@ -1,16 +1,16 @@
 ; tls/is_grease_u16 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = v (0..65535) -> rax = 1 if RFC 8701 GREASE value, else 0
-0000: 89 f8             ; mov eax, edi
-0002: 25 0f 0f 00 00    ; and eax, 0x0f0f
-0007: 3d 0a 0a 00 00    ; cmp eax, 0x0a0a
-000c: 75 17             ; jne ret0
-000e: 89 f8             ; mov eax, edi
-0010: c1 e8 08          ; shr eax, 8
-0013: 89 f9             ; mov ecx, edi
-0015: 81 e1 ff 00 00 00 ; and ecx, 0xff
-001b: 39 c8             ; cmp eax, ecx
-001d: 75 06             ; jne ret0
-001f: b8 01 00 00 00    ; mov eax, 1
-0024: c3                ; ret
-0025: 31 c0             ; ret0: xor eax, eax
-0027: c3                ; ret
+0000: 89 f8
+0002: 25 0f 0f 00 00
+0007: 3d 0a 0a 00 00
+000c: 75 17
+000e: 89 f8
+0010: c1 e8 08
+0013: 89 f9
+0015: 81 e1 ff 00 00 00
+001b: 39 c8
+001d: 75 06
+001f: b8 01 00 00 00
+0024: c3
+0025: 31 c0
+0027: c3

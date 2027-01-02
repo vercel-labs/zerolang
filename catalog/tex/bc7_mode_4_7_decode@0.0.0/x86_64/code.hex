@@ -2,38 +2,38 @@
 ; rdi=block(16B), rsi=part_lut(192B), rdx=out_rgba(64B) -> rax (mode 4..7 or -1)
 ; Stack (32B): [0]=lo64, [8]=hi64, [16]=mode, [24]=meta (rot|idxSel<<2|anc2<<4|mask<<8)
 ; Registers: r8=ep0(64b), r9=ep1(64b), r10=pos, r11=pos2, r12=i, r13..r15=scratch
-0000: 53                            ; push rbx
-0001: 55                            ; push rbp
-0002: 41 54                         ; push r12
-0004: 41 55                         ; push r13
-0006: 41 56                         ; push r14
-0008: 41 57                         ; push r15
-000a: 48 83 ec 20                   ; sub rsp, 32
+0000: 53
+0001: 55
+0002: 41 54
+0004: 41 55
+0006: 41 56
+0008: 41 57
+000a: 48 83 ec 20
 ; Load lo64, hi64 & detect mode in {4, 5, 6, 7} from block[0]
-000e: 48 8b 07                      ; mov rax, qword [rdi]
-0011: 48 89 04 24                   ; mov qword [rsp], rax ; lo64
-0015: 48 8b 5f 08                   ; mov rbx, qword [rdi+8]
-0019: 48 89 5c 24 08                ; mov qword [rsp+8], rbx ; hi64
-001e: 25 ff 00 00 00                ; and eax, 0xff ; b0
-0023: 85 c0                         ; test eax, eax
-0025: 0f 84 f4 04 00 00             ; jz ret_err ; -> 0x51f
-002b: a8 0f                         ; test al, 0x0f ; modes 0..3 rejected
-002d: 0f 85 ec 04 00 00             ; jnz ret_err ; -> 0x51f
+000e: 48 8b 07
+0011: 48 89 04 24
+0015: 48 8b 5f 08
+0019: 48 89 5c 24 08
+001e: 25 ff 00 00 00
+0023: 85 c0
+0025: 0f 84 f4 04 00 00
+002b: a8 0f
+002d: 0f 85 ec 04 00 00
 ; Count trailing zeros of b0 in {0x10, 0x20, 0x40, 0x80} -> r15 = mode (4..7)
-0033: 41 bf 04 00 00 00             ; mov r15d, 4
-0039: a8 10                         ; test al, 0x10
-003b: 75 1a                         ; jnz md_ok ; -> 0x057
-003d: 41 bf 05 00 00 00             ; mov r15d, 5
-0043: a8 20                         ; test al, 0x20
-0045: 75 10                         ; jnz md_ok ; -> 0x057
-0047: 41 bf 06 00 00 00             ; mov r15d, 6
-004d: a8 40                         ; test al, 0x40
-004f: 75 06                         ; jnz md_ok ; -> 0x057
-0051: 41 bf 07 00 00 00             ; mov r15d, 7
-0057: 4c 89 7c 24 10                ; md_ok: mov qword [rsp+16], r15 ; mode
-005c: 48 c7 44 24 18 00 00 00 00    ; mov qword [rsp+24], 0 ; meta = 0
-0065: 45 31 c0                      ; xor r8d, r8d ; ep0
-0068: 45 31 c9                      ; xor r9d, r9d ; ep1
+0033: 41 bf 04 00 00 00
+0039: a8 10
+003b: 75 1a
+003d: 41 bf 05 00 00 00
+0043: a8 20
+0045: 75 10
+0047: 41 bf 06 00 00 00
+004d: a8 40
+004f: 75 06
+0051: 41 bf 07 00 00 00
+0057: 4c 89 7c 24 10
+005c: 48 c7 44 24 18 00 00 00 00
+0065: 45 31 c0
+0068: 45 31 c9
 ; === UNIFIED HEADER + ENDPOINT DECODE ===
 ; Set per-mode descriptor:
 ; Mode 4: start=8,  n_ep=2, cb=5, ab=6, pbase=0,  pos=50, pos2=81, rot=(lo>>5)&3, idxSel=(lo>>7)&1
@@ -41,354 +41,354 @@
 ; Mode 6: start=7,  n_ep=2, cb=7, ab=7, pbase=63, pos=65, pos2=0
 ; Mode 7: start=14, n_ep=4, cb=5, ab=5, pbase=94, pos=98, pos2=0, part=(lo>>8)&63 -> part_lut
 ; Pack descriptor into rbp: start(8b) | n_ep<<8(8b) | cb<<16(8b) | ab<<24(8b) | pbase<<32(8b)
-006b: 49 83 ff 04                   ; cmp r15, 4
-006f: 75 2b                         ; jne chk_m5 ; -> 0x09c
-0071: 48 8b 04 24                   ; mov rax, qword [rsp] ; lo64
-0075: 48 c1 e8 05                   ; shr rax, 5
-0079: 83 e0 07                      ; and eax, 7 ; rot | (idxSel << 2)!
-007c: 48 89 44 24 18                ; mov qword [rsp+24], rax ; meta
-0081: 48 bd 08 02 05 06 00 00 00 00 ; mov rbp, 0x0006050208 ; start=8,n=2,cb=5,ab=6,pb=0
-008b: 41 ba 32 00 00 00             ; mov r10d, 50
-0091: 41 bb 51 00 00 00             ; mov r11d, 81
-0097: e9 9e 00 00 00                ; jmp ep_dec ; -> 0x13a
-009c: 49 83 ff 05                   ; chk_m5: cmp r15, 5
-00a0: 75 2b                         ; jne chk_m6 ; -> 0x0cd
-00a2: 48 8b 04 24                   ; mov rax, qword [rsp]
-00a6: 48 c1 e8 06                   ; shr rax, 6
-00aa: 83 e0 03                      ; and eax, 3 ; rot
-00ad: 48 89 44 24 18                ; mov qword [rsp+24], rax
-00b2: 48 bd 08 02 07 08 00 00 00 00 ; mov rbp, 0x0008070208 ; start=8,n=2,cb=7,ab=8,pb=0
-00bc: 41 ba 42 00 00 00             ; mov r10d, 66
-00c2: 41 bb 61 00 00 00             ; mov r11d, 97
-00c8: e9 6d 00 00 00                ; jmp ep_dec ; -> 0x13a
-00cd: 49 83 ff 06                   ; chk_m6: cmp r15, 6
-00d1: 75 18                         ; jne chk_m7 ; -> 0x0eb
-00d3: 48 bd 07 02 07 07 3f 00 00 00 ; mov rbp, 0x3f07070207 ; start=7,n=2,cb=7,ab=7,pb=63
-00dd: 41 ba 41 00 00 00             ; mov r10d, 65
-00e3: 45 31 db                      ; xor r11d, r11d
-00e6: e9 4f 00 00 00                ; jmp ep_dec ; -> 0x13a
+006b: 49 83 ff 04
+006f: 75 2b
+0071: 48 8b 04 24
+0075: 48 c1 e8 05
+0079: 83 e0 07
+007c: 48 89 44 24 18
+0081: 48 bd 08 02 05 06 00 00 00 00
+008b: 41 ba 32 00 00 00
+0091: 41 bb 51 00 00 00
+0097: e9 9e 00 00 00
+009c: 49 83 ff 05
+00a0: 75 2b
+00a2: 48 8b 04 24
+00a6: 48 c1 e8 06
+00aa: 83 e0 03
+00ad: 48 89 44 24 18
+00b2: 48 bd 08 02 07 08 00 00 00 00
+00bc: 41 ba 42 00 00 00
+00c2: 41 bb 61 00 00 00
+00c8: e9 6d 00 00 00
+00cd: 49 83 ff 06
+00d1: 75 18
+00d3: 48 bd 07 02 07 07 3f 00 00 00
+00dd: 41 ba 41 00 00 00
+00e3: 45 31 db
+00e6: e9 4f 00 00 00
 ; Mode 7: part = (lo >> 8) & 63 -> part_lut[part*3]
-00eb: 48 8b 04 24                   ; chk_m7: mov rax, qword [rsp]
-00ef: 48 c1 e8 08                   ; shr rax, 8
-00f3: 83 e0 3f                      ; and eax, 63 ; part (0..63)
-00f6: 48 6b c0 03                   ; imul rax, rax, 3 ; tag="int" [0..189]
-00fa: 0f b7 1c 06                   ; movzx ebx, word [rsi+rax] ; mask (16b)
-00fe: 0f b6 4c 06 02                ; movzx ecx, byte [rsi+rax+2] ; anc2
-0103: 48 83 f9 01                   ; cmp rcx, 1
-0107: 0f 82 12 04 00 00             ; jb ret_err ; -> 0x51f
-010d: 48 83 f9 0f                   ; cmp rcx, 15
-0111: 0f 87 08 04 00 00             ; ja ret_err ; -> 0x51f
-0117: 48 c1 e3 08                   ; shl rbx, 8
-011b: 48 c1 e1 04                   ; shl rcx, 4
-011f: 48 09 cb                      ; or rbx, rcx ; meta = (anc2<<4) | (mask<<8)
-0122: 48 89 5c 24 18                ; mov qword [rsp+24], rbx
-0127: 48 bd 0e 04 05 05 5e 00 00 00 ; mov rbp, 0x5e0505040e ; start=14,n=4,cb=5,ab=5,pb=94
-0131: 41 ba 62 00 00 00             ; mov r10d, 98
-0137: 45 31 db                      ; xor r11d, r11d
+00eb: 48 8b 04 24
+00ef: 48 c1 e8 08
+00f3: 83 e0 3f
+00f6: 48 6b c0 03
+00fa: 0f b7 1c 06
+00fe: 0f b6 4c 06 02
+0103: 48 83 f9 01
+0107: 0f 82 12 04 00 00
+010d: 48 83 f9 0f
+0111: 0f 87 08 04 00 00
+0117: 48 c1 e3 08
+011b: 48 c1 e1 04
+011f: 48 09 cb
+0122: 48 89 5c 24 18
+0127: 48 bd 0e 04 05 05 5e 00 00 00
+0131: 41 ba 62 00 00 00
+0137: 45 31 db
 ; === UNIFIED ENDPOINT EXTRACTION (r12 = e = 0..n_ep-1, r13 = chan = 0..3) ===
 ; Uses r14 = packed 32b RGBA of endpoint e; packs into r8 (e=0,1) or r9 (e=2,3)
-013a: 45 31 e4                      ; ep_dec: xor r12d, r12d ; e = 0
-013d: 48 89 e8                      ; ep_lp: mov rax, rbp
-0140: 48 c1 e8 08                   ; shr rax, 8
-0144: 25 ff 00 00 00                ; and eax, 0xff ; n_ep
-0149: 49 39 c4                      ; cmp r12, rax
-014c: 0f 83 44 01 00 00             ; jae px_start ; -> 0x296
-0152: 49 83 fc 04                   ; cmp r12, 4
-0156: 0f 83 3a 01 00 00             ; jae px_start ; -> 0x296
-015c: 45 31 f6                      ; xor r14d, r14d ; ep_rgba = 0
-015f: 45 31 ed                      ; xor r13d, r13d ; chan = 0..3
-0162: 49 83 fd 04                   ; ch_lp: cmp r13, 4
-0166: 0f 83 07 01 00 00             ; jae ep_pack ; -> 0x273
+013a: 45 31 e4
+013d: 48 89 e8
+0140: 48 c1 e8 08
+0144: 25 ff 00 00 00
+0149: 49 39 c4
+014c: 0f 83 44 01 00 00
+0152: 49 83 fc 04
+0156: 0f 83 3a 01 00 00
+015c: 45 31 f6
+015f: 45 31 ed
+0162: 49 83 fd 04
+0166: 0f 83 07 01 00 00
 ; Compute bit_pos(rcx) = start + chan*(n_ep*cb) + e*nb, where nb(r15) = (chan<3) ? cb : ab
-016c: 48 89 e8                      ; mov rax, rbp
-016f: 48 c1 e8 10                   ; shr rax, 16
-0173: 25 ff 00 00 00                ; and eax, 0xff ; cb
-0178: 49 89 c7                      ; mov r15, rax ; nb = cb
-017b: 49 83 fd 03                   ; cmp r13, 3
-017f: 72 0e                         ; jb nb_ok ; -> 0x18f
-0181: 49 89 ef                      ; mov r15, rbp
-0184: 49 c1 ef 18                   ; shr r15, 24
-0188: 41 81 e7 ff 00 00 00          ; and r15d, 0xff ; nb = ab
-018f: 48 89 eb                      ; nb_ok: mov rbx, rbp
-0192: 48 c1 eb 08                   ; shr rbx, 8
-0196: 81 e3 ff 00 00 00             ; and ebx, 0xff ; n_ep
-019c: 48 0f af c3                   ; imul rax, rbx ; n_ep * cb
-01a0: 49 0f af c5                   ; imul rax, r13 ; chan * n_ep * cb
-01a4: 4c 89 e3                      ; mov rbx, r12 ; e
-01a7: 49 0f af df                   ; imul rbx, r15 ; e * nb
-01ab: 48 01 d8                      ; add rax, rbx
-01ae: 48 89 eb                      ; mov rbx, rbp
-01b1: 81 e3 ff 00 00 00             ; and ebx, 0xff ; start
-01b7: 48 01 d8                      ; add rax, rbx ; bit_pos(rax)
+016c: 48 89 e8
+016f: 48 c1 e8 10
+0173: 25 ff 00 00 00
+0178: 49 89 c7
+017b: 49 83 fd 03
+017f: 72 0e
+0181: 49 89 ef
+0184: 49 c1 ef 18
+0188: 41 81 e7 ff 00 00 00
+018f: 48 89 eb
+0192: 48 c1 eb 08
+0196: 81 e3 ff 00 00 00
+019c: 48 0f af c3
+01a0: 49 0f af c5
+01a4: 4c 89 e3
+01a7: 49 0f af df
+01ab: 48 01 d8
+01ae: 48 89 eb
+01b1: 81 e3 ff 00 00 00
+01b7: 48 01 d8
 ; Read nb(r15) bits at bit_pos(rax) from [rsp](lo64)/[rsp+8](hi64) -> rax
-01ba: 48 89 c1                      ; mov rcx, rax
-01bd: 48 83 f9 40                   ; cmp rcx, 64
-01c1: 73 25                         ; jae ep_hi ; -> 0x1e8
-01c3: 48 8b 04 24                   ; mov rax, qword [rsp] ; lo64
-01c7: 48 d3 e8                      ; shr rax, cl
-01ca: 4a 8d 1c 39                   ; lea rbx, [rcx+r15] ; pos + nb
-01ce: 48 83 fb 40                   ; cmp rbx, 64
-01d2: 76 20                         ; jbe ep_msk ; -> 0x1f4
-01d4: 48 f7 d9                      ; neg rcx
-01d7: 48 83 c1 40                   ; add rcx, 64 ; 64 - pos
-01db: 48 8b 5c 24 08                ; mov rbx, qword [rsp+8] ; hi64
-01e0: 48 d3 e3                      ; shl rbx, cl
-01e3: 48 09 d8                      ; or rax, rbx
-01e6: eb 0c                         ; jmp ep_msk ; -> 0x1f4
-01e8: 48 83 e9 40                   ; ep_hi: sub rcx, 64
-01ec: 48 8b 44 24 08                ; mov rax, qword [rsp+8]
-01f1: 48 d3 e8                      ; shr rax, cl
-01f4: 4c 89 f9                      ; ep_msk: mov rcx, r15 ; nb
-01f7: bb 01 00 00 00                ; mov ebx, 1
-01fc: 48 d3 e3                      ; shl rbx, cl
-01ff: 48 ff cb                      ; dec rbx
-0202: 48 21 d8                      ; and rax, rbx ; raw val (nb bits)
+01ba: 48 89 c1
+01bd: 48 83 f9 40
+01c1: 73 25
+01c3: 48 8b 04 24
+01c7: 48 d3 e8
+01ca: 4a 8d 1c 39
+01ce: 48 83 fb 40
+01d2: 76 20
+01d4: 48 f7 d9
+01d7: 48 83 c1 40
+01db: 48 8b 5c 24 08
+01e0: 48 d3 e3
+01e3: 48 09 d8
+01e6: eb 0c
+01e8: 48 83 e9 40
+01ec: 48 8b 44 24 08
+01f1: 48 d3 e8
+01f4: 4c 89 f9
+01f7: bb 01 00 00 00
+01fc: 48 d3 e3
+01ff: 48 ff cb
+0202: 48 21 d8
 ; Check pbase = (rbp >> 32) & 0xff: if != 0, append P-bit at pbase + e and nb++
-0205: 48 89 eb                      ; mov rbx, rbp
-0208: 48 c1 eb 20                   ; shr rbx, 32
-020c: 81 e3 ff 00 00 00             ; and ebx, 0xff
-0212: 48 85 db                      ; test rbx, rbx
-0215: 74 28                         ; jz ep_unq ; -> 0x23f
-0217: 4a 8d 0c 23                   ; lea rcx, [rbx+r12] ; pbit_pos
-021b: 48 83 f9 40                   ; cmp rcx, 64
-021f: 73 06                         ; jae pb_hi ; -> 0x227
-0221: 48 8b 1c 24                   ; mov rbx, qword [rsp]
-0225: eb 09                         ; jmp pb_sh ; -> 0x230
-0227: 48 83 e9 40                   ; pb_hi: sub rcx, 64
-022b: 48 8b 5c 24 08                ; mov rbx, qword [rsp+8]
-0230: 48 d3 eb                      ; pb_sh: shr rbx, cl
-0233: 83 e3 01                      ; and ebx, 1
-0236: 48 d1 e0                      ; shl rax, 1
-0239: 48 09 d8                      ; or rax, rbx
-023c: 49 ff c7                      ; inc r15 ; effective bits = nb + 1
+0205: 48 89 eb
+0208: 48 c1 eb 20
+020c: 81 e3 ff 00 00 00
+0212: 48 85 db
+0215: 74 28
+0217: 4a 8d 0c 23
+021b: 48 83 f9 40
+021f: 73 06
+0221: 48 8b 1c 24
+0225: eb 09
+0227: 48 83 e9 40
+022b: 48 8b 5c 24 08
+0230: 48 d3 eb
+0233: 83 e3 01
+0236: 48 d1 e0
+0239: 48 09 d8
+023c: 49 ff c7
 ; Unquantize from r15 (5..8) bits to 8 bits: (val << (8-bits)) | (val >> (2*bits - 8))
-023f: 49 83 ff 08                   ; ep_unq: cmp r15, 8
-0243: 73 19                         ; jae ep_ins ; -> 0x25e
-0245: b9 08 00 00 00                ; mov ecx, 8
-024a: 4c 29 f9                      ; sub rcx, r15 ; 8 - bits
-024d: 48 89 c3                      ; mov rbx, rax
-0250: 48 d3 e3                      ; shl rbx, cl
-0253: 4b 8d 4c 3f f8                ; lea rcx, [r15+r15-8] ; 2*bits - 8
-0258: 48 d3 e8                      ; shr rax, cl
-025b: 48 09 d8                      ; or rax, rbx
-025e: 4c 89 e9                      ; ep_ins: mov rcx, r13 ; chan
-0261: 48 c1 e1 03                   ; shl rcx, 3 ; chan * 8
-0265: 48 d3 e0                      ; shl rax, cl
-0268: 49 09 c6                      ; or r14, rax
-026b: 49 ff c5                      ; inc r13
-026e: e9 ef fe ff ff                ; jmp ch_lp ; -> 0x162
+023f: 49 83 ff 08
+0243: 73 19
+0245: b9 08 00 00 00
+024a: 4c 29 f9
+024d: 48 89 c3
+0250: 48 d3 e3
+0253: 4b 8d 4c 3f f8
+0258: 48 d3 e8
+025b: 48 09 d8
+025e: 4c 89 e9
+0261: 48 c1 e1 03
+0265: 48 d3 e0
+0268: 49 09 c6
+026b: 49 ff c5
+026e: e9 ef fe ff ff
 ; Pack r14 into r8 (e=0,1) or r9 (e=2,3) at (e&1)*32
-0273: 4c 89 e1                      ; ep_pack: mov rcx, r12
-0276: 83 e1 01                      ; and ecx, 1
-0279: 48 c1 e1 05                   ; shl rcx, 5 ; 0 or 32
-027d: 49 d3 e6                      ; shl r14, cl
-0280: 49 83 fc 02                   ; cmp r12, 2
-0284: 73 05                         ; jae ep_s1 ; -> 0x28b
-0286: 4d 09 f0                      ; or r8, r14
-0289: eb 03                         ; jmp ep_nx ; -> 0x28e
-028b: 4d 09 f1                      ; ep_s1: or r9, r14
-028e: 49 ff c4                      ; ep_nx: inc r12
-0291: e9 a7 fe ff ff                ; jmp ep_lp ; -> 0x13d
+0273: 4c 89 e1
+0276: 83 e1 01
+0279: 48 c1 e1 05
+027d: 49 d3 e6
+0280: 49 83 fc 02
+0284: 73 05
+0286: 4d 09 f0
+0289: eb 03
+028b: 4d 09 f1
+028e: 49 ff c4
+0291: e9 a7 fe ff ff
 ; === DECODE ALL 16 PIXELS (r12 = i = 0..15) ===
 ; r10 = pos1, r11 = pos2, r8 = ep0, r9 = ep1
-0296: 45 31 e4                      ; px_start: xor r12d, r12d
-0299: 49 83 fc 10                   ; px_lp: cmp r12, 16
-029d: 0f 83 68 02 00 00             ; jae ret_ok ; -> 0x50b
+0296: 45 31 e4
+0299: 49 83 fc 10
+029d: 0f 83 68 02 00 00
 ; Determine is_anc(rbp) = (i == 0) || (mode == 7 && i == anc2)
-02a3: 31 ed                         ; xor ebp, ebp
-02a5: 4d 85 e4                      ; test r12, r12
-02a8: 74 19                         ; jz set_anc ; -> 0x2c3
-02aa: 48 83 7c 24 10 07             ; cmp qword [rsp+16], 7
-02b0: 75 16                         ; jne anc_dn ; -> 0x2c8
-02b2: 48 8b 44 24 18                ; mov rax, qword [rsp+24] ; meta
-02b7: 48 c1 e8 04                   ; shr rax, 4
-02bb: 83 e0 0f                      ; and eax, 15 ; anc2
-02be: 49 39 c4                      ; cmp r12, rax
-02c1: 75 05                         ; jne anc_dn ; -> 0x2c8
-02c3: bd 01 00 00 00                ; set_anc: mov ebp, 1
+02a3: 31 ed
+02a5: 4d 85 e4
+02a8: 74 19
+02aa: 48 83 7c 24 10 07
+02b0: 75 16
+02b2: 48 8b 44 24 18
+02b7: 48 c1 e8 04
+02bb: 83 e0 0f
+02be: 49 39 c4
+02c1: 75 05
+02c3: bd 01 00 00 00
 ; Read index plane 1 -> r13 (cw) and plane 2 -> r14 (aw)
 ; Mode 4: nb1=2-anc (W2), nb2=3-anc (W3), swap if idxSel
 ; Mode 5: nb1=2-anc (W2), nb2=2-anc (W2)
 ; Mode 6: nb1=4-anc (W4), aw=cw
 ; Mode 7: nb1=2-anc (W2), aw=cw
-02c8: 48 8b 44 24 10                ; anc_dn: mov rax, qword [rsp+16] ; mode
-02cd: 48 83 f8 06                   ; cmp rax, 6
-02d1: 74 08                         ; je nb1_4 ; -> 0x2db
-02d3: 41 bf 02 00 00 00             ; mov r15d, 2
-02d9: eb 06                         ; jmp nb1_sub ; -> 0x2e1
-02db: 41 bf 04 00 00 00             ; nb1_4: mov r15d, 4
-02e1: 49 29 ef                      ; nb1_sub: sub r15, rbp ; nb1 = base - is_anc
+02c8: 48 8b 44 24 10
+02cd: 48 83 f8 06
+02d1: 74 08
+02d3: 41 bf 02 00 00 00
+02d9: eb 06
+02db: 41 bf 04 00 00 00
+02e1: 49 29 ef
 ; Read nb1(r15) bits at pos1(r10) -> rax, pos1 += nb1
-02e4: 4c 89 d1                      ; mov rcx, r10
-02e7: 4d 01 fa                      ; add r10, r15
-02ea: 48 83 f9 40                   ; cmp rcx, 64
-02ee: 73 25                         ; jae p1_hi ; -> 0x315
-02f0: 48 8b 04 24                   ; mov rax, qword [rsp]
-02f4: 48 d3 e8                      ; shr rax, cl
-02f7: 4a 8d 1c 39                   ; lea rbx, [rcx+r15]
-02fb: 48 83 fb 40                   ; cmp rbx, 64
-02ff: 76 20                         ; jbe p1_msk ; -> 0x321
-0301: 48 f7 d9                      ; neg rcx
-0304: 48 83 c1 40                   ; add rcx, 64
-0308: 48 8b 5c 24 08                ; mov rbx, qword [rsp+8]
-030d: 48 d3 e3                      ; shl rbx, cl
-0310: 48 09 d8                      ; or rax, rbx
-0313: eb 0c                         ; jmp p1_msk ; -> 0x321
-0315: 48 83 e9 40                   ; p1_hi: sub rcx, 64
-0319: 48 8b 44 24 08                ; mov rax, qword [rsp+8]
-031e: 48 d3 e8                      ; shr rax, cl
-0321: 4c 89 f9                      ; p1_msk: mov rcx, r15
-0324: bb 01 00 00 00                ; mov ebx, 1
-0329: 48 d3 e3                      ; shl rbx, cl
-032c: 48 ff cb                      ; dec rbx
-032f: 48 21 d8                      ; and rax, rbx ; idx1
+02e4: 4c 89 d1
+02e7: 4d 01 fa
+02ea: 48 83 f9 40
+02ee: 73 25
+02f0: 48 8b 04 24
+02f4: 48 d3 e8
+02f7: 4a 8d 1c 39
+02fb: 48 83 fb 40
+02ff: 76 20
+0301: 48 f7 d9
+0304: 48 83 c1 40
+0308: 48 8b 5c 24 08
+030d: 48 d3 e3
+0310: 48 09 d8
+0313: eb 0c
+0315: 48 83 e9 40
+0319: 48 8b 44 24 08
+031e: 48 d3 e8
+0321: 4c 89 f9
+0324: bb 01 00 00 00
+0329: 48 d3 e3
+032c: 48 ff cb
+032f: 48 21 d8
 ; Lookup weight1 -> r13 (W4 if mode==6 else W2)
-0332: 48 83 7c 24 10 06             ; cmp qword [rsp+16], 6
-0338: 74 16                         ; je w1_4 ; -> 0x350
-033a: 48 89 c1                      ; mov rcx, rax
-033d: 48 c1 e1 03                   ; shl rcx, 3
-0341: b8 00 15 2b 40                ; mov eax, 0x402b1500
-0346: 48 d3 e8                      ; shr rax, cl
-0349: 25 ff 00 00 00                ; and eax, 0xff
-034e: eb 2f                         ; jmp w1_dn ; -> 0x37f
-0350: 48 89 c1                      ; w1_4: mov rcx, rax
-0353: 83 e1 07                      ; and ecx, 7
-0356: 48 c1 e1 03                   ; shl rcx, 3
-035a: 48 bb 00 04 09 0d 11 15 1a 1e ; mov rbx, 0x1e1a15110d090400
-0364: 48 83 f8 08                   ; cmp rax, 8
-0368: 72 0a                         ; jb w4_sh ; -> 0x374
-036a: 48 bb 22 26 2b 2f 33 37 3c 40 ; mov rbx, 0x403c37332f2b2622
-0374: 48 89 d8                      ; w4_sh: mov rax, rbx
-0377: 48 d3 e8                      ; shr rax, cl
-037a: 25 ff 00 00 00                ; and eax, 0xff
-037f: 49 89 c5                      ; w1_dn: mov r13, rax ; cw
-0382: 49 89 c6                      ; mov r14, rax ; aw = cw (default for modes 6 & 7)
+0332: 48 83 7c 24 10 06
+0338: 74 16
+033a: 48 89 c1
+033d: 48 c1 e1 03
+0341: b8 00 15 2b 40
+0346: 48 d3 e8
+0349: 25 ff 00 00 00
+034e: eb 2f
+0350: 48 89 c1
+0353: 83 e1 07
+0356: 48 c1 e1 03
+035a: 48 bb 00 04 09 0d 11 15 1a 1e
+0364: 48 83 f8 08
+0368: 72 0a
+036a: 48 bb 22 26 2b 2f 33 37 3c 40
+0374: 48 89 d8
+0377: 48 d3 e8
+037a: 25 ff 00 00 00
+037f: 49 89 c5
+0382: 49 89 c6
 ; If mode == 4 or mode == 5, also read plane 2 at pos2(r11)!
-0385: 48 83 7c 24 10 05             ; cmp qword [rsp+16], 5
-038b: 0f 87 a0 00 00 00             ; ja interp_px ; -> 0x431
-0391: 41 bf 03 00 00 00             ; mov r15d, 3
-0397: 48 83 7c 24 10 04             ; cmp qword [rsp+16], 4
-039d: 74 06                         ; je nb2_sub ; -> 0x3a5
-039f: 41 bf 02 00 00 00             ; mov r15d, 2
-03a5: 49 29 ef                      ; nb2_sub: sub r15, rbp ; nb2
-03a8: 4c 89 d9                      ; mov rcx, r11
-03ab: 4d 01 fb                      ; add r11, r15
-03ae: 48 83 f9 40                   ; cmp rcx, 64
-03b2: 73 25                         ; jae p2_hi ; -> 0x3d9
-03b4: 48 8b 04 24                   ; mov rax, qword [rsp]
-03b8: 48 d3 e8                      ; shr rax, cl
-03bb: 4a 8d 1c 39                   ; lea rbx, [rcx+r15]
-03bf: 48 83 fb 40                   ; cmp rbx, 64
-03c3: 76 20                         ; jbe p2_msk ; -> 0x3e5
-03c5: 48 f7 d9                      ; neg rcx
-03c8: 48 83 c1 40                   ; add rcx, 64
-03cc: 48 8b 5c 24 08                ; mov rbx, qword [rsp+8]
-03d1: 48 d3 e3                      ; shl rbx, cl
-03d4: 48 09 d8                      ; or rax, rbx
-03d7: eb 0c                         ; jmp p2_msk ; -> 0x3e5
-03d9: 48 83 e9 40                   ; p2_hi: sub rcx, 64
-03dd: 48 8b 44 24 08                ; mov rax, qword [rsp+8]
-03e2: 48 d3 e8                      ; shr rax, cl
-03e5: 4c 89 f9                      ; p2_msk: mov rcx, r15
-03e8: bb 01 00 00 00                ; mov ebx, 1
-03ed: 48 d3 e3                      ; shl rbx, cl
-03f0: 48 ff cb                      ; dec rbx
-03f3: 48 21 d8                      ; and rax, rbx ; idx2
-03f6: 48 89 c1                      ; mov rcx, rax
-03f9: 48 c1 e1 03                   ; shl rcx, 3
-03fd: 48 83 7c 24 10 04             ; cmp qword [rsp+16], 4
-0403: 74 07                         ; je w2_3 ; -> 0x40c
-0405: b8 00 15 2b 40                ; mov eax, 0x402b1500
-040a: eb 0a                         ; jmp w2_sh ; -> 0x416
-040c: 48 b8 00 09 12 1b 25 2e 37 40 ; w2_3: mov rax, 0x40372e251b120900
-0416: 48 d3 e8                      ; w2_sh: shr rax, cl
-0419: 25 ff 00 00 00                ; and eax, 0xff
-041e: 49 89 c6                      ; mov r14, rax ; aw
+0385: 48 83 7c 24 10 05
+038b: 0f 87 a0 00 00 00
+0391: 41 bf 03 00 00 00
+0397: 48 83 7c 24 10 04
+039d: 74 06
+039f: 41 bf 02 00 00 00
+03a5: 49 29 ef
+03a8: 4c 89 d9
+03ab: 4d 01 fb
+03ae: 48 83 f9 40
+03b2: 73 25
+03b4: 48 8b 04 24
+03b8: 48 d3 e8
+03bb: 4a 8d 1c 39
+03bf: 48 83 fb 40
+03c3: 76 20
+03c5: 48 f7 d9
+03c8: 48 83 c1 40
+03cc: 48 8b 5c 24 08
+03d1: 48 d3 e3
+03d4: 48 09 d8
+03d7: eb 0c
+03d9: 48 83 e9 40
+03dd: 48 8b 44 24 08
+03e2: 48 d3 e8
+03e5: 4c 89 f9
+03e8: bb 01 00 00 00
+03ed: 48 d3 e3
+03f0: 48 ff cb
+03f3: 48 21 d8
+03f6: 48 89 c1
+03f9: 48 c1 e1 03
+03fd: 48 83 7c 24 10 04
+0403: 74 07
+0405: b8 00 15 2b 40
+040a: eb 0a
+040c: 48 b8 00 09 12 1b 25 2e 37 40
+0416: 48 d3 e8
+0419: 25 ff 00 00 00
+041e: 49 89 c6
 ; Swap cw(r13) <-> aw(r14) if meta & 4 (idxSel == 1)
-0421: f6 44 24 18 04                ; test byte [rsp+24], 4
-0426: 74 09                         ; jz interp_px ; -> 0x431
-0428: 4c 89 e8                      ; mov rax, r13
-042b: 4d 89 f5                      ; mov r13, r14
-042e: 49 89 c6                      ; mov r14, rax
+0421: f6 44 24 18 04
+0426: 74 09
+0428: 4c 89 e8
+042b: 4d 89 f5
+042e: 49 89 c6
 ; === INTERPOLATE 4 CHANNELS & ROTATE ===
 ; Select endpoint pair into rbp (r9 if mode==7 && ((mask>>i)&1), else r8)
-0431: 4c 89 c5                      ; interp_px: mov rbp, r8
-0434: 48 83 7c 24 10 07             ; cmp qword [rsp+16], 7
-043a: 75 16                         ; jne ep_rdy ; -> 0x452
-043c: 48 8b 44 24 18                ; mov rax, qword [rsp+24]
-0441: 48 c1 e8 08                   ; shr rax, 8 ; mask
-0445: 4c 89 e1                      ; mov rcx, r12 ; i
-0448: 48 d3 e8                      ; shr rax, cl
-044b: a8 01                         ; test al, 1
-044d: 74 03                         ; jz ep_rdy ; -> 0x452
-044f: 4c 89 cd                      ; mov rbp, r9
+0431: 4c 89 c5
+0434: 48 83 7c 24 10 07
+043a: 75 16
+043c: 48 8b 44 24 18
+0441: 48 c1 e8 08
+0445: 4c 89 e1
+0448: 48 d3 e8
+044b: a8 01
+044d: 74 03
+044f: 4c 89 cd
 ; Unpack & interpolate R,G,B,A into packed r15d = R | G<<8 | B<<16 | A<<24
 ; Loop shift(rcx) = 0, 8, 16, 24 using w = (rcx==24) ? r14 : r13
-0452: 45 31 ff                      ; ep_rdy: xor r15d, r15d
-0455: 31 c9                         ; xor ecx, ecx
-0457: 48 83 f9 20                   ; ic_lp: cmp rcx, 32
-045b: 73 4d                         ; jae do_rot ; -> 0x4aa
-045d: 48 89 e8                      ; mov rax, rbp
-0460: 48 d3 e8                      ; shr rax, cl
-0463: 25 ff 00 00 00                ; and eax, 0xff ; e0
-0468: 48 89 eb                      ; mov rbx, rbp
-046b: 48 c1 eb 20                   ; shr rbx, 32
-046f: 48 d3 eb                      ; shr rbx, cl
-0472: 81 e3 ff 00 00 00             ; and ebx, 0xff ; e1
+0452: 45 31 ff
+0455: 31 c9
+0457: 48 83 f9 20
+045b: 73 4d
+045d: 48 89 e8
+0460: 48 d3 e8
+0463: 25 ff 00 00 00
+0468: 48 89 eb
+046b: 48 c1 eb 20
+046f: 48 d3 eb
+0472: 81 e3 ff 00 00 00
 ; w in rdi (block ptr no longer needed!)
-0478: 4c 89 ef                      ; mov rdi, r13 ; cw
-047b: 48 83 f9 18                   ; cmp rcx, 24
-047f: 75 03                         ; jne ic_w ; -> 0x484
-0481: 4c 89 f7                      ; mov rdi, r14 ; aw
-0484: 48 0f af df                   ; ic_w: imul rbx, rdi ; w * e1
-0488: 48 f7 df                      ; neg rdi
-048b: 48 83 c7 40                   ; add rdi, 64 ; 64 - w
-048f: 48 0f af c7                   ; imul rax, rdi ; (64-w) * e0
-0493: 48 01 d8                      ; add rax, rbx
-0496: 48 83 c0 20                   ; add rax, 32
-049a: 48 c1 e8 06                   ; shr rax, 6
-049e: 48 d3 e0                      ; shl rax, cl
-04a1: 49 09 c7                      ; or r15, rax
-04a4: 48 83 c1 08                   ; add rcx, 8
-04a8: eb ad                         ; jmp ic_lp ; -> 0x457
+0478: 4c 89 ef
+047b: 48 83 f9 18
+047f: 75 03
+0481: 4c 89 f7
+0484: 48 0f af df
+0488: 48 f7 df
+048b: 48 83 c7 40
+048f: 48 0f af c7
+0493: 48 01 d8
+0496: 48 83 c0 20
+049a: 48 c1 e8 06
+049e: 48 d3 e0
+04a1: 49 09 c7
+04a4: 48 83 c1 08
+04a8: eb ad
 ; Apply rotation rot = meta & 3: if rot != 0, swap byte (rot-1) with byte 3 in r15d!
-04aa: 8b 44 24 18                   ; do_rot: mov eax, dword [rsp+24]
-04ae: 83 e0 03                      ; and eax, 3 ; rot
-04b1: 85 c0                         ; test eax, eax
-04b3: 74 40                         ; jz store_px ; -> 0x4f5
-04b5: 8d 48 ff                      ; lea ecx, [rax-1]
-04b8: c1 e1 03                      ; shl ecx, 3 ; rot_shift = 0, 8, or 16
-04bb: 4c 89 f8                      ; mov rax, r15
-04be: 48 d3 e8                      ; shr rax, cl
-04c1: 25 ff 00 00 00                ; and eax, 0xff ; ch_val
-04c6: 4c 89 fb                      ; mov rbx, r15
-04c9: 48 c1 eb 18                   ; shr rbx, 24
-04cd: 81 e3 ff 00 00 00             ; and ebx, 0xff ; a_val
+04aa: 8b 44 24 18
+04ae: 83 e0 03
+04b1: 85 c0
+04b3: 74 40
+04b5: 8d 48 ff
+04b8: c1 e1 03
+04bb: 4c 89 f8
+04be: 48 d3 e8
+04c1: 25 ff 00 00 00
+04c6: 4c 89 fb
+04c9: 48 c1 eb 18
+04cd: 81 e3 ff 00 00 00
 ; Clear byte rot_shift and byte 3, insert a_val<<rot_shift and ch_val<<24
-04d3: bf ff 00 00 00                ; mov edi, 0xff
-04d8: 48 d3 e7                      ; shl rdi, cl
-04db: 48 f7 d7                      ; not rdi
-04de: 49 21 ff                      ; and r15, rdi
-04e1: 41 81 e7 ff ff ff 00          ; and r15d, 0x00ffffff
-04e8: 48 d3 e3                      ; shl rbx, cl
-04eb: 49 09 df                      ; or r15, rbx
-04ee: 48 c1 e0 18                   ; shl rax, 24
-04f2: 49 09 c7                      ; or r15, rax
+04d3: bf ff 00 00 00
+04d8: 48 d3 e7
+04db: 48 f7 d7
+04de: 49 21 ff
+04e1: 41 81 e7 ff ff ff 00
+04e8: 48 d3 e3
+04eb: 49 09 df
+04ee: 48 c1 e0 18
+04f2: 49 09 c7
 ; Store r15d at out_rgba[(i<<2) & 0x3c]
-04f5: 4c 89 e0                      ; store_px: mov rax, r12
-04f8: 48 c1 e0 02                   ; shl rax, 2
-04fc: 83 e0 3c                      ; and eax, 0x3c
-04ff: 44 89 3c 02                   ; mov dword [rdx+rax], r15d
-0503: 49 ff c4                      ; inc r12
-0506: e9 8e fd ff ff                ; jmp px_lp ; -> 0x299
-050b: 48 8b 44 24 10                ; ret_ok: mov rax, qword [rsp+16] ; mode
-0510: 48 83 c4 20                   ; ret_cmn: add rsp, 32
-0514: 41 5f                         ; pop r15
-0516: 41 5e                         ; pop r14
-0518: 41 5d                         ; pop r13
-051a: 41 5c                         ; pop r12
-051c: 5d                            ; pop rbp
-051d: 5b                            ; pop rbx
-051e: c3                            ; ret
-051f: 48 c7 c0 ff ff ff ff          ; ret_err: mov rax, -1
-0526: eb e8                         ; jmp ret_cmn ; -> 0x510
+04f5: 4c 89 e0
+04f8: 48 c1 e0 02
+04fc: 83 e0 3c
+04ff: 44 89 3c 02
+0503: 49 ff c4
+0506: e9 8e fd ff ff
+050b: 48 8b 44 24 10
+0510: 48 83 c4 20
+0514: 41 5f
+0516: 41 5e
+0518: 41 5d
+051a: 41 5c
+051c: 5d
+051d: 5b
+051e: c3
+051f: 48 c7 c0 ff ff ff ff
+0526: eb e8

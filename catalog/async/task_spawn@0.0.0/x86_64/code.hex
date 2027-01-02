@@ -1,13 +1,13 @@
-0000: 31 c0                      ; xor eax, eax          ; i = 0
-0002: 48 39 f0                   ; loop: cmp rax, rsi    ; i < n?
-0005: 73 11                      ; jae full
-0007: 80 3c 07 00                ; cmp byte ptr [rdi + rax], 0 ; FREE?
-000b: 74 06                      ; je found
-000d: 48 83 c0 01                ; add rax, 1
-0011: eb ef                      ; jmp loop
-0013: c6 04 07 01                ; found: mov byte ptr [rdi + rax], 1 ; READY (1)
-0017: c3                         ; ret
-0018: b8 ff ff ff 7f             ; full: mov eax, 0x7fffffff
-001d: 01 c0                      ; add eax, eax
-001f: 83 c0 01                   ; add eax, 1            ; 0xffffffff
-0022: c3                         ; ret
+0000: 31 c0
+0002: 48 39 f0
+0005: 73 11
+0007: 80 3c 07 00
+000b: 74 06
+000d: 48 83 c0 01
+0011: eb ef
+0013: c6 04 07 01
+0017: c3
+0018: b8 ff ff ff 7f
+001d: 01 c0
+001f: 83 c0 01
+0022: c3

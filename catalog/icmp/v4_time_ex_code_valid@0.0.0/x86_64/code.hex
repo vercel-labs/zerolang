@@ -1,8 +1,8 @@
 ; icmp/v4_time_ex_code_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = code (0..255) -> rax = 1 if RFC 792 ICMPv4 Time Exceeded code (0..1), else 0
-0000: 83 ff 01       ; cmp edi, 1
-0003: 76 03          ; jbe ret1
-0005: 31 c0          ; xor eax, eax
-0007: c3             ; ret
-0008: b8 01 00 00 00 ; ret1: mov eax, 1
-000d: c3             ; ret
+0000: 83 ff 01
+0003: 76 03
+0005: 31 c0
+0007: c3
+0008: b8 01 00 00 00
+000d: c3

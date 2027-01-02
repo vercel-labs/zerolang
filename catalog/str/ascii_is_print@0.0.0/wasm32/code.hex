@@ -11,4 +11,4 @@
 002a: 01                                                 ; 1 body
 002b: 0b                                                 ; body size (11)
 002c: 00                                                 ; 0 locals
-002d: 20 00 41 20 6b 41 de 00 4d 0b                      ; (ch - 0x20) <=u 0x5e; end
+002d: 20 00 41 20 6b 41 de 00 4d 0b

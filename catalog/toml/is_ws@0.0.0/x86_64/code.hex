@@ -1,10 +1,10 @@
 ; toml/is_ws (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b (u8) -> rax = 1 if SP (0x20) or HTAB (0x09), else 0
-0000: 31 c0          ; xor eax, eax
-0002: 83 ff 20       ; cmp edi, 0x20
-0005: 74 06          ; je yes
-0007: 83 ff 09       ; cmp edi, 0x09
-000a: 74 01          ; je yes
-000c: c3             ; ret
-000d: b8 01 00 00 00 ; yes: mov eax, 1
-0012: c3             ; ret
+0000: 31 c0
+0002: 83 ff 20
+0005: 74 06
+0007: 83 ff 09
+000a: 74 01
+000c: c3
+000d: b8 01 00 00 00
+0012: c3

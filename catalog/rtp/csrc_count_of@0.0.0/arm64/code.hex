@@ -1,4 +1,4 @@
 ; rtp-arm64/csrc_count_of (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = b0 (0..255) -> x0 = 4-bit RFC 3550 §5.1 RTP CSRC count (b0 & 0x0f, 0..15)
-0000: 00 0c 00 12  ; and w0, w0, #0x0f
-0004: c0 03 5f d6  ; ret
+0000: 00 0c 00 12
+0004: c0 03 5f d6

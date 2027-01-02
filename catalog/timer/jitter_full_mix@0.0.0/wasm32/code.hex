@@ -14,7 +14,7 @@
 003b: 01                                                    ; 1 body
 003c: 12                                                    ; body size (18 bytes)
 003d: 00                                                    ; 0 locals
-003e: 20 00 ad                                              ; (u64)delay
-0041: 20 01 41 ff ff 03 71 ad                               ; (u64)(mix & 0xffff)
-0049: 7e 42 10 88 a7                                        ; (delay * frac) >> 16 -> i32
-004e: 0b                                                    ; end
+003e: 20 00 ad
+0041: 20 01 41 ff ff 03 71 ad
+0049: 7e 42 10 88 a7
+004e: 0b

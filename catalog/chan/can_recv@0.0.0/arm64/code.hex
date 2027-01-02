@@ -1,11 +1,11 @@
 ; chan-arm64/can_recv (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = head, x1 = tail, x2 = cap (u32) -> x0 = 1 if cap > 0 and 0 < used <= cap, else 0
-0000: e2 00 00 b4 ; cbz x2, ret0
-0004: 20 00 00 4b ; sub w0, w1, w0
-0008: a0 00 00 b4 ; cbz x0, ret0
-000c: 1f 00 02 eb ; cmp x0, x2
-0010: 68 00 00 54 ; b.hi ret0
-0014: 20 00 80 d2 ; mov x0, #1
-0018: c0 03 5f d6 ; ret
-001c: 00 00 80 d2 ; ret0: mov x0, #0
-0020: c0 03 5f d6 ; ret
+0000: e2 00 00 b4
+0004: 20 00 00 4b
+0008: a0 00 00 b4
+000c: 1f 00 02 eb
+0010: 68 00 00 54
+0014: 20 00 80 d2
+0018: c0 03 5f d6
+001c: 00 00 80 d2
+0020: c0 03 5f d6

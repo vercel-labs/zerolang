@@ -118,9 +118,9 @@
       "files": {
         "intent.md": "sha256:efb11750a473ee665ca6b4e51f45df7478463620d99476567ec761345f0a010c",
         "tests/public.json": "sha256:e749e499b82440dec2d0aa9c8676c3aec05f6ae63e9708cb5c54389525ec9e82",
-        "x86_64/code.hex": "sha256:43ac1eb45995ae438e82de19da37fab35bdd72fd44470f42a675749729ef1643"
+        "x86_64/code.hex": "sha256:5c19edce021c94e9ba790ea80ebe910f1b6cca79501f7cd262c7a1d930e59ef3"
       },
-      "bundle_digest": "sha256:203b9c37d481955df154231ab3e1cea616a461efc74e148f10418eb3a36a7882",
+      "bundle_digest": "sha256:f1dd20792a5a5e026a5cfd1f98e24e64de38eed665a1d0383dc730be03d175e5",
       "tests_digest": "sha256:225ed7908c72804fdf6ee2592dfd7db144520e8da7380692678d7b3cfab96073"
     },
     "arm64": {
@@ -250,13 +250,13 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:c2778a2c164ad6ff081cc7c1ab88989017b59d443351817fd4d84d1da24285f5",
+        "arm64/code.hex": "sha256:2144784445a57fef63ce0913f3e13d057e04b4850d8a8500e9ed639e1896fd92",
         "arm64/proof.json": "sha256:e47374b8850dee6e135fccf720365664ec778c9104550b37e2a806a12134781f",
         "arm64/spec.json": "sha256:cf49a84ff6ea4cf7cb4e52e15afaddd606aa20a44b63029c31de88281991dca8",
         "intent.md": "sha256:efb11750a473ee665ca6b4e51f45df7478463620d99476567ec761345f0a010c",
         "tests/public.json": "sha256:e749e499b82440dec2d0aa9c8676c3aec05f6ae63e9708cb5c54389525ec9e82"
       },
-      "bundle_digest": "sha256:6de969a1ebc35d08c27376c8025ce64a9d16d30486fa5bf660b97c6478c63669",
+      "bundle_digest": "sha256:f40375578ec5266e3552271edfc4aec992153897a6caffd7e7026b9638429895",
       "tests_digest": "sha256:225ed7908c72804fdf6ee2592dfd7db144520e8da7380692678d7b3cfab96073"
     },
     "wasm32": {
@@ -310,12 +310,12 @@
       },
       "files": {
         "intent.md": "sha256:efb11750a473ee665ca6b4e51f45df7478463620d99476567ec761345f0a010c",
-        "wasm32/code.hex": "sha256:8a258764a05da72bae7231248dbb35c6a480a4a086766ae7b8cf2b3d63a9a3d3",
+        "wasm32/code.hex": "sha256:32e6cdd584c99e99299ca7e1f52fad4a5fa0a0698b4fa073a47f07ba5353b5c8",
         "wasm32/proof.json": "sha256:28936f1f6eb06c091340551961c893434f5546b23fd0bc83c185620669f4d44b",
         "wasm32/spec.json": "sha256:0a97ecda43e9334ee25ef79052a47cbb8e42af782ec11a2b5684f5e790aebd5e",
         "wasm32/tests/public.json": "sha256:4dfa7e8eff79747023f63a84247b99dafd929a1b63ca438ebeeebcee723c071c"
       },
-      "bundle_digest": "sha256:bc6a55fe3883c35bb831163990e540a99bec01b20569a63b6c0d05ce49d59748",
+      "bundle_digest": "sha256:45bac9c74e09479cad9d31557d962c14b855f48b76a9d6f31303510449f3dc98",
       "tests_digest": "sha256:60fdf95a2e6390991139a6eda7ecaba23d4e75ff7fdd58c86da4c3f5ddf0b753",
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, overlapping-safe): OOB -> 0 + mem_unchanged_all, valid -> returns dst, len==0 or dst==src -> mem_unchanged_all, exact overlapping forward (dst+1==src) and backward (src+1==dst) 2-byte memmove witnesses, and termination of both loops; arbitrary-length copies are additionally verified by the concrete test suite."
     }

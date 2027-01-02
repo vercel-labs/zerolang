@@ -1,36 +1,36 @@
 ; ulid/from_parts (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst (16B), rsi = ts_ms (u64, low 48b), rdx = hi16 (u16), rcx = lo64 (u64) -> rax = 0
-0000: 48 89 f0       ; mov rax, rsi
-0003: 88 47 05       ; mov byte ptr [rdi + 5], al
-0006: 48 c1 e8 08    ; shr rax, 8
-000a: 88 47 04       ; mov byte ptr [rdi + 4], al
-000d: 48 c1 e8 08    ; shr rax, 8
-0011: 88 47 03       ; mov byte ptr [rdi + 3], al
-0014: 48 c1 e8 08    ; shr rax, 8
-0018: 88 47 02       ; mov byte ptr [rdi + 2], al
-001b: 48 c1 e8 08    ; shr rax, 8
-001f: 88 47 01       ; mov byte ptr [rdi + 1], al
-0022: 48 c1 e8 08    ; shr rax, 8
-0026: 88 07          ; mov byte ptr [rdi], al
-0028: 48 89 d0       ; mov rax, rdx
-002b: 88 47 07       ; mov byte ptr [rdi + 7], al
-002e: 48 c1 e8 08    ; shr rax, 8
-0032: 88 47 06       ; mov byte ptr [rdi + 6], al
-0035: 48 89 c8       ; mov rax, rcx
-0038: 88 47 0f       ; mov byte ptr [rdi + 15], al
-003b: 48 c1 e8 08    ; shr rax, 8
-003f: 88 47 0e       ; mov byte ptr [rdi + 14], al
-0042: 48 c1 e8 08    ; shr rax, 8
-0046: 88 47 0d       ; mov byte ptr [rdi + 13], al
-0049: 48 c1 e8 08    ; shr rax, 8
-004d: 88 47 0c       ; mov byte ptr [rdi + 12], al
-0050: 48 c1 e8 08    ; shr rax, 8
-0054: 88 47 0b       ; mov byte ptr [rdi + 11], al
-0057: 48 c1 e8 08    ; shr rax, 8
-005b: 88 47 0a       ; mov byte ptr [rdi + 10], al
-005e: 48 c1 e8 08    ; shr rax, 8
-0062: 88 47 09       ; mov byte ptr [rdi + 9], al
-0065: 48 c1 e8 08    ; shr rax, 8
-0069: 88 47 08       ; mov byte ptr [rdi + 8], al
-006c: 31 c0          ; xor eax, eax
-006e: c3             ; ret
+0000: 48 89 f0
+0003: 88 47 05
+0006: 48 c1 e8 08
+000a: 88 47 04
+000d: 48 c1 e8 08
+0011: 88 47 03
+0014: 48 c1 e8 08
+0018: 88 47 02
+001b: 48 c1 e8 08
+001f: 88 47 01
+0022: 48 c1 e8 08
+0026: 88 07
+0028: 48 89 d0
+002b: 88 47 07
+002e: 48 c1 e8 08
+0032: 88 47 06
+0035: 48 89 c8
+0038: 88 47 0f
+003b: 48 c1 e8 08
+003f: 88 47 0e
+0042: 48 c1 e8 08
+0046: 88 47 0d
+0049: 48 c1 e8 08
+004d: 88 47 0c
+0050: 48 c1 e8 08
+0054: 88 47 0b
+0057: 48 c1 e8 08
+005b: 88 47 0a
+005e: 48 c1 e8 08
+0062: 88 47 09
+0065: 48 c1 e8 08
+0069: 88 47 08
+006c: 31 c0
+006e: c3

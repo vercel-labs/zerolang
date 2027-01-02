@@ -1,37 +1,37 @@
 ; log/secret_key_match (linux-x86_64, zerolang-leaf-v1)
 ; rdi = key, rsi = len -> rax = 1 if contains key|pass|auth|token|secret|cookie (ASCII CI), else 0
-0000: 31 c9                         ; xor ecx, ecx
-0002: 31 d2                         ; xor edx, edx
-0004: 48 39 f1                      ; loop: cmp rcx, rsi
-0007: 73 6a                         ; jae ret_zero (0073)
-0009: 0f b6 04 0f                   ; movzx eax, byte ptr [rdi + rcx]
-000d: 83 c8 20                      ; or eax, 0x20
-0010: 48 c1 e2 08                   ; shl rdx, 8
-0014: 48 09 c2                      ; or rdx, rax
-0017: 89 d0                         ; mov eax, edx
-0019: c1 e0 08                      ; shl eax, 8
-001c: 3d 00 79 65 6b                ; cmp eax, 0x6b657900 ("key")
-0021: 74 53                         ; je ret_one (0076)
-0023: 81 fa 73 73 61 70             ; cmp edx, 0x70617373 ("pass")
-0029: 74 4b                         ; je ret_one (0076)
-002b: 81 fa 68 74 75 61             ; cmp edx, 0x61757468 ("auth")
-0031: 74 43                         ; je ret_one (0076)
-0033: 48 89 d0                      ; mov rax, rdx
-0036: 48 c1 e0 18                   ; shl rax, 24
-003a: 49 b8 00 00 00 6e 65 6b 6f 74 ; mov r8, 0x746f6b656e000000 ("token")
-0044: 4c 39 c0                      ; cmp rax, r8
-0047: 74 2d                         ; je ret_one (0076)
-0049: 48 89 d0                      ; mov rax, rdx
-004c: 48 c1 e0 10                   ; shl rax, 16
-0050: 49 b8 00 00 74 65 72 63 65 73 ; mov r8, 0x7365637265740000 ("secret")
-005a: 4c 39 c0                      ; cmp rax, r8
-005d: 74 17                         ; je ret_one (0076)
-005f: 49 b8 00 00 65 69 6b 6f 6f 63 ; mov r8, 0x636f6f6b69650000 ("cookie")
-0069: 4c 39 c0                      ; cmp rax, r8
-006c: 74 08                         ; je ret_one (0076)
-006e: 48 ff c1                      ; inc rcx
-0071: eb 91                         ; jmp loop (0004)
-0073: 31 c0                         ; ret_zero: xor eax, eax
-0075: c3                            ; ret
-0076: b8 01 00 00 00                ; ret_one: mov eax, 1
-007b: c3                            ; ret
+0000: 31 c9
+0002: 31 d2
+0004: 48 39 f1
+0007: 73 6a
+0009: 0f b6 04 0f
+000d: 83 c8 20
+0010: 48 c1 e2 08
+0014: 48 09 c2
+0017: 89 d0
+0019: c1 e0 08
+001c: 3d 00 79 65 6b
+0021: 74 53
+0023: 81 fa 73 73 61 70
+0029: 74 4b
+002b: 81 fa 68 74 75 61
+0031: 74 43
+0033: 48 89 d0
+0036: 48 c1 e0 18
+003a: 49 b8 00 00 00 6e 65 6b 6f 74
+0044: 4c 39 c0
+0047: 74 2d
+0049: 48 89 d0
+004c: 48 c1 e0 10
+0050: 49 b8 00 00 74 65 72 63 65 73
+005a: 4c 39 c0
+005d: 74 17
+005f: 49 b8 00 00 65 69 6b 6f 6f 63
+0069: 4c 39 c0
+006c: 74 08
+006e: 48 ff c1
+0071: eb 91
+0073: 31 c0
+0075: c3
+0076: b8 01 00 00 00
+007b: c3

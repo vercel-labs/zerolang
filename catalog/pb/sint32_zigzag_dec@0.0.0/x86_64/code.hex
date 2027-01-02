@@ -1,9 +1,9 @@
 ; pb/sint32_zigzag_dec (linux-x86_64, zerolang-leaf-v1)
 ; rdi = z (u32) -> rax = (z >>u 1) ^ (0 - (z & 1)) (32-bit result zero-extended)
-0000: 89 f8    ; mov eax, edi
-0002: c1 e8 01 ; shr eax, 1
-0005: 89 f9    ; mov ecx, edi
-0007: 83 e1 01 ; and ecx, 1
-000a: f7 d9    ; neg ecx
-000c: 31 c8    ; xor eax, ecx
-000e: c3       ; ret
+0000: 89 f8
+0002: c1 e8 01
+0005: 89 f9
+0007: 83 e1 01
+000a: f7 d9
+000c: 31 c8
+000e: c3

@@ -1,116 +1,116 @@
-0000: 02 dc 21 6e ; fmul v2.4s, v0.4s, v1.4s ; ray_dir * sun_dir
-0004: 43 04 0c 4e ; dup  v3.4s, v2.s[1]
-0008: 44 04 14 4e ; dup  v4.4s, v2.s[2]
-000c: 42 28 23 1e ; fadd s2, s2, s3
-0010: 42 28 24 1e ; fadd s2, s2, s4 ; s2 = cos_theta = dot3(ray, sun)
-0014: 1c 04 0c 4e ; dup  v28.4s, v0.s[1] ; s28 = ray_dir.y
-0018: 01 6c 40 b9 ; ldr  w1, [x0, #108] ; consts[0x6c] (1.0)
-001c: 3d 0c 04 4e ; dup  v29.4s, w1 ; v29 = 1.0 * 4
-0020: 01 48 40 b9 ; ldr  w1, [x0, #72] ; consts[0x48]
-0024: 3e 0c 04 4e ; dup  v30.4s, w1 ; v30 = c_48 * 4
-0028: 01 4c 40 b9 ; ldr  w1, [x0, #76] ; consts[0x4c]
-002c: 3f 0c 04 4e ; dup  v31.4s, w1 ; v31 = c_4c * 4
-0030: 03 40 40 bd ; ldr  s3, [x0, #64] ; consts[0x40]
-0034: 83 4b 23 1e ; fmax s3, s28, s3 ; max(ray.y, c_40)
-0038: 04 44 40 bd ; ldr  s4, [x0, #68] ; consts[0x44]
-003c: 63 28 24 1e ; fadd s3, s3, s4
-0040: a3 1b 23 1e ; fdiv s3, s29, s3 ; view airmass
-0044: 61 00 26 1e ; fmov w1, s3
-0048: 23 0c 04 4e ; dup  v3.4s, w1 ; v3 = view_airmass * 4
-004c: 24 04 0c 4e ; dup  v4.4s, v1.s[1] ; sun_dir.y
-0050: 00 04 00 4f ; movi v0.4s, #0
-0054: 84 48 20 1e ; fmax s4, s4, s0 ; max(sun.y, 0.0)
-0058: 00 44 40 bd ; ldr  s0, [x0, #68] ; consts[0x44]
-005c: 84 28 20 1e ; fadd s4, s4, s0
-0060: a4 1b 24 1e ; fdiv s4, s29, s4 ; sun airmass
-0064: 81 00 26 1e ; fmov w1, s4
-0068: 24 0c 04 4e ; dup  v4.4s, w1 ; v4 = sun_airmass * 4
-006c: 05 00 c0 3d ; ldr  q5, [x0, #0] ; beta_R
-0070: a5 dc 23 6e ; fmul v5.4s, v5.4s, v3.4s ; tau_R_view
-0074: a0 dc 3f 6e ; fmul v0.4s, v5.4s, v31.4s ; exp_fast(tau_R_view) -> v5
-0078: 00 d4 3e 4e ; fadd v0.4s, v0.4s, v30.4s
-007c: 00 dc 25 6e ; fmul v0.4s, v0.4s, v5.4s
-0080: 00 d4 3d 4e ; fadd v0.4s, v0.4s, v29.4s
-0084: 00 dc 25 6e ; fmul v0.4s, v0.4s, v5.4s
-0088: 00 d4 3d 4e ; fadd v0.4s, v0.4s, v29.4s
-008c: a5 ff 20 6e ; fdiv v5.4s, v29.4s, v0.4s ; v5 = T_R_view
-0090: 06 00 c0 3d ; ldr  q6, [x0, #0] ; beta_R
-0094: c6 dc 24 6e ; fmul v6.4s, v6.4s, v4.4s ; tau_R_sun
-0098: c0 dc 3f 6e ; fmul v0.4s, v6.4s, v31.4s
-009c: 00 d4 3e 4e ; fadd v0.4s, v0.4s, v30.4s
-00a0: 00 dc 26 6e ; fmul v0.4s, v0.4s, v6.4s
-00a4: 00 d4 3d 4e ; fadd v0.4s, v0.4s, v29.4s
-00a8: 00 dc 26 6e ; fmul v0.4s, v0.4s, v6.4s
-00ac: 00 d4 3d 4e ; fadd v0.4s, v0.4s, v29.4s
-00b0: a6 ff 20 6e ; fdiv v6.4s, v29.4s, v0.4s ; v6 = T_R_sun
-00b4: 07 04 c0 3d ; ldr  q7, [x0, #16] ; beta_M
-00b8: e7 dc 23 6e ; fmul v7.4s, v7.4s, v3.4s ; tau_M_view
-00bc: e0 dc 3f 6e ; fmul v0.4s, v7.4s, v31.4s
-00c0: 00 d4 3e 4e ; fadd v0.4s, v0.4s, v30.4s
-00c4: 00 dc 27 6e ; fmul v0.4s, v0.4s, v7.4s
-00c8: 00 d4 3d 4e ; fadd v0.4s, v0.4s, v29.4s
-00cc: 00 dc 27 6e ; fmul v0.4s, v0.4s, v7.4s
-00d0: 00 d4 3d 4e ; fadd v0.4s, v0.4s, v29.4s
-00d4: a7 ff 20 6e ; fdiv v7.4s, v29.4s, v0.4s ; v7 = T_M_view
-00d8: 10 04 c0 3d ; ldr  q16, [x0, #16] ; beta_M
-00dc: 10 de 24 6e ; fmul v16.4s, v16.4s, v4.4s ; tau_M_sun
-00e0: 00 de 3f 6e ; fmul v0.4s, v16.4s, v31.4s
-00e4: 00 d4 3e 4e ; fadd v0.4s, v0.4s, v30.4s
-00e8: 00 dc 30 6e ; fmul v0.4s, v0.4s, v16.4s
-00ec: 00 d4 3d 4e ; fadd v0.4s, v0.4s, v29.4s
-00f0: 00 dc 30 6e ; fmul v0.4s, v0.4s, v16.4s
-00f4: 00 d4 3d 4e ; fadd v0.4s, v0.4s, v29.4s
-00f8: b0 ff 20 6e ; fdiv v16.4s, v29.4s, v0.4s ; v16 = T_M_sun
-00fc: 51 08 22 1e ; fmul s17, s2, s2 ; cos^2
-0100: 31 2a 3d 1e ; fadd s17, s17, s29 ; 1 + cos^2
-0104: 00 50 40 bd ; ldr  s0, [x0, #80] ; 3/(16*pi)
-0108: 31 0a 20 1e ; fmul s17, s17, s0 ; phase_R
-010c: 21 02 26 1e ; fmov w1, s17
-0110: 31 0c 04 4e ; dup  v17.4s, w1 ; v17 = phase_R * 4
-0114: 12 5c 40 bd ; ldr  s18, [x0, #92] ; 1 + g^2
-0118: 00 64 40 bd ; ldr  s0, [x0, #100] ; 2g
-011c: 40 08 20 1e ; fmul s0, s2, s0
-0120: 52 3a 20 1e ; fsub s18, s18, s0 ; denom
-0124: 53 c2 21 1e ; fsqrt s19, s18
-0128: 52 0a 33 1e ; fmul s18, s18, s19 ; denom^1.5
-012c: 00 58 40 bd ; ldr  s0, [x0, #88] ; 1/(4*pi)
-0130: 01 60 40 bd ; ldr  s1, [x0, #96] ; 1 - g^2
-0134: 00 08 21 1e ; fmul s0, s0, s1
-0138: 00 18 32 1e ; fdiv s0, s0, s18 ; phase_M
-013c: 01 00 26 1e ; fmov w1, s0
-0140: 32 0c 04 4e ; dup  v18.4s, w1 ; v18 = phase_M * 4
-0144: b3 d7 a5 4e ; fsub v19.4s, v29.4s, v5.4s ; 1 - T_R_view
-0148: 00 00 c0 3d ; ldr  q0, [x0, #0] ; beta_R
-014c: 31 de 20 6e ; fmul v17.4s, v17.4s, v0.4s
-0150: 31 de 33 6e ; fmul v17.4s, v17.4s, v19.4s
-0154: 31 de 26 6e ; fmul v17.4s, v17.4s, v6.4s ; L_R
-0158: b3 d7 a7 4e ; fsub v19.4s, v29.4s, v7.4s ; 1 - T_M_view
-015c: 00 04 c0 3d ; ldr  q0, [x0, #16] ; beta_M
-0160: 52 de 20 6e ; fmul v18.4s, v18.4s, v0.4s
-0164: 52 de 33 6e ; fmul v18.4s, v18.4s, v19.4s
-0168: 52 de 30 6e ; fmul v18.4s, v18.4s, v16.4s ; L_M
-016c: 20 d6 32 4e ; fadd v0.4s, v17.4s, v18.4s ; L_R + L_M
-0170: 01 08 c0 3d ; ldr  q1, [x0, #32] ; sun_intensity
-0174: 00 dc 21 6e ; fmul v0.4s, v0.4s, v1.4s ; sky radiance
-0178: 01 68 40 bd ; ldr  s1, [x0, #104] ; sun_disk_cos
-017c: 40 20 21 1e ; fcmp s2, s1 ; cos_theta > sun_disk_cos?
-0180: ad 00 00 54 ; b.le no_disk                 ; -> 0x194
-0184: 01 1c c0 3d ; ldr  q1, [x0, #112] ; sun_disk_radiance
-0188: 21 dc 26 6e ; fmul v1.4s, v1.4s, v6.4s
-018c: 21 dc 25 6e ; fmul v1.4s, v1.4s, v5.4s
-0190: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s
-0194: 01 04 00 4f ; no_disk: movi v1.4s, #0 ; 0.0
-0198: 80 23 21 1e ; fcmp s28, s1 ; ray_dir.y >= 0?
-019c: 8a 01 00 54 ; b.ge ret_sky                 ; -> 0x1cc
-01a0: 01 10 32 1e ; fmov s1, #-4.0 ; -4.0 = 0xc0800000
-01a4: 21 08 3c 1e ; fmul s1, s1, s28
-01a8: 21 28 3d 1e ; fadd s1, s1, s29 ; 1 - 4*ray.y
-01ac: a2 1b 21 1e ; fdiv s2, s29, s1 ; blend
-01b0: 41 00 26 1e ; fmov w1, s2
-01b4: 22 0c 04 4e ; dup  v2.4s, w1
-01b8: 00 dc 22 6e ; fmul v0.4s, v0.4s, v2.4s
-01bc: a1 d7 a2 4e ; fsub v1.4s, v29.4s, v2.4s ; 1 - blend
-01c0: 03 0c c0 3d ; ldr  q3, [x0, #48] ; ground_albedo
-01c4: 21 dc 23 6e ; fmul v1.4s, v1.4s, v3.4s
-01c8: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s
-01cc: c0 03 5f d6 ; ret_sky: ret
+0000: 02 dc 21 6e
+0004: 43 04 0c 4e
+0008: 44 04 14 4e
+000c: 42 28 23 1e
+0010: 42 28 24 1e
+0014: 1c 04 0c 4e
+0018: 01 6c 40 b9
+001c: 3d 0c 04 4e
+0020: 01 48 40 b9
+0024: 3e 0c 04 4e
+0028: 01 4c 40 b9
+002c: 3f 0c 04 4e
+0030: 03 40 40 bd
+0034: 83 4b 23 1e
+0038: 04 44 40 bd
+003c: 63 28 24 1e
+0040: a3 1b 23 1e
+0044: 61 00 26 1e
+0048: 23 0c 04 4e
+004c: 24 04 0c 4e
+0050: 00 04 00 4f
+0054: 84 48 20 1e
+0058: 00 44 40 bd
+005c: 84 28 20 1e
+0060: a4 1b 24 1e
+0064: 81 00 26 1e
+0068: 24 0c 04 4e
+006c: 05 00 c0 3d
+0070: a5 dc 23 6e
+0074: a0 dc 3f 6e
+0078: 00 d4 3e 4e
+007c: 00 dc 25 6e
+0080: 00 d4 3d 4e
+0084: 00 dc 25 6e
+0088: 00 d4 3d 4e
+008c: a5 ff 20 6e
+0090: 06 00 c0 3d
+0094: c6 dc 24 6e
+0098: c0 dc 3f 6e
+009c: 00 d4 3e 4e
+00a0: 00 dc 26 6e
+00a4: 00 d4 3d 4e
+00a8: 00 dc 26 6e
+00ac: 00 d4 3d 4e
+00b0: a6 ff 20 6e
+00b4: 07 04 c0 3d
+00b8: e7 dc 23 6e
+00bc: e0 dc 3f 6e
+00c0: 00 d4 3e 4e
+00c4: 00 dc 27 6e
+00c8: 00 d4 3d 4e
+00cc: 00 dc 27 6e
+00d0: 00 d4 3d 4e
+00d4: a7 ff 20 6e
+00d8: 10 04 c0 3d
+00dc: 10 de 24 6e
+00e0: 00 de 3f 6e
+00e4: 00 d4 3e 4e
+00e8: 00 dc 30 6e
+00ec: 00 d4 3d 4e
+00f0: 00 dc 30 6e
+00f4: 00 d4 3d 4e
+00f8: b0 ff 20 6e
+00fc: 51 08 22 1e
+0100: 31 2a 3d 1e
+0104: 00 50 40 bd
+0108: 31 0a 20 1e
+010c: 21 02 26 1e
+0110: 31 0c 04 4e
+0114: 12 5c 40 bd
+0118: 00 64 40 bd
+011c: 40 08 20 1e
+0120: 52 3a 20 1e
+0124: 53 c2 21 1e
+0128: 52 0a 33 1e
+012c: 00 58 40 bd
+0130: 01 60 40 bd
+0134: 00 08 21 1e
+0138: 00 18 32 1e
+013c: 01 00 26 1e
+0140: 32 0c 04 4e
+0144: b3 d7 a5 4e
+0148: 00 00 c0 3d
+014c: 31 de 20 6e
+0150: 31 de 33 6e
+0154: 31 de 26 6e
+0158: b3 d7 a7 4e
+015c: 00 04 c0 3d
+0160: 52 de 20 6e
+0164: 52 de 33 6e
+0168: 52 de 30 6e
+016c: 20 d6 32 4e
+0170: 01 08 c0 3d
+0174: 00 dc 21 6e
+0178: 01 68 40 bd
+017c: 40 20 21 1e
+0180: ad 00 00 54
+0184: 01 1c c0 3d
+0188: 21 dc 26 6e
+018c: 21 dc 25 6e
+0190: 00 d4 21 4e
+0194: 01 04 00 4f
+0198: 80 23 21 1e
+019c: 8a 01 00 54
+01a0: 01 10 32 1e
+01a4: 21 08 3c 1e
+01a8: 21 28 3d 1e
+01ac: a2 1b 21 1e
+01b0: 41 00 26 1e
+01b4: 22 0c 04 4e
+01b8: 00 dc 22 6e
+01bc: a1 d7 a2 4e
+01c0: 03 0c c0 3d
+01c4: 21 dc 23 6e
+01c8: 00 d4 21 4e
+01cc: c0 03 5f d6

@@ -1,18 +1,18 @@
 ; cbor/tag_is_standard (linux-x86_64, zerolang-leaf-v1)
 ; rdi = tag (u64) -> rax = 1 if RFC 8949 Table 3 standard tag (0..5, 21..24, 32..34, 36, 55799), else 0
-0000: 48 83 ff 05          ; cmp rdi, 5
-0004: 76 26                ; jbe ret1
-0006: 48 8d 47 eb          ; lea rax, [rdi - 21]
-000a: 48 83 f8 03          ; cmp rax, 3
-000e: 76 1c                ; jbe ret1
-0010: 48 8d 47 e0          ; lea rax, [rdi - 32]
-0014: 48 83 f8 02          ; cmp rax, 2
-0018: 76 12                ; jbe ret1
-001a: 48 83 ff 24          ; cmp rdi, 36
-001e: 74 0c                ; je ret1
-0020: 48 81 ff f7 d9 00 00 ; cmp rdi, 55799
-0027: 74 03                ; je ret1
-0029: 31 c0                ; xor eax, eax
-002b: c3                   ; ret
-002c: b8 01 00 00 00       ; ret1: mov eax, 1
-0031: c3                   ; ret
+0000: 48 83 ff 05
+0004: 76 26
+0006: 48 8d 47 eb
+000a: 48 83 f8 03
+000e: 76 1c
+0010: 48 8d 47 e0
+0014: 48 83 f8 02
+0018: 76 12
+001a: 48 83 ff 24
+001e: 74 0c
+0020: 48 81 ff f7 d9 00 00
+0027: 74 03
+0029: 31 c0
+002b: c3
+002c: b8 01 00 00 00
+0031: c3

@@ -1,20 +1,20 @@
 ; eth/arp_opcode_be (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 (request) or 2 (reply) if valid >=28B Ethernet/IPv4 ARP, else -1
-0000: 48 83 fe 1c          ; cmp rsi, 28
-0004: 72 29                ; jb fail
-0006: 8b 07                ; mov eax, dword ptr [rdi]
-0008: 3d 00 01 08 00       ; cmp eax, 0x00080100
-000d: 75 20                ; jne fail
-000f: 0f b7 47 04          ; movzx eax, word ptr [rdi + 4]
-0013: 3d 06 04 00 00       ; cmp eax, 0x0406
-0018: 75 15                ; jne fail
-001a: 80 7f 06 00          ; cmp byte ptr [rdi + 6], 0
-001e: 75 0f                ; jne fail
-0020: 0f b6 47 07          ; movzx eax, byte ptr [rdi + 7]
-0024: 83 f8 01             ; cmp eax, 1
-0027: 74 05                ; je ok
-0029: 83 f8 02             ; cmp eax, 2
-002c: 75 01                ; jne fail
-002e: c3                   ; ok: ret
-002f: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
-0036: c3                   ; ret
+0000: 48 83 fe 1c
+0004: 72 29
+0006: 8b 07
+0008: 3d 00 01 08 00
+000d: 75 20
+000f: 0f b7 47 04
+0013: 3d 06 04 00 00
+0018: 75 15
+001a: 80 7f 06 00
+001e: 75 0f
+0020: 0f b6 47 07
+0024: 83 f8 01
+0027: 74 05
+0029: 83 f8 02
+002c: 75 01
+002e: c3
+002f: 48 c7 c0 ff ff ff ff
+0036: c3

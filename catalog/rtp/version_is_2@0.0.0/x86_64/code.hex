@@ -1,10 +1,10 @@
 ; rtp/version_is_2 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = b0 (0..255) -> rax = 1 if RFC 3550 §5.1 RTP/RTCP version == 2 ((b0 & 0xc0) == 0x80), else 0
-0000: 89 f8          ; mov eax, edi
-0002: 25 c0 00 00 00 ; and eax, 0xc0
-0007: 3d 80 00 00 00 ; cmp eax, 0x80
-000c: 75 06          ; jne ret0
-000e: b8 01 00 00 00 ; mov eax, 1
-0013: c3             ; ret
-0014: 31 c0          ; ret0: xor eax, eax
-0016: c3             ; ret
+0000: 89 f8
+0002: 25 c0 00 00 00
+0007: 3d 80 00 00 00
+000c: 75 06
+000e: b8 01 00 00 00
+0013: c3
+0014: 31 c0
+0016: c3

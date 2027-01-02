@@ -14,9 +14,9 @@
 0038: 01                                              ; 1 function body
 0039: 3b                                              ; body size
 003a: 01 01 7e                                        ; 1 local: p (local 3: i64)
-003d: 20 00 41 f8 ff 03 4b 04 40 41 00 0f 0b          ; if permits > 65528 return 0
-004a: 20 00 29 03 00 22 03 20 02 56 04 40 41 00 0f 0b ; p = permits[0]; if p >u max_permits return 0
-005a: 20 01 20 02 20 03 7d 56 04 40 41 00 0f 0b       ; if count >u (max_permits - p) return 0
-0068: 20 00 20 03 20 01 7c 37 03 00                   ; permits[0] = p + count
-0072: 41 01                                           ; i32.const 1
-0074: 0b                                              ; end func
+003d: 20 00 41 f8 ff 03 4b 04 40 41 00 0f 0b
+004a: 20 00 29 03 00 22 03 20 02 56 04 40 41 00 0f 0b
+005a: 20 01 20 02 20 03 7d 56 04 40 41 00 0f 0b
+0068: 20 00 20 03 20 01 7c 37 03 00
+0072: 41 01
+0074: 0b

@@ -1,27 +1,27 @@
 ; imap/irc_line_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = RFC 2812 / IRCv3 line start class: 1='@'(tags), 2=':'(prefix), 3='A'..'Z'(cmd), 4='0'..'9'(numeric), else 0
-0000: 48 83 fe 01 ; cmp rsi, 1
-0004: 72 21       ; jb ret0
-0006: 31 d2       ; xor edx, edx
-0008: 0f b6 07    ; movzx eax, byte ptr [rdi]
-000b: 83 f8 40    ; cmp eax, 0x40
-000e: 74 1a       ; je ret1
-0010: 83 f8 3a    ; cmp eax, 0x3a
-0013: 74 19       ; je ret2
-0015: 89 c1       ; mov ecx, eax
-0017: 83 e9 41    ; sub ecx, 0x41
-001a: 83 f9 19    ; cmp ecx, 25
-001d: 76 13       ; jbe ret3
-001f: 83 e8 30    ; sub eax, 0x30
-0022: 83 f8 09    ; cmp eax, 9
-0025: 76 0f       ; jbe ret4
-0027: 31 c0       ; ret0: xor eax, eax
-0029: c3          ; ret
-002a: 8d 42 01    ; ret1: lea eax, [rdx + 1]
-002d: c3          ; ret
-002e: 8d 42 02    ; ret2: lea eax, [rdx + 2]
-0031: c3          ; ret
-0032: 8d 42 03    ; ret3: lea eax, [rdx + 3]
-0035: c3          ; ret
-0036: 8d 42 04    ; ret4: lea eax, [rdx + 4]
-0039: c3          ; ret
+0000: 48 83 fe 01
+0004: 72 21
+0006: 31 d2
+0008: 0f b6 07
+000b: 83 f8 40
+000e: 74 1a
+0010: 83 f8 3a
+0013: 74 19
+0015: 89 c1
+0017: 83 e9 41
+001a: 83 f9 19
+001d: 76 13
+001f: 83 e8 30
+0022: 83 f8 09
+0025: 76 0f
+0027: 31 c0
+0029: c3
+002a: 8d 42 01
+002d: c3
+002e: 8d 42 02
+0031: c3
+0032: 8d 42 03
+0035: c3
+0036: 8d 42 04
+0039: c3

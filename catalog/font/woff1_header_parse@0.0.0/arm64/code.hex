@@ -1,84 +1,84 @@
 ; font-arm64/woff1_header_parse (linux-aarch64, zerolang-func-arm64-v2)
 ; x0=out (u32[10]), x1=buf, x2=len -> x0=numTables (1..65535) or -1
-0000: 5f b0 00 f1  ; cmp x2, #44
-0004: e3 09 00 54  ; b.lo fail
-0008: 23 00 40 b9  ; ldr w3, [x1, #0]
-000c: e4 ee 89 52  ; movz w4, #0x4f77
-0010: c4 c8 a8 72  ; movk w4, #0x4646, lsl #16
-0014: 7f 00 04 6b  ; cmp w3, w4
-0018: 41 09 00 54  ; b.ne fail
-001c: 24 30 40 39  ; ldrb w4, [x1, #12]
-0020: 25 34 40 39  ; ldrb w5, [x1, #13]
-0024: a4 20 04 2a  ; orr w4, w5, w4, lsl #8 ; x4 = numTables
-0028: c4 08 00 34  ; cbz w4, fail
-002c: 25 1c 40 79  ; ldrh w5, [x1, #14]
-0030: 85 08 00 35  ; cbnz w5, fail
-0034: 86 08 04 8b  ; add x6, x4, x4, lsl #2 ; 5 * numTables
-0038: e6 0b 06 8b  ; add x6, xzr, x6, lsl #2 ; 20 * numTables
-003c: c6 b0 00 91  ; add x6, x6, #44         ; x6 = dirEnd
-0040: 23 08 40 b9  ; ldr w3, [x1, #8]
-0044: 63 08 c0 5a  ; rev w3, w3              ; x3 = length
-0048: 7f 00 06 eb  ; cmp x3, x6
-004c: a3 07 00 54  ; b.lo fail
-0050: 7f 00 02 eb  ; cmp x3, x2
-0054: 68 07 00 54  ; b.hi fail
-0058: 25 10 40 b9  ; ldr w5, [x1, #16]
-005c: a5 08 c0 5a  ; rev w5, w5              ; x5 = totalSfntSize
-0060: bf 04 00 72  ; tst w5, #3
-0064: e1 06 00 54  ; b.ne fail
-0068: e7 13 04 8b  ; add x7, xzr, x4, lsl #4 ; 16 * numTables
-006c: e7 30 00 91  ; add x7, x7, #12         ; 12 + 16 * numTables
-0070: bf 00 07 eb  ; cmp x5, x7
-0074: 63 06 00 54  ; b.lo fail
-0078: 28 18 40 b9  ; ldr w8, [x1, #24]
-007c: 08 09 c0 5a  ; rev w8, w8              ; x8 = metaOffset
-0080: 29 1c 40 b9  ; ldr w9, [x1, #28]
-0084: 29 09 c0 5a  ; rev w9, w9              ; x9 = metaLength
-0088: 2a 20 40 b9  ; ldr w10, [x1, #32]
-008c: 4a 09 c0 5a  ; rev w10, w10            ; x10 = metaOrigLength
-0090: 88 00 00 35  ; cbnz w8, meta_nz
-0094: 27 01 0a 2a  ; orr w7, w9, w10
-0098: 47 05 00 35  ; cbnz w7, fail
-009c: 0a 00 00 14  ; b priv_check
-00a0: 1f 01 06 eb  ; meta_nz: cmp x8, x6
-00a4: e3 04 00 54  ; b.lo fail
-00a8: 1f 01 03 eb  ; cmp x8, x3
-00ac: a8 04 00 54  ; b.hi fail
-00b0: 89 04 00 34  ; cbz w9, fail
-00b4: 6a 04 00 34  ; cbz w10, fail
-00b8: 07 01 09 8b  ; add x7, x8, x9
-00bc: ff 00 03 eb  ; cmp x7, x3
-00c0: 08 04 00 54  ; b.hi fail
-00c4: 2b 24 40 b9  ; priv_check: ldr w11, [x1, #36]
-00c8: 6b 09 c0 5a  ; rev w11, w11            ; x11 = privOffset
-00cc: 2c 28 40 b9  ; ldr w12, [x1, #40]
-00d0: 8c 09 c0 5a  ; rev w12, w12            ; x12 = privLength
-00d4: 6b 00 00 35  ; cbnz w11, priv_nz
-00d8: 4c 03 00 35  ; cbnz w12, fail
-00dc: 09 00 00 14  ; b write_out
-00e0: 7f 01 06 eb  ; priv_nz: cmp x11, x6
-00e4: e3 02 00 54  ; b.lo fail
-00e8: 7f 01 03 eb  ; cmp x11, x3
-00ec: a8 02 00 54  ; b.hi fail
-00f0: 8c 02 00 34  ; cbz w12, fail
-00f4: 67 01 0c 8b  ; add x7, x11, x12
-00f8: ff 00 03 eb  ; cmp x7, x3
-00fc: 28 02 00 54  ; b.hi fail
-0100: 27 04 40 b9  ; write_out: ldr w7, [x1, #4] ; flavor
-0104: e7 08 c0 5a  ; rev w7, w7
-0108: 2d 14 40 b9  ; ldr w13, [x1, #20]      ; version
-010c: ad 09 c0 5a  ; rev w13, w13
-0110: 07 00 00 b9  ; str w7, [x0, #0]
-0114: 03 04 00 b9  ; str w3, [x0, #4]        ; length
-0118: 04 08 00 b9  ; str w4, [x0, #8]        ; numTables
-011c: 05 0c 00 b9  ; str w5, [x0, #12]       ; totalSfntSize
-0120: 0d 10 00 b9  ; str w13, [x0, #16]      ; version
-0124: 08 14 00 b9  ; str w8, [x0, #20]       ; metaOffset
-0128: 09 18 00 b9  ; str w9, [x0, #24]       ; metaLength
-012c: 0a 1c 00 b9  ; str w10, [x0, #28]      ; metaOrigLength
-0130: 0b 20 00 b9  ; str w11, [x0, #32]      ; privOffset
-0134: 0c 24 00 b9  ; str w12, [x0, #36]      ; privLength
-0138: e0 03 04 aa  ; mov x0, x4
-013c: c0 03 5f d6  ; ret
-0140: 00 00 80 92  ; fail: movn x0, #0
-0144: c0 03 5f d6  ; ret
+0000: 5f b0 00 f1
+0004: e3 09 00 54
+0008: 23 00 40 b9
+000c: e4 ee 89 52
+0010: c4 c8 a8 72
+0014: 7f 00 04 6b
+0018: 41 09 00 54
+001c: 24 30 40 39
+0020: 25 34 40 39
+0024: a4 20 04 2a
+0028: c4 08 00 34
+002c: 25 1c 40 79
+0030: 85 08 00 35
+0034: 86 08 04 8b
+0038: e6 0b 06 8b
+003c: c6 b0 00 91
+0040: 23 08 40 b9
+0044: 63 08 c0 5a
+0048: 7f 00 06 eb
+004c: a3 07 00 54
+0050: 7f 00 02 eb
+0054: 68 07 00 54
+0058: 25 10 40 b9
+005c: a5 08 c0 5a
+0060: bf 04 00 72
+0064: e1 06 00 54
+0068: e7 13 04 8b
+006c: e7 30 00 91
+0070: bf 00 07 eb
+0074: 63 06 00 54
+0078: 28 18 40 b9
+007c: 08 09 c0 5a
+0080: 29 1c 40 b9
+0084: 29 09 c0 5a
+0088: 2a 20 40 b9
+008c: 4a 09 c0 5a
+0090: 88 00 00 35
+0094: 27 01 0a 2a
+0098: 47 05 00 35
+009c: 0a 00 00 14
+00a0: 1f 01 06 eb
+00a4: e3 04 00 54
+00a8: 1f 01 03 eb
+00ac: a8 04 00 54
+00b0: 89 04 00 34
+00b4: 6a 04 00 34
+00b8: 07 01 09 8b
+00bc: ff 00 03 eb
+00c0: 08 04 00 54
+00c4: 2b 24 40 b9
+00c8: 6b 09 c0 5a
+00cc: 2c 28 40 b9
+00d0: 8c 09 c0 5a
+00d4: 6b 00 00 35
+00d8: 4c 03 00 35
+00dc: 09 00 00 14
+00e0: 7f 01 06 eb
+00e4: e3 02 00 54
+00e8: 7f 01 03 eb
+00ec: a8 02 00 54
+00f0: 8c 02 00 34
+00f4: 67 01 0c 8b
+00f8: ff 00 03 eb
+00fc: 28 02 00 54
+0100: 27 04 40 b9
+0104: e7 08 c0 5a
+0108: 2d 14 40 b9
+010c: ad 09 c0 5a
+0110: 07 00 00 b9
+0114: 03 04 00 b9
+0118: 04 08 00 b9
+011c: 05 0c 00 b9
+0120: 0d 10 00 b9
+0124: 08 14 00 b9
+0128: 09 18 00 b9
+012c: 0a 1c 00 b9
+0130: 0b 20 00 b9
+0134: 0c 24 00 b9
+0138: e0 03 04 aa
+013c: c0 03 5f d6
+0140: 00 00 80 92
+0144: c0 03 5f d6

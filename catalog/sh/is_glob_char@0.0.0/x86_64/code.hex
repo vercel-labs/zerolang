@@ -1,12 +1,12 @@
 ; sh/is_glob_char (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if POSIX §2.13 glob char ('*', '?', '['), else 0
-0000: 83 ff 2a       ; cmp edi, 0x2a
-0003: 74 0d          ; je ret1 (0012)
-0005: 83 ff 3f       ; cmp edi, 0x3f
-0008: 74 08          ; je ret1 (0012)
-000a: 83 ff 5b       ; cmp edi, 0x5b
-000d: 74 03          ; je ret1 (0012)
-000f: 31 c0          ; xor eax, eax
-0011: c3             ; ret
-0012: b8 01 00 00 00 ; ret1: mov eax, 1
-0017: c3             ; ret
+0000: 83 ff 2a
+0003: 74 0d
+0005: 83 ff 3f
+0008: 74 08
+000a: 83 ff 5b
+000d: 74 03
+000f: 31 c0
+0011: c3
+0012: b8 01 00 00 00
+0017: c3

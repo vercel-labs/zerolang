@@ -14,5 +14,5 @@
 003a: 01                                                    ; 1 body
 003b: 0b                                                    ; body size (11 bytes)
 003c: 00                                                    ; 0 locals
-003d: 20 00 42 80 fd a9 9d 08 7c                            ; unix_sec + 2208988800
-0046: 0b                                                    ; end
+003d: 20 00 42 80 fd a9 9d 08 7c
+0046: 0b

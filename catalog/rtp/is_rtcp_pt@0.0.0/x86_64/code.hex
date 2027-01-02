@@ -1,10 +1,10 @@
 ; rtp/is_rtcp_pt (linux-x86_64, zerolang-leaf-v1)
 ; rdi = pt (0..255) -> rax = 1 if RFC 5761 §4 RTCP packet type (200=SR .. 204=APP), else 0
-0000: 89 f8          ; mov eax, edi
-0002: 2d c8 00 00 00 ; sub eax, 200
-0007: 83 f8 04       ; cmp eax, 4
-000a: 77 06          ; ja ret0
-000c: b8 01 00 00 00 ; mov eax, 1
-0011: c3             ; ret
-0012: 31 c0          ; ret0: xor eax, eax
-0014: c3             ; ret
+0000: 89 f8
+0002: 2d c8 00 00 00
+0007: 83 f8 04
+000a: 77 06
+000c: b8 01 00 00 00
+0011: c3
+0012: 31 c0
+0014: c3

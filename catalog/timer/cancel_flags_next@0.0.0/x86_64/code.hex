@@ -1,9 +1,9 @@
 ; timer/cancel_flags_next (linux-x86_64, zerolang-leaf-v1)
 ; rdi = parent (0..15), rsi = child (0..15) -> rax = (child & 0x0f) | (parent & 0x0d)
-0000: 89 f8    ; mov eax, edi
-0002: 83 e0 0d ; and eax, 0x0d
-0005: 89 f1    ; mov ecx, esi
-0007: 83 e1 0f ; and ecx, 0x0f
-000a: 09 c8    ; or eax, ecx
-000c: 83 e0 0f ; and eax, 0x0f
-000f: c3       ; ret
+0000: 89 f8
+0002: 83 e0 0d
+0005: 89 f1
+0007: 83 e1 0f
+000a: 09 c8
+000c: 83 e0 0f
+000f: c3

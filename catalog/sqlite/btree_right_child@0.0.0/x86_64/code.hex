@@ -1,25 +1,25 @@
 ; sqlite/btree_right_child (linux-x86_64, zerolang-leaf-v1)
 ; rdi = page, rsi = len -> rax = big-endian u32 right-most child page (1..0xffffffff) or -1
-0000: 48 83 fe 0c ; cmp rsi, 12
-0004: 72 31       ; jb fail (0037)
-0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
-0009: 83 f8 02    ; cmp eax, 2
-000c: 74 05       ; je ok_type (0013)
-000e: 83 f8 05    ; cmp eax, 5
-0011: 75 24       ; jne fail (0037)
-0013: 0f b6 47 08 ; ok_type: movzx eax, byte ptr [rdi + 8]
-0017: c1 e0 08    ; shl eax, 8
-001a: 0f b6 57 09 ; movzx edx, byte ptr [rdi + 9]
-001e: 09 d0       ; or eax, edx
-0020: c1 e0 08    ; shl eax, 8
-0023: 0f b6 57 0a ; movzx edx, byte ptr [rdi + 10]
-0027: 09 d0       ; or eax, edx
-0029: c1 e0 08    ; shl eax, 8
-002c: 0f b6 57 0b ; movzx edx, byte ptr [rdi + 11]
-0030: 09 d0       ; or eax, edx
-0032: 85 c0       ; test eax, eax
-0034: 74 01       ; jz fail (0037)
-0036: c3          ; ret
-0037: 31 c0       ; fail: xor eax, eax
-0039: 48 ff c8    ; dec rax
-003c: c3          ; ret
+0000: 48 83 fe 0c
+0004: 72 31
+0006: 0f b6 07
+0009: 83 f8 02
+000c: 74 05
+000e: 83 f8 05
+0011: 75 24
+0013: 0f b6 47 08
+0017: c1 e0 08
+001a: 0f b6 57 09
+001e: 09 d0
+0020: c1 e0 08
+0023: 0f b6 57 0a
+0027: 09 d0
+0029: c1 e0 08
+002c: 0f b6 57 0b
+0030: 09 d0
+0032: 85 c0
+0034: 74 01
+0036: c3
+0037: 31 c0
+0039: 48 ff c8
+003c: c3

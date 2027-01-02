@@ -1,28 +1,28 @@
-0000: 48 89 f9             ; mov rcx, rdi
-0003: 48 c1 f9 3f          ; sar rcx, 63
-0007: 48 31 f9             ; xor rcx, rdi          ; m = v ^ (v >>s 63)
-000a: b8 01 00 00 00       ; mov eax, 1
-000f: 48 89 ca             ; mov rdx, rcx
-0012: 48 c1 ea 22          ; shr rdx, 34           ; >= 2^34 -> at least 6 bytes (+5, shift m by 35!)
-0016: 48 85 d2             ; test rdx, rdx
-0019: 74 07                ; jz chk20 (-> 0022)
-001b: 48 c1 e9 23          ; shr rcx, 35
-001f: 83 c0 05             ; add eax, 5
-0022: 48 89 ca             ; chk20: mov rdx, rcx
-0025: 48 c1 ea 14          ; shr rdx, 20           ; >= 2^20 -> +3, shift m by 21
-0029: 48 85 d2             ; test rdx, rdx
-002c: 74 09                ; jz chk13 (-> 0037)
-002e: 48 c1 e9 15          ; shr rcx, 21
-0032: 83 c0 03             ; add eax, 3
-0035: eb 13                ; jmp chk6 (-> 004a)
-0037: 48 89 ca             ; chk13: mov rdx, rcx
-003a: 48 c1 ea 0d          ; shr rdx, 13           ; >= 2^13 -> +2, shift m by 14
-003e: 48 85 d2             ; test rdx, rdx
-0041: 74 07                ; jz chk6 (-> 004a)
-0043: 48 c1 e9 0e          ; shr rcx, 14
-0047: 83 c0 02             ; add eax, 2
-004a: 48 c1 e9 06          ; chk6: shr rcx, 6
-004e: 48 85 c9             ; test rcx, rcx
-0051: 74 03                ; jz done (-> 0056)
-0053: 83 c0 01             ; add eax, 1
-0056: c3                   ; done: ret
+0000: 48 89 f9
+0003: 48 c1 f9 3f
+0007: 48 31 f9
+000a: b8 01 00 00 00
+000f: 48 89 ca
+0012: 48 c1 ea 22
+0016: 48 85 d2
+0019: 74 07
+001b: 48 c1 e9 23
+001f: 83 c0 05
+0022: 48 89 ca
+0025: 48 c1 ea 14
+0029: 48 85 d2
+002c: 74 09
+002e: 48 c1 e9 15
+0032: 83 c0 03
+0035: eb 13
+0037: 48 89 ca
+003a: 48 c1 ea 0d
+003e: 48 85 d2
+0041: 74 07
+0043: 48 c1 e9 0e
+0047: 83 c0 02
+004a: 48 c1 e9 06
+004e: 48 85 c9
+0051: 74 03
+0053: 83 c0 01
+0056: c3

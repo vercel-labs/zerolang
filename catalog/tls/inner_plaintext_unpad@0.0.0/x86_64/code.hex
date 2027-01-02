@@ -1,23 +1,23 @@
 ; tls/inner_plaintext_unpad (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = index of rightmost non-zero byte (0..len-1) if in 20..24, else -1
-0000: 31 c9                ; xor ecx, ecx (i = 0)
-0002: 48 c7 c0 ff ff ff ff ; mov rax, -1 (last_pos = -1)
-0009: 31 d2                ; xor edx, edx (last_b = 0)
-000b: 48 39 f1             ; loop: cmp rcx, rsi
-000e: 73 15                ; jae done
-0010: 44 0f b6 04 0f       ; movzx r8d, byte ptr [rdi + rcx]
-0015: 45 85 c0             ; test r8d, r8d
-0018: 74 06                ; jz next
-001a: 48 89 c8             ; mov rax, rcx
-001d: 44 89 c2             ; mov edx, r8d
-0020: 48 ff c1             ; next: inc rcx
-0023: eb e6                ; jmp loop
-0025: 48 39 f0             ; done: cmp rax, rsi
-0028: 73 09                ; jae fail
-002a: 83 ea 14             ; sub edx, 20
-002d: 83 fa 04             ; cmp edx, 4
-0030: 77 01                ; ja fail
-0032: c3                   ; ret
-0033: 31 c0                ; fail: xor eax, eax
-0035: 48 ff c8             ; dec rax
-0038: c3                   ; ret
+0000: 31 c9
+0002: 48 c7 c0 ff ff ff ff
+0009: 31 d2
+000b: 48 39 f1
+000e: 73 15
+0010: 44 0f b6 04 0f
+0015: 45 85 c0
+0018: 74 06
+001a: 48 89 c8
+001d: 44 89 c2
+0020: 48 ff c1
+0023: eb e6
+0025: 48 39 f0
+0028: 73 09
+002a: 83 ea 14
+002d: 83 fa 04
+0030: 77 01
+0032: c3
+0033: 31 c0
+0035: 48 ff c8
+0038: c3

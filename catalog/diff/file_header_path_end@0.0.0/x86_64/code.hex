@@ -1,28 +1,28 @@
 ; diff/file_header_path_end (linux-x86_64, zerolang-leaf-v1)
 ; rdi = line, rsi = len -> rax = end offset of path in "--- <path>" / "+++ <path>" (5..len), or -1
-0000: 48 83 fe 05    ; cmp rsi, 5
-0004: 72 39          ; jb fail
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 2d 2d 2d 20 ; cmp eax, 0x202d2d2d ; "--- "
-000d: 74 07          ; je scan
-000f: 3d 2b 2b 2b 20 ; cmp eax, 0x202b2b2b ; "+++ "
-0014: 75 29          ; jne fail
-0016: b9 04 00 00 00 ; scan: mov ecx, 4
-001b: 48 39 f1       ; loop: cmp rcx, rsi
-001e: 73 15          ; jae done
-0020: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0024: 3c 09          ; cmp al, 9
-0026: 74 0d          ; je done
-0028: 3c 0a          ; cmp al, 10
-002a: 74 09          ; je done
-002c: 3c 0d          ; cmp al, 13
-002e: 74 05          ; je done
-0030: 48 ff c1       ; inc rcx
-0033: eb e6          ; jmp loop
-0035: 48 83 f9 04    ; done: cmp rcx, 4
-0039: 74 04          ; je fail
-003b: 48 89 c8       ; mov rax, rcx
-003e: c3             ; ret
-003f: 31 c0          ; fail: xor eax, eax
-0041: 48 ff c8       ; dec rax
-0044: c3             ; ret
+0000: 48 83 fe 05
+0004: 72 39
+0006: 8b 07
+0008: 3d 2d 2d 2d 20
+000d: 74 07
+000f: 3d 2b 2b 2b 20
+0014: 75 29
+0016: b9 04 00 00 00
+001b: 48 39 f1
+001e: 73 15
+0020: 0f b6 04 0f
+0024: 3c 09
+0026: 74 0d
+0028: 3c 0a
+002a: 74 09
+002c: 3c 0d
+002e: 74 05
+0030: 48 ff c1
+0033: eb e6
+0035: 48 83 f9 04
+0039: 74 04
+003b: 48 89 c8
+003e: c3
+003f: 31 c0
+0041: 48 ff c8
+0044: c3

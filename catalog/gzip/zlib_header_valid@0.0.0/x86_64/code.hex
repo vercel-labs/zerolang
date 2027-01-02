@@ -1,30 +1,30 @@
 ; gzip/zlib_header_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 2 and valid RFC 1950 §2.2 CMF+FLG header (CM=8, CINFO<=7, FCHECK % 31 == 0), else 0
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 38          ; jb ret0
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 83 f8 7f       ; cmp eax, 0x7f
-000c: 77 30          ; ja ret0
-000e: 89 c1          ; mov ecx, eax
-0010: 83 e1 0f       ; and ecx, 0x0f
-0013: 83 f9 08       ; cmp ecx, 8
-0016: 75 26          ; jne ret0
-0018: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
-001c: c1 e0 03       ; shl eax, 3
-001f: 01 c8          ; add eax, ecx
-0021: 89 c1          ; mov ecx, eax
-0023: 83 e0 1f       ; and eax, 31
-0026: c1 e9 05       ; shr ecx, 5
-0029: 01 c8          ; add eax, ecx
-002b: 89 c1          ; mov ecx, eax
-002d: 83 e0 1f       ; and eax, 31
-0030: c1 e9 05       ; shr ecx, 5
-0033: 01 c8          ; add eax, ecx
-0035: 85 c0          ; test eax, eax
-0037: 74 08          ; jz ret1
-0039: 83 f8 1f       ; cmp eax, 31
-003c: 74 03          ; je ret1
-003e: 31 c0          ; ret0: xor eax, eax
-0040: c3             ; ret
-0041: b8 01 00 00 00 ; ret1: mov eax, 1
-0046: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 38
+0006: 0f b6 07
+0009: 83 f8 7f
+000c: 77 30
+000e: 89 c1
+0010: 83 e1 0f
+0013: 83 f9 08
+0016: 75 26
+0018: 0f b6 4f 01
+001c: c1 e0 03
+001f: 01 c8
+0021: 89 c1
+0023: 83 e0 1f
+0026: c1 e9 05
+0029: 01 c8
+002b: 89 c1
+002d: 83 e0 1f
+0030: c1 e9 05
+0033: 01 c8
+0035: 85 c0
+0037: 74 08
+0039: 83 f8 1f
+003c: 74 03
+003e: 31 c0
+0040: c3
+0041: b8 01 00 00 00
+0046: c3

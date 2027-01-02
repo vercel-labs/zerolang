@@ -1,14 +1,14 @@
 ; mpack-arm64/str_head_len (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = len (u32) -> x0 = minimal MessagePack string header length (1, 2, 3, or 5)
-0000: 21 00 80 d2 ; mov x1, #1
-0004: 1f 7c 00 f1 ; cmp x0, #31
-0008: 09 01 00 54 ; b.ls done
-000c: 41 00 80 d2 ; mov x1, #2
-0010: 1f fc 03 f1 ; cmp x0, #255
-0014: a9 00 00 54 ; b.ls done
-0018: 61 00 80 d2 ; mov x1, #3
-001c: 1f 40 40 f1 ; cmp x0, #65536
-0020: 43 00 00 54 ; b.lo done
-0024: a1 00 80 d2 ; mov x1, #5
-0028: e0 03 01 aa ; done: mov x0, x1
-002c: c0 03 5f d6 ; ret
+0000: 21 00 80 d2
+0004: 1f 7c 00 f1
+0008: 09 01 00 54
+000c: 41 00 80 d2
+0010: 1f fc 03 f1
+0014: a9 00 00 54
+0018: 61 00 80 d2
+001c: 1f 40 40 f1
+0020: 43 00 00 54
+0024: a1 00 80 d2
+0028: e0 03 01 aa
+002c: c0 03 5f d6

@@ -1,10 +1,10 @@
 ; html/is_tag_name_start (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if ASCII alpha, else 0
-0000: 89 f8    ; mov eax, edi
-0002: 83 c8 20 ; or eax, 0x20
-0005: 83 e8 61 ; sub eax, 97
-0008: 83 f8 19 ; cmp eax, 25
-000b: 0f 96 c0 ; setbe al
-000e: 0f b6 c0 ; movzx eax, al
-0011: 83 e0 01 ; and eax, 1
-0014: c3       ; ret
+0000: 89 f8
+0002: 83 c8 20
+0005: 83 e8 61
+0008: 83 f8 19
+000b: 0f 96 c0
+000e: 0f b6 c0
+0011: 83 e0 01
+0014: c3

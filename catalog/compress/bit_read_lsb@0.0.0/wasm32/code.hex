@@ -14,20 +14,20 @@
 003b: 01                                                             ; 1 body
 003c: bc 01                                                          ; body size
 003e: 01 06 7f                                                       ; 6 i32 locals (4=total_bits, 5=bidx, 6=k, 7=val, 8=idx, 9=addr)
-0041: 20 03 41 18 4b 04 40 41 7f 0f 0b                               ; if nbits >u 24 return -1
-004c: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if src_len >u 65536 return -1
-0059: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if src >u 65536 return -1
-0066: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                ; if src + src_len >u 65536 return -1
-0076: 20 01 41 03 74 22 04 20 02 49 04 40 41 7f 0f 0b                ; total_bits=src_len<<3; if total_bits <u bit_pos return -1
-0086: 20 02 20 03 6a 20 04 4b 04 40 41 7f 0f 0b                      ; if bit_pos + nbits >u total_bits return -1
-0094: 20 03 45 04 40 41 00 0f 0b                                     ; if nbits == 0 return 0
-009d: 20 02 41 03 76 21 05                                           ; bidx = bit_pos >>u 3
-00a4: 02 40 03 40                                                    ; block $done; loop $L
-00a8: 20 06 41 04 4f 0d 01                                           ; br_if $done (k >=u 4)
-00af: 20 05 20 06 6a 22 08 20 01 4f 0d 01                            ; idx = bidx + k; br_if $done (idx >=u src_len)
-00bb: 20 00 20 08 6a 22 09 41 80 80 04 4f 04 40 41 7f 0f 0b          ; addr = src + idx; if addr >=u 65536 return -1
-00cd: 20 07 20 09 2d 00 00 20 06 41 03 74 74 72 21 07                ; val |= mem[addr] << (k << 3)
-00dd: 20 06 41 01 6a 21 06 0c 00                                     ; k++; br $L
-00e6: 0b 0b                                                          ; end loop; end block
-00e8: 20 07 20 02 41 07 71 76 41 01 20 03 74 41 01 6b 71             ; result (val >>u (bit_pos & 7)) & ((1 << nbits) - 1)
-00f9: 0b                                                             ; end
+0041: 20 03 41 18 4b 04 40 41 7f 0f 0b
+004c: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b
+0059: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b
+0066: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b
+0076: 20 01 41 03 74 22 04 20 02 49 04 40 41 7f 0f 0b
+0086: 20 02 20 03 6a 20 04 4b 04 40 41 7f 0f 0b
+0094: 20 03 45 04 40 41 00 0f 0b
+009d: 20 02 41 03 76 21 05
+00a4: 02 40 03 40
+00a8: 20 06 41 04 4f 0d 01
+00af: 20 05 20 06 6a 22 08 20 01 4f 0d 01
+00bb: 20 00 20 08 6a 22 09 41 80 80 04 4f 04 40 41 7f 0f 0b
+00cd: 20 07 20 09 2d 00 00 20 06 41 03 74 74 72 21 07
+00dd: 20 06 41 01 6a 21 06 0c 00
+00e6: 0b 0b
+00e8: 20 07 20 02 41 07 71 76 41 01 20 03 74 41 01 6b 71
+00f9: 0b

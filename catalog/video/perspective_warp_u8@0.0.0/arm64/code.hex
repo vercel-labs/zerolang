@@ -1,70 +1,70 @@
-0000: 6f 7c 04 9b ; mul x15, x3, x4
-0004: ff 01 05 eb ; cmp x15, x5
-0008: 48 08 00 54 ; b.hi fail
-000c: 06 00 80 d2 ; movz x6, #0 (dy = 0)
-0010: 07 00 80 d2 ; movz x7, #0 (dst_idx = 0)
-0014: df 00 04 eb ; y_loop: cmp x6, x4
-0018: 82 07 00 54 ; b.hs done
-001c: 08 00 80 d2 ; movz x8, #0 (dx = 0)
-0020: 1f 01 03 eb ; x_loop: cmp x8, x3
-0024: e2 06 00 54 ; b.hs y_next
-0028: ff 00 05 eb ; cmp x7, x5
-002c: e2 06 00 54 ; b.hs done
-0030: 09 bd 70 d3 ; lsl x9, x8, #16 (x)
-0034: ca bc 70 d3 ; lsl x10, x6, #16 (y)
-0038: 4b 18 80 b9 ; ldrsw x11, [x2, #24] (mat6)
-003c: 6b 7d 09 9b ; mul x11, x11, x9
-0040: 4c 1c 80 b9 ; ldrsw x12, [x2, #28] (mat7)
-0044: 8b 2d 0a 9b ; madd x11, x12, x10, x11
-0048: 4c 20 80 b9 ; ldrsw x12, [x2, #32] (mat8)
-004c: 6b 41 0c 8b ; add x11, x11, x12, lsl #16
-0050: 6b fd 50 93 ; asr x11, x11, #16 (w_den)
-0054: cb 04 00 b4 ; cbz x11, put_zero
-0058: 4c 00 80 b9 ; ldrsw x12, [x2, #0] (mat0)
-005c: 8c 7d 09 9b ; mul x12, x12, x9
-0060: 4d 04 80 b9 ; ldrsw x13, [x2, #4] (mat1)
-0064: ac 31 0a 9b ; madd x12, x13, x10, x12
-0068: 4d 08 80 b9 ; ldrsw x13, [x2, #8] (mat2)
-006c: 8c 41 0d 8b ; add x12, x12, x13, lsl #16 (nx)
-0070: 4d 0c 80 b9 ; ldrsw x13, [x2, #12] (mat3)
-0074: ad 7d 09 9b ; mul x13, x13, x9
-0078: 4e 10 80 b9 ; ldrsw x14, [x2, #16] (mat4)
-007c: cd 35 0a 9b ; madd x13, x14, x10, x13
-0080: 4e 14 80 b9 ; ldrsw x14, [x2, #20] (mat5)
-0084: ad 41 0e 8b ; add x13, x13, x14, lsl #16 (ny)
-0088: 7f 01 00 f1 ; cmp x11, #0
-008c: 8a 00 00 54 ; b.ge div_pos
-0090: eb 03 0b cb ; neg x11, x11
-0094: ec 03 0c cb ; neg x12, x12
-0098: ed 03 0d cb ; neg x13, x13
-009c: 8c 0d cb 9a ; div_pos: sdiv x12, x12, x11
-00a0: ad 0d cb 9a ; sdiv x13, x13, x11
-00a4: 8c 21 40 91 ; add x12, x12, #32768
-00a8: 8c fd 50 93 ; asr x12, x12, #16 (ix)
-00ac: ad 21 40 91 ; add x13, x13, #32768
-00b0: ad fd 50 93 ; asr x13, x13, #16 (iy)
-00b4: 9f 01 00 f1 ; cmp x12, #0
-00b8: ab 01 00 54 ; b.lt put_zero
-00bc: 9f 01 03 eb ; cmp x12, x3
-00c0: 62 01 00 54 ; b.hs put_zero
-00c4: bf 01 00 f1 ; cmp x13, #0
-00c8: 2b 01 00 54 ; b.lt put_zero
-00cc: bf 01 04 eb ; cmp x13, x4
-00d0: e2 00 00 54 ; b.hs put_zero
-00d4: ae 31 03 9b ; madd x14, x13, x3, x12 (src_idx = iy*w + ix)
-00d8: ce 2d 40 92 ; and x14, x14, #0xfff
-00dc: df 01 05 eb ; cmp x14, x5
-00e0: 62 00 00 54 ; b.hs put_zero
-00e4: 2e 68 6e 38 ; ldrb w14, [x1, x14]
-00e8: 02 00 00 14 ; b store
-00ec: 0e 00 80 52 ; put_zero: movz w14, #0
-00f0: 0e 68 27 38 ; store: strb w14, [x0, x7]
-00f4: e7 04 00 91 ; add x7, x7, #1
-00f8: 08 05 00 91 ; add x8, x8, #1
-00fc: c9 ff ff 17 ; b x_loop
-0100: c6 04 00 91 ; y_next: add x6, x6, #1
-0104: c4 ff ff 17 ; b y_loop
-0108: 00 00 80 d2 ; done: movz x0, #0
-010c: c0 03 5f d6 ; ret
-0110: 00 00 80 92 ; fail: movn x0, #0
-0114: c0 03 5f d6 ; ret
+0000: 6f 7c 04 9b
+0004: ff 01 05 eb
+0008: 48 08 00 54
+000c: 06 00 80 d2
+0010: 07 00 80 d2
+0014: df 00 04 eb
+0018: 82 07 00 54
+001c: 08 00 80 d2
+0020: 1f 01 03 eb
+0024: e2 06 00 54
+0028: ff 00 05 eb
+002c: e2 06 00 54
+0030: 09 bd 70 d3
+0034: ca bc 70 d3
+0038: 4b 18 80 b9
+003c: 6b 7d 09 9b
+0040: 4c 1c 80 b9
+0044: 8b 2d 0a 9b
+0048: 4c 20 80 b9
+004c: 6b 41 0c 8b
+0050: 6b fd 50 93
+0054: cb 04 00 b4
+0058: 4c 00 80 b9
+005c: 8c 7d 09 9b
+0060: 4d 04 80 b9
+0064: ac 31 0a 9b
+0068: 4d 08 80 b9
+006c: 8c 41 0d 8b
+0070: 4d 0c 80 b9
+0074: ad 7d 09 9b
+0078: 4e 10 80 b9
+007c: cd 35 0a 9b
+0080: 4e 14 80 b9
+0084: ad 41 0e 8b
+0088: 7f 01 00 f1
+008c: 8a 00 00 54
+0090: eb 03 0b cb
+0094: ec 03 0c cb
+0098: ed 03 0d cb
+009c: 8c 0d cb 9a
+00a0: ad 0d cb 9a
+00a4: 8c 21 40 91
+00a8: 8c fd 50 93
+00ac: ad 21 40 91
+00b0: ad fd 50 93
+00b4: 9f 01 00 f1
+00b8: ab 01 00 54
+00bc: 9f 01 03 eb
+00c0: 62 01 00 54
+00c4: bf 01 00 f1
+00c8: 2b 01 00 54
+00cc: bf 01 04 eb
+00d0: e2 00 00 54
+00d4: ae 31 03 9b
+00d8: ce 2d 40 92
+00dc: df 01 05 eb
+00e0: 62 00 00 54
+00e4: 2e 68 6e 38
+00e8: 02 00 00 14
+00ec: 0e 00 80 52
+00f0: 0e 68 27 38
+00f4: e7 04 00 91
+00f8: 08 05 00 91
+00fc: c9 ff ff 17
+0100: c6 04 00 91
+0104: c4 ff ff 17
+0108: 00 00 80 d2
+010c: c0 03 5f d6
+0110: 00 00 80 92
+0114: c0 03 5f d6

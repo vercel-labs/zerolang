@@ -1,32 +1,32 @@
 ; sh/is_assignment_word (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if POSIX §2.10.2 ASSIGNMENT_WORD ([A-Za-z_][A-Za-z0-9_]*=...), else 0
-0000: 48 83 fe 02    ; cmp rsi, 2
-0004: 72 44          ; jb ret0 (004a)
-0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
-0009: 3c 5f          ; cmp al, 0x5f
-000b: 74 0a          ; je start_ok (0017)
-000d: 83 c8 20       ; or eax, 0x20
-0010: 83 e8 61       ; sub eax, 0x61
-0013: 3c 19          ; cmp al, 25
-0015: 77 33          ; ja ret0 (004a)
-0017: b9 01 00 00 00 ; start_ok: mov ecx, 1
-001c: 48 39 f1       ; loop: cmp rcx, rsi
-001f: 73 29          ; jae ret0 (004a)
-0021: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
-0025: 3c 3d          ; cmp al, 0x3d
-0027: 74 1b          ; je ret1 (0044)
-0029: 3c 5f          ; cmp al, 0x5f
-002b: 74 12          ; je next (003f)
-002d: 8d 50 d0       ; lea edx, [rax - 0x30]
-0030: 83 fa 09       ; cmp edx, 9
-0033: 76 0a          ; jbe next (003f)
-0035: 83 c8 20       ; or eax, 0x20
-0038: 83 e8 61       ; sub eax, 0x61
-003b: 3c 19          ; cmp al, 25
-003d: 77 0b          ; ja ret0 (004a)
-003f: 48 ff c1       ; next: inc rcx
-0042: eb d8          ; jmp loop (001c)
-0044: b8 01 00 00 00 ; ret1: mov eax, 1
-0049: c3             ; ret
-004a: 31 c0          ; ret0: xor eax, eax
-004c: c3             ; ret
+0000: 48 83 fe 02
+0004: 72 44
+0006: 0f b6 07
+0009: 3c 5f
+000b: 74 0a
+000d: 83 c8 20
+0010: 83 e8 61
+0013: 3c 19
+0015: 77 33
+0017: b9 01 00 00 00
+001c: 48 39 f1
+001f: 73 29
+0021: 0f b6 04 0f
+0025: 3c 3d
+0027: 74 1b
+0029: 3c 5f
+002b: 74 12
+002d: 8d 50 d0
+0030: 83 fa 09
+0033: 76 0a
+0035: 83 c8 20
+0038: 83 e8 61
+003b: 3c 19
+003d: 77 0b
+003f: 48 ff c1
+0042: eb d8
+0044: b8 01 00 00 00
+0049: c3
+004a: 31 c0
+004c: c3

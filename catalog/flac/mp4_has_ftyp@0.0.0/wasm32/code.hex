@@ -13,5 +13,5 @@
 0036: 0a 1b                                           ; code section
 0038: 01 19                                           ; 1 body
 003a: 00                                              ; 0 locals
-003b: 20 01 41 0c 49 04 40 41 00 0f 0b                ; if len <u 12 return 0
-0046: 20 00 28 00 04 41 e6 e8 e5 83 07 46 0b          ; return load_u32(buf+4) == "ftyp"; end
+003b: 20 01 41 0c 49 04 40 41 00 0f 0b
+0046: 20 00 28 00 04 41 e6 e8 e5 83 07 46 0b

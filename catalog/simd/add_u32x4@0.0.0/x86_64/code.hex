@@ -1,6 +1,6 @@
-0000: f3 0f 6f 06                ; movdqu xmm0, [rsi]
-0004: f3 0f 6f 0a                ; movdqu xmm1, [rdx]
-0008: 66 0f fe c1                ; paddd xmm0, xmm1
-000c: f3 0f 7f 07                ; movdqu [rdi], xmm0
-0010: 31 c0                      ; xor eax, eax
-0012: c3                         ; ret
+0000: f3 0f 6f 06
+0004: f3 0f 6f 0a
+0008: 66 0f fe c1
+000c: f3 0f 7f 07
+0010: 31 c0
+0012: c3

@@ -1,47 +1,47 @@
-0000: 53                    ; push rbx
-0001: 45 31 c0              ; xor r8d, r8d
-0004: b9 ff 00 00 00        ; mov ecx, 255
-0009: 45 31 db              ; xor r11d, r11d
-000c: 49 39 d0              ; loop: cmp r8, rdx
-000f: 0f 83 90 00 00 00     ; jae ok
-0015: 44 0f b6 0e           ; movzx r9d, byte [rsi]
-0019: 44 0f b6 56 01        ; movzx r10d, byte [rsi+1]
-001e: 41 81 ea 80 00 00 00  ; sub r10d, 128
-0025: 0f b6 5e 02           ; movzx ebx, byte [rsi+2]
-0029: 81 eb 80 00 00 00     ; sub ebx, 128
-002f: 69 c3 ba 59 00 00     ; imul eax, ebx, 22970
-0035: 05 00 20 00 00        ; add eax, 8192
-003a: c1 f8 0e              ; sar eax, 14
-003d: 44 01 c8              ; add eax, r9d
-0040: 85 c0                 ; test eax, eax
-0042: 41 0f 48 c3           ; cmovs eax, r11d
-0046: 39 c8                 ; cmp eax, ecx
-0048: 0f 4f c1              ; cmovg eax, ecx
-004b: 88 07                 ; mov byte [rdi], al
-004d: 41 69 c2 fa e9 ff ff  ; imul eax, r10d, -5638
-0054: 69 db 4c d2 ff ff     ; imul ebx, ebx, -11700
-005a: 01 d8                 ; add eax, ebx
-005c: 05 00 20 00 00        ; add eax, 8192
-0061: c1 f8 0e              ; sar eax, 14
-0064: 44 01 c8              ; add eax, r9d
-0067: 85 c0                 ; test eax, eax
-0069: 41 0f 48 c3           ; cmovs eax, r11d
-006d: 39 c8                 ; cmp eax, ecx
-006f: 0f 4f c1              ; cmovg eax, ecx
-0072: 88 47 01              ; mov byte [rdi+1], al
-0075: 41 69 c2 68 71 00 00  ; imul eax, r10d, 29032
-007c: 05 00 20 00 00        ; add eax, 8192
-0081: c1 f8 0e              ; sar eax, 14
-0084: 44 01 c8              ; add eax, r9d
-0087: 85 c0                 ; test eax, eax
-0089: 41 0f 48 c3           ; cmovs eax, r11d
-008d: 39 c8                 ; cmp eax, ecx
-008f: 0f 4f c1              ; cmovg eax, ecx
-0092: 88 47 02              ; mov byte [rdi+2], al
-0095: 48 83 c6 03           ; add rsi, 3
-0099: 48 83 c7 03           ; add rdi, 3
-009d: 49 ff c0              ; inc r8
-00a0: e9 67 ff ff ff        ; jmp loop
-00a5: 31 c0                 ; ok: xor eax, eax
-00a7: 5b                    ; pop rbx
-00a8: c3                    ; ret
+0000: 53
+0001: 45 31 c0
+0004: b9 ff 00 00 00
+0009: 45 31 db
+000c: 49 39 d0
+000f: 0f 83 90 00 00 00
+0015: 44 0f b6 0e
+0019: 44 0f b6 56 01
+001e: 41 81 ea 80 00 00 00
+0025: 0f b6 5e 02
+0029: 81 eb 80 00 00 00
+002f: 69 c3 ba 59 00 00
+0035: 05 00 20 00 00
+003a: c1 f8 0e
+003d: 44 01 c8
+0040: 85 c0
+0042: 41 0f 48 c3
+0046: 39 c8
+0048: 0f 4f c1
+004b: 88 07
+004d: 41 69 c2 fa e9 ff ff
+0054: 69 db 4c d2 ff ff
+005a: 01 d8
+005c: 05 00 20 00 00
+0061: c1 f8 0e
+0064: 44 01 c8
+0067: 85 c0
+0069: 41 0f 48 c3
+006d: 39 c8
+006f: 0f 4f c1
+0072: 88 47 01
+0075: 41 69 c2 68 71 00 00
+007c: 05 00 20 00 00
+0081: c1 f8 0e
+0084: 44 01 c8
+0087: 85 c0
+0089: 41 0f 48 c3
+008d: 39 c8
+008f: 0f 4f c1
+0092: 88 47 02
+0095: 48 83 c6 03
+0099: 48 83 c7 03
+009d: 49 ff c0
+00a0: e9 67 ff ff ff
+00a5: 31 c0
+00a7: 5b
+00a8: c3

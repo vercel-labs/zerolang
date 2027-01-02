@@ -13,4 +13,4 @@
 003c: 0a 0c                                                             ; code section
 003e: 01 0a                                                             ; 1 body, 10 bytes
 0040: 00                                                                ; 0 locals
-0041: 20 00 41 06 71 41 06 47 0b                                        ; return (b0 & 6) != 6; end
+0041: 20 00 41 06 71 41 06 47 0b

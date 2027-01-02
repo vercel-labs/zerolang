@@ -11,4 +11,4 @@
 002a: 01                                                 ; 1 body
 002b: 0b                                                 ; body size (11)
 002c: 00                                                 ; 0 locals
-002d: 20 00 41 01 6b 41 fd 1f 4d 0b                      ; (vid - 1) <=u 4093; end
+002d: 20 00 41 01 6b 41 fd 1f 4d 0b

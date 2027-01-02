@@ -1,31 +1,31 @@
 ; url/is_host_forbidden (linux-x86_64, zerolang-leaf-v1)
 ; rdi = ch (0..255) -> rax = 1 if WHATWG URL §1.3 forbidden host code point, else 0
-0000: 8d 47 c2       ; lea eax, [rdi - 0x3e]  ; 0x3e..0x40 (> ? @)
-0003: 83 f8 02       ; cmp eax, 2
-0006: 76 3a          ; jbe ret_one
-0008: 8d 47 a5       ; lea eax, [rdi - 0x5b]  ; 0x5b..0x5e ([ \ ] ^)
-000b: 83 f8 03       ; cmp eax, 3
-000e: 76 32          ; jbe ret_one
-0010: 8d 47 f7       ; lea eax, [rdi - 0x09]  ; 0x09..0x0a (\t \n)
-0013: 83 f8 01       ; cmp eax, 1
-0016: 76 2a          ; jbe ret_one
-0018: 85 ff          ; test edi, edi          ; NUL
-001a: 74 26          ; je ret_one
-001c: 83 ff 0d       ; cmp edi, 0x0d          ; \r
-001f: 74 21          ; je ret_one
-0021: 83 ff 20       ; cmp edi, 0x20          ; ' '
-0024: 74 1c          ; je ret_one
-0026: 83 ff 23       ; cmp edi, 0x23          ; '#'
-0029: 74 17          ; je ret_one
-002b: 83 ff 2f       ; cmp edi, 0x2f          ; '/'
-002e: 74 12          ; je ret_one
-0030: 83 ff 3a       ; cmp edi, 0x3a          ; ':'
-0033: 74 0d          ; je ret_one
-0035: 83 ff 3c       ; cmp edi, 0x3c          ; '<'
-0038: 74 08          ; je ret_one
-003a: 83 ff 7c       ; cmp edi, 0x7c          ; '|'
-003d: 74 03          ; je ret_one
-003f: 31 c0          ; xor eax, eax
-0041: c3             ; ret
-0042: b8 01 00 00 00 ; ret_one: mov eax, 1
-0047: c3             ; ret
+0000: 8d 47 c2
+0003: 83 f8 02
+0006: 76 3a
+0008: 8d 47 a5
+000b: 83 f8 03
+000e: 76 32
+0010: 8d 47 f7
+0013: 83 f8 01
+0016: 76 2a
+0018: 85 ff
+001a: 74 26
+001c: 83 ff 0d
+001f: 74 21
+0021: 83 ff 20
+0024: 74 1c
+0026: 83 ff 23
+0029: 74 17
+002b: 83 ff 2f
+002e: 74 12
+0030: 83 ff 3a
+0033: 74 0d
+0035: 83 ff 3c
+0038: 74 08
+003a: 83 ff 7c
+003d: 74 03
+003f: 31 c0
+0041: c3
+0042: b8 01 00 00 00
+0047: c3

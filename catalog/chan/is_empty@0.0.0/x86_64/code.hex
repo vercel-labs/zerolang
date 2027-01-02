@@ -1,8 +1,8 @@
 ; chan/is_empty (linux-x86_64, zerolang-leaf-v1)
 ; rdi = head (u32), rsi = tail (u32) -> rax = 1 if head == tail, else 0
-0000: 39 f7          ; cmp edi, esi
-0002: 74 03          ; je ret1
-0004: 31 c0          ; xor eax, eax
-0006: c3             ; ret
-0007: b8 01 00 00 00 ; ret1: mov eax, 1
-000c: c3             ; ret
+0000: 39 f7
+0002: 74 03
+0004: 31 c0
+0006: c3
+0007: b8 01 00 00 00
+000c: c3

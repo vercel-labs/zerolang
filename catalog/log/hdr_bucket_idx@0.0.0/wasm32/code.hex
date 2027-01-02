@@ -14,8 +14,8 @@
 003a: 01                                                       ; 1 body
 003b: 38                                                       ; body size (56 bytes)
 003c: 01 02 7e                                                 ; locals: lim (2), shift (3) : i64
-003f: 20 01 42 01 7d 42 07 56 04 40 42 7f 0f 0b                ; if (sig_bits - 1) >u 7 return -1
-004d: 42 02 20 01 86 21 02                                     ; lim = 2 << sig_bits
-0054: 20 00 20 02 54 04 40 20 00 0f 0b                         ; if value <u lim return value
-005f: 42 3f 20 00 79 7d 20 01 7d 22 03                         ; shift = (63 - clz(value)) - sig_bits
-006a: 20 01 86 20 00 20 03 88 7c 0b                            ; return (shift << sig_bits) + (value >>> shift); end
+003f: 20 01 42 01 7d 42 07 56 04 40 42 7f 0f 0b
+004d: 42 02 20 01 86 21 02
+0054: 20 00 20 02 54 04 40 20 00 0f 0b
+005f: 42 3f 20 00 79 7d 20 01 7d 22 03
+006a: 20 01 86 20 00 20 03 88 7c 0b

@@ -1,9 +1,9 @@
-0000: 48 83 ff 1f          ; cmp rdi, 0x1f
-0004: 76 08                ; jbe ret_one (-> 000e)
-0006: 48 83 ff 7f          ; cmp rdi, 0x7f
-000a: 74 02                ; je ret_one (-> 000e)
-000c: eb 06                ; jmp ret_zero (-> 0014)
-000e: b8 01 00 00 00       ; ret_one: mov eax, 1
-0013: c3                   ; ret
-0014: 31 c0                ; ret_zero: xor eax, eax
-0016: c3                   ; ret
+0000: 48 83 ff 1f
+0004: 76 08
+0006: 48 83 ff 7f
+000a: 74 02
+000c: eb 06
+000e: b8 01 00 00 00
+0013: c3
+0014: 31 c0
+0016: c3

@@ -1,16 +1,16 @@
-0000: 45 31 c0              ; xor r8d, r8d
-0003: 49 39 d0              ; loop: cmp r8, rdx
-0006: 73 29                 ; jae ok
-0008: 44 0f b6 0e           ; movzx r9d, byte [rsi]
-000c: 44 88 0f              ; mov byte [rdi], r9b
-000f: 44 0f b6 4e 01        ; movzx r9d, byte [rsi+1]
-0014: 44 88 4f 01           ; mov byte [rdi+1], r9b
-0018: 44 0f b6 4e 02        ; movzx r9d, byte [rsi+2]
-001d: 44 88 4f 02           ; mov byte [rdi+2], r9b
-0021: 88 4f 03              ; mov byte [rdi+3], cl
-0024: 48 83 c6 03           ; add rsi, 3
-0028: 48 83 c7 04           ; add rdi, 4
-002c: 49 ff c0              ; inc r8
-002f: eb d2                 ; jmp loop
-0031: 31 c0                 ; ok: xor eax, eax
-0033: c3                    ; ret
+0000: 45 31 c0
+0003: 49 39 d0
+0006: 73 29
+0008: 44 0f b6 0e
+000c: 44 88 0f
+000f: 44 0f b6 4e 01
+0014: 44 88 4f 01
+0018: 44 0f b6 4e 02
+001d: 44 88 4f 02
+0021: 88 4f 03
+0024: 48 83 c6 03
+0028: 48 83 c7 04
+002c: 49 ff c0
+002f: eb d2
+0031: 31 c0
+0033: c3

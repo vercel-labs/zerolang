@@ -1,13 +1,13 @@
 ; bson-arm64/elem_type_valid (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = t (0..255) -> x0 = 1 if BSON v1.1 element type (0x01..0x13, 0x7f MaxKey, 0xff MinKey), else 0
-0000: 01 04 00 51  ; sub w1, w0, #1
-0004: 3f 48 00 71  ; cmp w1, #18
-0008: a9 00 00 54  ; b.ls ret1
-000c: 1f fc 01 71  ; cmp w0, #0x7f
-0010: 60 00 00 54  ; b.eq ret1
-0014: 1f fc 03 71  ; cmp w0, #0xff
-0018: 61 00 00 54  ; b.ne ret0
-001c: 20 00 80 d2  ; ret1: movz x0, #1
-0020: c0 03 5f d6  ; ret
-0024: 00 00 80 d2  ; ret0: movz x0, #0
-0028: c0 03 5f d6  ; ret
+0000: 01 04 00 51
+0004: 3f 48 00 71
+0008: a9 00 00 54
+000c: 1f fc 01 71
+0010: 60 00 00 54
+0014: 1f fc 03 71
+0018: 61 00 00 54
+001c: 20 00 80 d2
+0020: c0 03 5f d6
+0024: 00 00 80 d2
+0028: c0 03 5f d6

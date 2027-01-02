@@ -287,13 +287,11 @@
       },
       "files": {
         "arm64/code.hex": "sha256:cfcb5a848e958de1a667e9429d20b155dd8b187196827ca2991128d6196736af",
-        "arm64/spec.json": "sha256:53f2efa371efb228132dd32abfecfce9a75db63bcdb5737901337c6f302dc17d",
         "intent.md": "sha256:95f4d888dc12c2b1cf465c99878e1b8540576382acb5822eca343bfea66d24e5",
         "tests/public.json": "sha256:28594bbacab7d3225cff37c4daafd581d7ccb14c82a9f4bf615399805969b376"
       },
-      "bundle_digest": "sha256:9c473c1b7dc8bc0efcd9a5b91438d4124c35b431836b9f14e7c0f0531dee5f18",
-      "tests_digest": "sha256:0eea42d2eb6fe8cedbbd8cddd06cf1e0550e35e0f72cc4aa1fd6824cb77ed0a9",
-      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): strict bit-exact IEEE-754 f32 spring_damper_3d witnesses via load_u64/load_u8 (0 loops)."
+      "bundle_digest": "sha256:cfa8ee18ebf9e4fecdfbebd356f00e16403daabd0c532d35c9b176132531f9a5",
+      "tests_digest": "sha256:0eea42d2eb6fe8cedbbd8cddd06cf1e0550e35e0f72cc4aa1fd6824cb77ed0a9"
     },
     "wasm32": {
       "id": "phys-wasm/spring_damper_3d",
@@ -342,11 +340,11 @@
       },
       "files": {
         "intent.md": "sha256:95f4d888dc12c2b1cf465c99878e1b8540576382acb5822eca343bfea66d24e5",
-        "wasm32/code.hex": "sha256:22d0e07f3b87d3b786cf2ee971804d9190a26320942c454b8938b16e36416e0e",
+        "wasm32/code.hex": "sha256:3f167e8bbfad20f27c4be9a1e41b10f1c00235852cd80ee52ae9481525aa4d4e",
         "wasm32/spec.json": "sha256:5cda4cfaca5ed5c89ec8964cccb06873787fd35ebe98bd90cf62ce9c483b67c8",
         "wasm32/tests/public.json": "sha256:af0681a4ad0fb5711cbf14e61b95789b8590eb9835cbcb1341433b88d85143bc"
       },
-      "bundle_digest": "sha256:795ac74b2fceae357f21897519b74b29423d1d91c85ec953cb59f5dabc452a33",
+      "bundle_digest": "sha256:b99ed61e9f840b2bfb69f8a29cf5efd7e2fb692597375ca56cde8f99a7d24a7b",
       "tests_digest": "sha256:817983dd83856ada1b01aa3203b5f4bcd88d2b031cd234a9dcfc643b69ae757e",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): ok==0 and bit-exact 192-bit IEEE-754 f32 Hooke+Kelvin-Voigt 3D spring-damper action/reaction force witnesses via load_u64 (stretched 1D spring & zero-length guard; 0 loops)."
     }

@@ -1,7 +1,7 @@
 ; rat/limb_mac_u32 (linux-x86_64, zerolang-leaf-v1)
 ; rdi=a, rsi=m, rdx=acc, rcx=cin (all u32) -> rax = u64(a)*u64(m) + u64(acc) + u64(cin)
-0000: 48 89 f8    ; mov rax, rdi
-0003: 48 0f af c6 ; imul rax, rsi
-0007: 48 01 d0    ; add rax, rdx
-000a: 48 01 c8    ; add rax, rcx
-000d: c3          ; ret
+0000: 48 89 f8
+0003: 48 0f af c6
+0007: 48 01 d0
+000a: 48 01 c8
+000d: c3

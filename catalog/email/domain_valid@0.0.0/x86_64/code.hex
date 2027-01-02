@@ -1,51 +1,51 @@
 ; email/domain_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dom, rsi = len -> rax = 1 if valid RFC 5321/1035 LDH domain (1..253, labels 1..63), else 0
-0000: 48 85 f6             ; test rsi, rsi
-0003: 74 74                ; jz fail (0x79)
-0005: 48 81 fe fd 00 00 00 ; cmp rsi, 253
-000c: 77 6b                ; ja fail (0x79)
-000e: 31 c9                ; xor ecx, ecx
-0010: 45 31 c0             ; xor r8d, r8d
-0013: 45 31 c9             ; xor r9d, r9d
-0016: 48 39 f1             ; loop: cmp rcx, rsi
-0019: 73 4f                ; jae done (0x6a)
-001b: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
-001f: 3c 2e                ; cmp al, 0x2e
-0021: 75 0f                ; jne chk_dash (0x32)
-0023: 45 85 c0             ; test r8d, r8d
-0026: 74 51                ; jz fail (0x79)
-0028: 45 85 c9             ; test r9d, r9d
-002b: 75 4c                ; jnz fail (0x79)
-002d: 45 31 c0             ; xor r8d, r8d
-0030: eb 33                ; jmp next (0x65)
-0032: 3c 2d                ; chk_dash: cmp al, 0x2d
-0034: 75 13                ; jne chk_alnum (0x49)
-0036: 45 85 c0             ; test r8d, r8d
-0039: 74 3e                ; jz fail (0x79)
-003b: 41 83 f8 3f          ; cmp r8d, 63
-003f: 73 38                ; jae fail (0x79)
-0041: 41 ff c0             ; inc r8d
-0044: 41 ff c1             ; inc r9d
-0047: eb 1c                ; jmp next (0x65)
-0049: 8d 50 d0             ; chk_alnum: lea edx, [rax - 48]
-004c: 83 fa 09             ; cmp edx, 9
-004f: 76 08                ; jbe ok_alnum (0x59)
-0051: 0c 20                ; or al, 0x20
-0053: 2c 61                ; sub al, 97
-0055: 3c 19                ; cmp al, 25
-0057: 77 20                ; ja fail (0x79)
-0059: 41 83 f8 3f          ; ok_alnum: cmp r8d, 63
-005d: 73 1a                ; jae fail (0x79)
-005f: 41 ff c0             ; inc r8d
-0062: 45 31 c9             ; xor r9d, r9d
-0065: 48 ff c1             ; next: inc rcx
-0068: eb ac                ; jmp loop (0x16)
-006a: 45 85 c0             ; done: test r8d, r8d
-006d: 74 0a                ; jz fail (0x79)
-006f: 45 85 c9             ; test r9d, r9d
-0072: 75 05                ; jnz fail (0x79)
-0074: 31 c0                ; xor eax, eax
-0076: ff c0                ; inc eax
-0078: c3                   ; ret
-0079: 31 c0                ; fail: xor eax, eax
-007b: c3                   ; ret
+0000: 48 85 f6
+0003: 74 74
+0005: 48 81 fe fd 00 00 00
+000c: 77 6b
+000e: 31 c9
+0010: 45 31 c0
+0013: 45 31 c9
+0016: 48 39 f1
+0019: 73 4f
+001b: 0f b6 04 0f
+001f: 3c 2e
+0021: 75 0f
+0023: 45 85 c0
+0026: 74 51
+0028: 45 85 c9
+002b: 75 4c
+002d: 45 31 c0
+0030: eb 33
+0032: 3c 2d
+0034: 75 13
+0036: 45 85 c0
+0039: 74 3e
+003b: 41 83 f8 3f
+003f: 73 38
+0041: 41 ff c0
+0044: 41 ff c1
+0047: eb 1c
+0049: 8d 50 d0
+004c: 83 fa 09
+004f: 76 08
+0051: 0c 20
+0053: 2c 61
+0055: 3c 19
+0057: 77 20
+0059: 41 83 f8 3f
+005d: 73 1a
+005f: 41 ff c0
+0062: 45 31 c9
+0065: 48 ff c1
+0068: eb ac
+006a: 45 85 c0
+006d: 74 0a
+006f: 45 85 c9
+0072: 75 05
+0074: 31 c0
+0076: ff c0
+0078: c3
+0079: 31 c0
+007b: c3

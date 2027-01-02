@@ -1,24 +1,24 @@
 ; der/bit_string_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = val, rsi = len -> rax = 1 if canonical X.690 §11.2.2 DER BIT STRING content, else 0
-0000: 48 85 f6          ; test rsi, rsi
-0003: 74 37             ; jz ret0
-0005: 0f b6 0f          ; movzx ecx, byte ptr [rdi] (unused)
-0008: 83 f9 07          ; cmp ecx, 7
-000b: 77 2f             ; ja ret0
-000d: 48 83 fe 01       ; cmp rsi, 1
-0011: 75 0a             ; jne multi
-0013: 85 c9             ; test ecx, ecx
-0015: 75 25             ; jnz ret0
-0017: b8 01 00 00 00    ; mov eax, 1
-001c: c3                ; ret
-001d: 48 8d 56 ff       ; multi: lea rdx, [rsi - 1]
-0021: 0f b6 04 17       ; movzx eax, byte ptr [rdi + rdx]
-0025: 41 b8 01 00 00 00 ; mov r8d, 1
-002b: 41 d3 e0          ; shl r8d, cl
-002e: 41 ff c8          ; dec r8d
-0031: 44 85 c0          ; test eax, r8d
-0034: 75 06             ; jnz ret0
-0036: b8 01 00 00 00    ; mov eax, 1
-003b: c3                ; ret
-003c: 31 c0             ; ret0: xor eax, eax
-003e: c3                ; ret
+0000: 48 85 f6
+0003: 74 37
+0005: 0f b6 0f
+0008: 83 f9 07
+000b: 77 2f
+000d: 48 83 fe 01
+0011: 75 0a
+0013: 85 c9
+0015: 75 25
+0017: b8 01 00 00 00
+001c: c3
+001d: 48 8d 56 ff
+0021: 0f b6 04 17
+0025: 41 b8 01 00 00 00
+002b: 41 d3 e0
+002e: 41 ff c8
+0031: 44 85 c0
+0034: 75 06
+0036: b8 01 00 00 00
+003b: c3
+003c: 31 c0
+003e: c3

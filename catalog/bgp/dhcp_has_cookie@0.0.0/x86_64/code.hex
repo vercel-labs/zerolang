@@ -1,11 +1,11 @@
 ; bgp/dhcp_has_cookie (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if len >= 240 and buf[236..240] == 63 82 53 63 (RFC 2131 §3 DHCPv4 magic cookie), else 0
-0000: 48 81 fe f0 00 00 00 ; cmp rsi, 240
-0007: 72 13                ; jb ret0
-0009: 8b 87 ec 00 00 00    ; mov eax, dword ptr [rdi + 236]
-000f: 3d 63 82 53 63       ; cmp eax, 0x63538263
-0014: 75 06                ; jne ret0
-0016: b8 01 00 00 00       ; mov eax, 1
-001b: c3                   ; ret
-001c: 31 c0                ; ret0: xor eax, eax
-001e: c3                   ; ret
+0000: 48 81 fe f0 00 00 00
+0007: 72 13
+0009: 8b 87 ec 00 00 00
+000f: 3d 63 82 53 63
+0014: 75 06
+0016: b8 01 00 00 00
+001b: c3
+001c: 31 c0
+001e: c3

@@ -1,16 +1,16 @@
 ; resp/bool_parse (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 for "#t\r\n", 0 for "#f\r\n", else -1
-0000: 48 83 fe 04    ; cmp rsi, 4
-0004: 72 19          ; jb fail (001f)
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 23 74 0d 0a ; cmp eax, 0x0a0d7423
-000d: 74 0a          ; je ret1 (0019)
-000f: 3d 23 66 0d 0a ; cmp eax, 0x0a0d6623
-0014: 75 09          ; jne fail (001f)
-0016: 31 c0          ; xor eax, eax
-0018: c3             ; ret
-0019: b8 01 00 00 00 ; ret1: mov eax, 1
-001e: c3             ; ret
-001f: 31 c0          ; fail: xor eax, eax
-0021: 48 ff c8       ; dec rax
-0024: c3             ; ret
+0000: 48 83 fe 04
+0004: 72 19
+0006: 8b 07
+0008: 3d 23 74 0d 0a
+000d: 74 0a
+000f: 3d 23 66 0d 0a
+0014: 75 09
+0016: 31 c0
+0018: c3
+0019: b8 01 00 00 00
+001e: c3
+001f: 31 c0
+0021: 48 ff c8
+0024: c3

@@ -1,24 +1,24 @@
-0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
-0007: 48 83 fe 05           ; cmp rsi, 5
-000b: 72 38                 ; jb fail
-000d: 80 3f 28              ; cmp byte [rdi], 0x28
-0010: 75 33                 ; jne fail
-0012: 80 7f 01 b5           ; cmp byte [rdi+1], 0xb5
-0016: 75 2d                 ; jne fail
-0018: 80 7f 02 2f           ; cmp byte [rdi+2], 0x2f
-001c: 75 27                 ; jne fail
-001e: 80 7f 03 fd           ; cmp byte [rdi+3], 0xfd
-0022: 75 21                 ; jne fail
-0024: 0f b6 4f 04           ; movzx ecx, byte [rdi+4]
-0028: f6 c1 08              ; test cl, 8
-002b: 75 18                 ; jnz fail
-002d: f6 c1 20              ; test cl, 0x20
-0030: 74 04                 ; jz has_win
-0032: 89 c8                 ; mov eax, ecx
-0034: eb 0f                 ; jmp fail
-0036: 48 83 fe 06           ; has_win: cmp rsi, 6
-003a: 72 09                 ; jb fail
-003c: 0f b6 47 05           ; movzx eax, byte [rdi+5]
-0040: c1 e0 08              ; shl eax, 8
-0043: 09 c8                 ; or eax, ecx
-0045: c3                    ; fail: ret
+0000: 48 c7 c0 ff ff ff ff
+0007: 48 83 fe 05
+000b: 72 38
+000d: 80 3f 28
+0010: 75 33
+0012: 80 7f 01 b5
+0016: 75 2d
+0018: 80 7f 02 2f
+001c: 75 27
+001e: 80 7f 03 fd
+0022: 75 21
+0024: 0f b6 4f 04
+0028: f6 c1 08
+002b: 75 18
+002d: f6 c1 20
+0030: 74 04
+0032: 89 c8
+0034: eb 0f
+0036: 48 83 fe 06
+003a: 72 09
+003c: 0f b6 47 05
+0040: c1 e0 08
+0043: 09 c8
+0045: c3

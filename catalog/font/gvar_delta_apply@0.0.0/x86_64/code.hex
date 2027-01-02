@@ -1,23 +1,23 @@
 ; font/gvar_delta_apply (linux-x86_64, zerolang-func-v2)
 ; rdi=pts (i32*), rsi=deltas (i32*), rdx=count (0..1024), rcx=scalar_q14 (-16384..16384) -> rax=count or -1
-0000: 48 81 fa 00 04 00 00    ; cmp rdx, 1024
-0007: 77 3c                   ; ja fail
-0009: 4c 63 c9                ; movsxd r9, ecx
-000c: 49 81 f9 00 c0 ff ff    ; cmp r9, -16384
-0013: 7c 30                   ; jl fail
-0015: 49 81 f9 00 40 00 00    ; cmp r9, 16384
-001c: 7f 27                   ; jg fail
-001e: 45 31 c0                ; xor r8d, r8d
-0021: 49 39 d0                ; loop: cmp r8, rdx
-0024: 73 1b                   ; jae done
-0026: 4a 63 04 86             ; movsxd rax, dword [rsi + r8*4]
-002a: 49 0f af c1             ; imul rax, r9
-002e: 48 05 00 20 00 00       ; add rax, 8192
-0034: 48 c1 f8 0e             ; sar rax, 14
-0038: 42 01 04 87             ; add dword [rdi + r8*4], eax
-003c: 49 ff c0                ; inc r8
-003f: eb e0                   ; jmp loop
-0041: 48 89 d0                ; done: mov rax, rdx
-0044: c3                      ; ret
-0045: 48 c7 c0 ff ff ff ff    ; fail: mov rax, -1
-004c: c3                      ; ret
+0000: 48 81 fa 00 04 00 00
+0007: 77 3c
+0009: 4c 63 c9
+000c: 49 81 f9 00 c0 ff ff
+0013: 7c 30
+0015: 49 81 f9 00 40 00 00
+001c: 7f 27
+001e: 45 31 c0
+0021: 49 39 d0
+0024: 73 1b
+0026: 4a 63 04 86
+002a: 49 0f af c1
+002e: 48 05 00 20 00 00
+0034: 48 c1 f8 0e
+0038: 42 01 04 87
+003c: 49 ff c0
+003f: eb e0
+0041: 48 89 d0
+0044: c3
+0045: 48 c7 c0 ff ff ff ff
+004c: c3

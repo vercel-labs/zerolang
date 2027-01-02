@@ -1,8 +1,8 @@
 ; smtp-arm64/is_permanent_err (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = code (u32) -> x0 = 1 if 500 <= code <= 559, else 0
-0000: 01 d0 07 51 ; sub w1, w0, #500
-0004: 3f ec 00 71 ; cmp w1, #59
-0008: 20 00 80 d2 ; movz x0, #1
-000c: 49 00 00 54 ; b.ls ok
-0010: 00 00 80 d2 ; movz x0, #0
-0014: c0 03 5f d6 ; ok: ret
+0000: 01 d0 07 51
+0004: 3f ec 00 71
+0008: 20 00 80 d2
+000c: 49 00 00 54
+0010: 00 00 80 d2
+0014: c0 03 5f d6

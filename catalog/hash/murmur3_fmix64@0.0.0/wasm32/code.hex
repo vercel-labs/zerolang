@@ -14,6 +14,6 @@
 0039: 01                                                             ; 1 body
 003a: 30                                                             ; body size (48)
 003b: 00                                                             ; 0 locals
-003c: 20 00 20 00 42 21 88 85 42 cd 99 d6 ea fe fa eb a8 7f 7e 22 00 ; h = (h ^ (h >>u 33)) * 0xff51afd7ed558ccd
-0051: 20 00 42 21 88 85 42 d3 d8 97 d4 e1 bf ae e7 44 7e 22 00       ; h = (h ^ (h >>u 33)) * 0xc4ceb9fe1a85ec53
-0064: 20 00 42 21 88 85 0b                                           ; return h ^ (h >>u 33); end
+003c: 20 00 20 00 42 21 88 85 42 cd 99 d6 ea fe fa eb a8 7f 7e 22 00
+0051: 20 00 42 21 88 85 42 d3 d8 97 d4 e1 bf ae e7 44 7e 22 00
+0064: 20 00 42 21 88 85 0b

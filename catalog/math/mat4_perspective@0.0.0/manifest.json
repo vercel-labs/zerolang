@@ -125,9 +125,9 @@
       "files": {
         "intent.md": "sha256:ce97f3af9aa2a91d4d4b6414ec1ffb8fae939b103b80fd027f5fc96a520068ee",
         "tests/public.json": "sha256:7cd659dae02aaa277b7a5189156ca63e2b8648b6b4f510f9d8cffae4a6318cdf",
-        "x86_64/code.hex": "sha256:d2dbf0f5f9015b2ef5fb823fad3f8d0978ab41ce548bb94be7b2a5dd2a4cedef"
+        "x86_64/code.hex": "sha256:2aa43cf5fbc6e4313ad38155353b1d23712a365d4b3e7049c3fdeb46d5962f32"
       },
-      "bundle_digest": "sha256:d093d89f9785df86294b02379701ac7fc24f5845d6747b7775883eea71bd3684",
+      "bundle_digest": "sha256:f44f35aee47561489ee9d56fc5f44775d925edf622d3c835204d1743508e432f",
       "tests_digest": "sha256:d9850cad76c73138acf9b274bdb5f6e92c513d4f061f438ea091ebfef957a889"
     },
     "arm64": {
@@ -280,14 +280,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:710bde781467b1a9d38051863cd7f7de0d497bba3c6e6309da86447a9294c190",
-        "arm64/spec.json": "sha256:7f66d520ec31ddaecf03eeeefed82adccdfbf7f1c08a8d79cadbef08311b9454",
+        "arm64/code.hex": "sha256:a1ab3ac789e7e38afdf3d31dcfcf52ee0cca07c9ab7be13c7a1651da455d7cb1",
         "intent.md": "sha256:ce97f3af9aa2a91d4d4b6414ec1ffb8fae939b103b80fd027f5fc96a520068ee",
         "tests/public.json": "sha256:7cd659dae02aaa277b7a5189156ca63e2b8648b6b4f510f9d8cffae4a6318cdf"
       },
-      "bundle_digest": "sha256:6c529f4d504cd24947d56c9a9468d7b41e05462a09cda521924fe353bc3cb594",
-      "tests_digest": "sha256:d9850cad76c73138acf9b274bdb5f6e92c513d4f061f438ea091ebfef957a889",
-      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): dst_out==dst and bit-exact 512-bit IEEE-754 f32 4x4 perspective projection matrix witness via load_u64 (0 loops)."
+      "bundle_digest": "sha256:3f9af19640957ef56bc8ec08df2271ae7e3db7b187898542990c4bb57b97e3f1",
+      "tests_digest": "sha256:d9850cad76c73138acf9b274bdb5f6e92c513d4f061f438ea091ebfef957a889"
     },
     "wasm32": {
       "id": "math-wasm/mat4_perspective",
@@ -351,11 +349,11 @@
       },
       "files": {
         "intent.md": "sha256:ce97f3af9aa2a91d4d4b6414ec1ffb8fae939b103b80fd027f5fc96a520068ee",
-        "wasm32/code.hex": "sha256:8c45acff4ffecec7a548857e8e6980e0f559ba6d6b7f8a7a2d7bc15668eb2df0",
+        "wasm32/code.hex": "sha256:e247b4e7b763c69882381828151aac6765a04950f4b9f9f00d6ea81958839591",
         "wasm32/spec.json": "sha256:75d6145ebde2cc98e5472fdee9de0cbb83e30fbbd6299bf1eba1f94d00ce444a",
         "wasm32/tests/public.json": "sha256:93d403876159509a21106c53d0e9f4bd34d3264bb00796204a2865be718837d0"
       },
-      "bundle_digest": "sha256:0006612ce53f7cee7fa432f76a0ddec44e9b79150091623c0ded060a8affbb43",
+      "bundle_digest": "sha256:ad3ce88d9338820d924a2834ed7be451a5dc99306c0528af6a1416c55b1c82e0",
       "tests_digest": "sha256:463d618219c985ee52aeb60b55c6e54f98f168652a07879cc0e66ed0e4de2b96",
       "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): dst_out==dst and bit-exact IEEE-754 f32 4x4 perspective projection matrix witness (tan_half_fov=1, aspect=2, znear=1, zfar=2 -> all 16 f32 entries exact; 0 loops)."
     }

@@ -14,7 +14,7 @@
 003b: 01                                              ; 1 body
 003c: 2a                                              ; body size (42)
 003d: 00                                              ; 0 locals
-003e: 20 01 20 03 4b 04 40 41 00 0f 0b                ; if uncomp >u max_uncomp: return 0
-0049: 20 01 45 04 40 41 01 0f 0b                      ; if uncomp == 0: return 1
-0052: 20 00 45 04 40 41 00 0f 0b                      ; if comp == 0: return 0
-005b: 20 01 ad 20 00 ad 20 02 ad 7e 58 0b             ; u64(uncomp) <=u u64(comp)*u64(max_ratio); end
+003e: 20 01 20 03 4b 04 40 41 00 0f 0b
+0049: 20 01 45 04 40 41 01 0f 0b
+0052: 20 00 45 04 40 41 00 0f 0b
+005b: 20 01 ad 20 00 ad 20 02 ad 7e 58 0b

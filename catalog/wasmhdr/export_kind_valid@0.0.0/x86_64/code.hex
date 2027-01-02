@@ -1,8 +1,8 @@
 ; wasmhdr/export_kind_valid (linux-x86_64, zerolang-leaf-v1)
 ; rdi = k (0..255) -> rax = 1 if valid Wasm §5.5.10 export/import desc kind (0=func, 1=table, 2=mem, 3=global), else 0
-0000: 83 ff 03       ; cmp edi, 3
-0003: 77 06          ; ja ret0
-0005: b8 01 00 00 00 ; mov eax, 1
-000a: c3             ; ret
-000b: 31 c0          ; ret0: xor eax, eax
-000d: c3             ; ret
+0000: 83 ff 03
+0003: 77 06
+0005: b8 01 00 00 00
+000a: c3
+000b: 31 c0
+000d: c3

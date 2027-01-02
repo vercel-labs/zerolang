@@ -1,12 +1,12 @@
 ; smtp/line_len_ok (linux-x86_64, zerolang-leaf-v1)
 ; rdi = line_len (u32), rsi = is_cmd (0|1) -> rax = 1 if 2 <= line_len <= (is_cmd ? 512 : 1000), else 0
-0000: 31 c0          ; xor eax, eax
-0002: 83 ff 02       ; cmp edi, 2
-0005: 72 14          ; jb done
-0007: b9 e8 03 00 00 ; mov ecx, 1000
-000c: ba 00 02 00 00 ; mov edx, 512
-0011: 85 f6          ; test esi, esi
-0013: 0f 45 ca       ; cmovne ecx, edx
-0016: 39 cf          ; cmp edi, ecx
-0018: 0f 96 c0       ; setbe al
-001b: c3             ; done: ret
+0000: 31 c0
+0002: 83 ff 02
+0005: 72 14
+0007: b9 e8 03 00 00
+000c: ba 00 02 00 00
+0011: 85 f6
+0013: 0f 45 ca
+0016: 39 cf
+0018: 0f 96 c0
+001b: c3

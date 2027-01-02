@@ -1,19 +1,19 @@
 ; zip/cd_entry_size (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 46 + fname_len + extra_len + comment_len if valid & <= len, else -1
-0000: 48 83 fe 2e    ; cmp rsi, 46
-0004: 72 22          ; jb fail
-0006: 8b 07          ; mov eax, dword ptr [rdi]
-0008: 3d 50 4b 01 02 ; cmp eax, 0x02014b50
-000d: 75 19          ; jne fail
-000f: 0f b7 47 1c    ; movzx eax, word ptr [rdi + 28]
-0013: 0f b7 57 1e    ; movzx edx, word ptr [rdi + 30]
-0017: 01 d0          ; add eax, edx
-0019: 0f b7 57 20    ; movzx edx, word ptr [rdi + 32]
-001d: 01 d0          ; add eax, edx
-001f: 83 c0 2e       ; add eax, 46
-0022: 48 39 f0       ; cmp rax, rsi
-0025: 77 01          ; ja fail
-0027: c3             ; ret
-0028: 31 c0          ; fail: xor eax, eax
-002a: 48 ff c8       ; dec rax
-002d: c3             ; ret
+0000: 48 83 fe 2e
+0004: 72 22
+0006: 8b 07
+0008: 3d 50 4b 01 02
+000d: 75 19
+000f: 0f b7 47 1c
+0013: 0f b7 57 1e
+0017: 01 d0
+0019: 0f b7 57 20
+001d: 01 d0
+001f: 83 c0 2e
+0022: 48 39 f0
+0025: 77 01
+0027: c3
+0028: 31 c0
+002a: 48 ff c8
+002d: c3

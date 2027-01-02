@@ -1124,6 +1124,9 @@ folder names (use `arm64` uniformly) are forbidden. Existing bundle IDs (`<area>
 `catalog/<area>/<name>@<version>/<arch>/`.
 
 - Versions start at `0.0.0`. A new version of a routine is a patch bump: `0.0.1`, `0.0.2`, and so on.
+- Catalog `code.hex` files keep intent section headers (such as `; === ... ===`) and omit
+  per-instruction assembly comments. Use `zero disassemble` to inspect decoded instructions from the
+  bytes.
 - Three places carry the version, and they hold the same string: the directory name, `version` in
   `contract.json`, and `version` in `manifest.json`.
 - `manifest.json` lists a SHA-256 digest for each file in the bundle. The artifact seal,
