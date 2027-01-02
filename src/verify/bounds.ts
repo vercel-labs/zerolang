@@ -273,13 +273,10 @@ type RoDataDefEntry = {
   absAlign: number;
 };
 
-type RoSpanEntry = RoDataSpan & {
-  baseAlign: number;
-};
-
 type RoSpanSetup = {
   codeVa: number;
-  spans: readonly RoSpanEntry[];
+  roSpans: RoDataSpan[];
+  baseAligns: number[];
   isPageFixedVa: boolean;
 };
 
@@ -289,32 +286,25 @@ function buildRoSpanSetup(
   byteLength: number,
 ): RoSpanSetup {
   if (jumpTableCtx !== null) {
-    const spans: RoSpanEntry[] = [];
+    const roSpans: RoDataSpan[] = [];
+    const baseAligns: number[] = [];
     for (let i = 0; i < jumpTableCtx.roRegions.length; i++) {
       const reg = jumpTableCtx.roRegions[i]!;
-      spans.push({
-        va: reg.va,
-        byteLength: reg.bytes.length,
-        baseAlign: clampAlign(gcdAlign(4096, reg.va)),
-      });
+      roSpans.push({ va: reg.va, byteLength: reg.bytes.length });
+      baseAligns.push(clampAlign(gcdAlign(4096, reg.va)));
     }
-    return { codeVa: jumpTableCtx.codeVa, spans, isPageFixedVa: true };
+    return { codeVa: jumpTableCtx.codeVa, roSpans, baseAligns, isPageFixedVa: true };
   }
   const contractRoSeg = rodataSegment(contract, byteLength);
   if (contractRoSeg !== null) {
     return {
       codeVa: 0,
-      spans: [
-        {
-          va: contractRoSeg.base,
-          byteLength: contractRoSeg.bytes,
-          baseAlign: clampAlign(contractRoSeg.align),
-        },
-      ],
+      roSpans: [{ va: contractRoSeg.base, byteLength: contractRoSeg.bytes }],
+      baseAligns: [clampAlign(contractRoSeg.align)],
       isPageFixedVa: false,
     };
   }
-  return { codeVa: 0, spans: [], isPageFixedVa: false };
+  return { codeVa: 0, roSpans: [], baseAligns: [], isPageFixedVa: false };
 }
 
 function collectRoDataDefs(
@@ -332,7 +322,7 @@ function collectRoDataDefs(
   const roDataDefs = new Map<number, RoDataDefEntry>();
   const usedRoIndices = new Set<number>();
   if (arch.id === "linux-aarch64") {
-    const spanCtx = setup.spans.length > 0 ? { codeVa: setup.codeVa, roSpans: setup.spans } : null;
+    const spanCtx = setup.roSpans.length > 0 ? { codeVa: setup.codeVa, roSpans: setup.roSpans } : null;
     for (let i = 0; i < insns.length; i++) {
       const insn = insns[i] as DecodedInsn;
       if (insn.opClass !== "adr" || codeBaseLeaOffsets.has(insn.offset)) continue;
@@ -361,29 +351,29 @@ function collectRoDataDefs(
       }
       certifiedLeaOffsets.add(insn.offset);
       usedRoIndices.add(roTarget.regionIndex);
-      const span = setup.spans[roTarget.regionIndex]!;
+      const baseAlign = setup.baseAligns[roTarget.regionIndex]!;
       const regionId = "rodata#seg" + String(roTarget.regionIndex);
-      const align = gcdAlign(span.baseAlign, roTarget.offset);
+      const align = gcdAlign(baseAlign, roTarget.offset);
       const absAlign = setup.isPageFixedVa
         ? clampAlign(gcdAlign(4096, roTarget.targetVa))
         : align;
       roDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align, absAlign });
     }
-  } else if (arch.id === "linux-x86_64" && setup.spans.length > 0) {
+  } else if (arch.id === "linux-x86_64" && setup.roSpans.length > 0) {
     for (let i = 0; i < insns.length; i++) {
       const insn = insns[i] as DecodedInsn;
       if (insn.opName !== "lea" || insn.opWidth !== 64 || insn.dstReg === null || insn.memAccess.length !== 1) continue;
       const access = insn.memAccess[0]!;
       if (!access.ripRelative || access.index !== null || access.base !== null) continue;
       const targetVa = setup.codeVa + insn.offset + insn.length + access.disp;
-      for (let r = 0; r < setup.spans.length; r++) {
-        const span = setup.spans[r]!;
+      for (let r = 0; r < setup.roSpans.length; r++) {
+        const span = setup.roSpans[r]!;
         if (targetVa >= span.va && targetVa <= span.va + span.byteLength) {
           certifiedLeaOffsets.add(insn.offset);
           usedRoIndices.add(r);
           const off = targetVa - span.va;
           const regionId = "rodata#seg" + String(r);
-          const align = gcdAlign(span.baseAlign, off);
+          const align = gcdAlign(setup.baseAligns[r]!, off);
           const absAlign = setup.isPageFixedVa ? clampAlign(gcdAlign(4096, targetVa)) : align;
           roDataDefs.set(insn.offset, { regionId, offset: off, align, absAlign });
           break;
@@ -396,11 +386,11 @@ function collectRoDataDefs(
 
 function attachUsedRoRegions(
   entry: FlowState,
-  spans: readonly RoSpanEntry[],
+  setup: RoSpanSetup,
   usedRoIndices: ReadonlySet<number>,
 ): void {
   for (const rIdx of usedRoIndices) {
-    const span = spans[rIdx]!;
+    const span = setup.roSpans[rIdx]!;
     const regionId = "rodata#seg" + String(rIdx);
     if (findRegionState(entry, regionId) === null) {
       entry.regions.push({
@@ -410,7 +400,7 @@ function attachUsedRoRegions(
         writable: false,
         related: false,
         drivers: [],
-        baseAlign: span.baseAlign,
+        baseAlign: setup.baseAligns[rIdx]!,
       });
     }
   }
@@ -1336,7 +1326,7 @@ export function structureStates(
   }
   const roDataDefs = roCollected.roDataDefs;
   const usedRoIndices = roCollected.usedRoIndices;
-  if (roDataDefs.size > 0 && roSpanSetup.spans.length > 0) {
+  if (roDataDefs.size > 0 && roSpanSetup.roSpans.length > 0) {
     let activeEntry: FlowState;
     if (entry === null) {
       const defaultRegs: RegVal[] = new Array<RegVal>(arch.gprCount);
@@ -1371,7 +1361,7 @@ export function structureStates(
     } else {
       activeEntry = entry;
     }
-    attachUsedRoRegions(activeEntry, roSpanSetup.spans, usedRoIndices);
+    attachUsedRoRegions(activeEntry, roSpanSetup, usedRoIndices);
   }
 
   const callSiteEnv: CallSiteVerifyEnv = { callCtx, jumpTableCtx };
@@ -1693,8 +1683,8 @@ export function certifyJumpTablesSelfContained(
     flags: null,
     written: noWritten(arch.gprCount),
   };
-  if (roDataDefs.size > 0 && roSpanSetup.spans.length > 0) {
-    attachUsedRoRegions(unconstrainedEntry, roSpanSetup.spans, usedRoIndices);
+  if (roDataDefs.size > 0 && roSpanSetup.roSpans.length > 0) {
+    attachUsedRoRegions(unconstrainedEntry, roSpanSetup, usedRoIndices);
   }
 
   // Wrap `applyInsn` so any memory write that could alias the stack (non-frame store,
