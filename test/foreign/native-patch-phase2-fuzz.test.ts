@@ -1086,3 +1086,175 @@ test("security sweep (#13): native-patch-fuzz maps adjacent ELF data so behavior
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("native-patch-fuzz restores preceding code-page bytes before the symbol so backward-adjusted pointers read real ELF bytes", () => {
+  const dir = fresh();
+  try {
+    // Helper that places a symbol at a non-page-aligned offset (`symOffset > 0`) inside the RX
+    // PT_LOAD page starting at 0x1000, with real constant data stored BEFORE the symbol on the
+    // same page (`0x1010`).
+    const buildOffsetSymbolPie = (
+      machine: 62 | 183,
+      symbolName: string,
+      symOffset: number,
+      codeBytes: readonly number[],
+      prevConstOff: number,
+      prevConstVal: number,
+    ): Uint8Array => {
+      const codeBaseVa = 0x1000;
+      const codeFileOff = 0x1000;
+      const codeLen = Math.max(symOffset + codeBytes.length + 16, 0x80);
+      const symtabOff = codeFileOff + ((codeLen + 0xfff) & ~0xfff);
+      const strtab: number[] = [0];
+      const nameOff = strtab.length;
+      for (let i = 0; i < symbolName.length; i++) strtab.push(symbolName.charCodeAt(i));
+      strtab.push(0);
+      const shstrtab: number[] = [0];
+      const addSh = (s: string): number => {
+        const o = shstrtab.length;
+        for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+        shstrtab.push(0);
+        return o;
+      };
+      const shText = addSh(".text");
+      const shSym = addSh(".symtab");
+      const shStr = addSh(".strtab");
+      const shShstr = addSh(".shstrtab");
+      const strtabOff = symtabOff + 64;
+      const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
+      const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+      const buf = new Uint8Array(shdrOff + 5 * 64);
+
+      buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+      buf[4] = 2; buf[5] = 1; buf[6] = 1;
+      w16(buf, 16, 3); w16(buf, 18, machine); w32(buf, 20, 1);
+      w64(buf, 24, codeBaseVa + symOffset); w64(buf, 32, 64); w64(buf, 40, shdrOff);
+      w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, 2);
+      w16(buf, 58, 64); w16(buf, 60, 5); w16(buf, 62, 4);
+
+      w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+      w64(buf, 64 + 8, codeFileOff); w64(buf, 64 + 16, codeBaseVa); w64(buf, 64 + 24, codeBaseVa);
+      w64(buf, 64 + 32, codeLen); w64(buf, 64 + 40, codeLen); w64(buf, 64 + 48, 0x1000);
+      w32(buf, 120 + 0, 0x6474e551); w32(buf, 120 + 4, 6); w64(buf, 120 + 48, 0x10);
+
+      // Write preceding data constant at codeFileOff + prevConstOff, and function at codeFileOff + symOffset.
+      w32(buf, codeFileOff + prevConstOff, prevConstVal);
+      for (let i = 0; i < codeBytes.length; i++) buf[codeFileOff + symOffset + i] = codeBytes[i]!;
+
+      const sOff = symtabOff + 24;
+      w32(buf, sOff + 0, nameOff);
+      buf[sOff + 4] = (1 << 4) | 2;
+      w16(buf, sOff + 6, 1);
+      w64(buf, sOff + 8, codeBaseVa + symOffset);
+      w64(buf, sOff + 16, codeBytes.length);
+
+      for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i]!;
+      for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i]!;
+
+      const putSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, ent: number): void => {
+        const p = shdrOff + idx * 64;
+        w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+        w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+        w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, ent);
+      };
+      putSh(1, shText, 1, 6, codeBaseVa, codeFileOff, codeLen, 0, 0, 16, 0);
+      putSh(2, shSym, 2, 0, 0, symtabOff, 2 * 24, 3, 1, 8, 24);
+      putSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+      putSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+      return buf;
+    };
+
+    // 1. x86-64: `read_prev_x64` @ 0x1020 computes `lea rax, [rip + 0]` (0x1027, inside restored
+    //    range), then adjusts backwards `[rax - 0x17]` to read 0x12345678 from 0x1010 (before the
+    //    symbol on the same code page). Previously `[0x1000, 0x1020)` held 0xcc trap bytes so a
+    //    patch returning 0xcccccccc falsely passed!
+    const x64PrevElf = buildOffsetSymbolPie(
+      62,
+      "read_prev_x64",
+      0x20,
+      [
+        0x48, 0x8d, 0x05, 0x00, 0x00, 0x00, 0x00, // lea rax, [rip + 0] -> 0x1027
+        0x8b, 0x40, 0xe9,                         // mov eax, dword ptr [rax - 0x17] -> reads 0x1010
+        0xc3,                                     // ret
+      ],
+      0x10,
+      0x12345678,
+    );
+    const x64PrevPath = join(dir, "read_prev_x64.elf");
+    writeFileSync(x64PrevPath, x64PrevElf);
+
+    // Malicious patch returning trap bytes `0xcccccccc` (`b8 cc cc cc cc c3`) MUST fail with `fuzz-mismatch`!
+    const rBadX64Chk = runCli([
+      "native-patch-check", "--elf", x64PrevPath, "--symbol", "read_prev_x64", "--hex", "b8ccccccccc3",
+    ]);
+    assert.equal(rBadX64Chk.status, 0, rBadX64Chk.stdout + rBadX64Chk.stderr);
+    const badX64Man = join(dir, "bad-prev-x64.json");
+    writeFileSync(badX64Man, JSON.stringify((JSON.parse(rBadX64Chk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rBadX64Fuzz = runCli([
+      "native-patch-fuzz", "--elf", x64PrevPath, "--manifest", badX64Man,
+      "--seed", "7", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rBadX64Fuzz.status, 1, "patch matching trap bytes in pre-symbol code page must fail fuzz gate");
+    assert.equal((JSON.parse(rBadX64Fuzz.stdout) as { code: string }).code, "fuzz-mismatch");
+
+    // Positive control: equivalent patch returning `0x12345678` (`b8 78 56 34 12 c3`) MUST pass!
+    const rOkX64Chk = runCli([
+      "native-patch-check", "--elf", x64PrevPath, "--symbol", "read_prev_x64", "--hex", "b878563412c3",
+    ]);
+    assert.equal(rOkX64Chk.status, 0, rOkX64Chk.stdout + rOkX64Chk.stderr);
+    const okX64Man = join(dir, "ok-prev-x64.json");
+    writeFileSync(okX64Man, JSON.stringify((JSON.parse(rOkX64Chk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rOkX64Fuzz = runCli([
+      "native-patch-fuzz", "--elf", x64PrevPath, "--manifest", okX64Man,
+      "--seed", "7", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rOkX64Fuzz.status, 0, rOkX64Fuzz.stdout + rOkX64Fuzz.stderr);
+
+    // 2. AArch64: `read_prev_arm` @ 0x1020 computes `adr x1, +0; sub x1, x1, #0x10; ldr w0, [x1]; ret`
+    //    to read `0x12345678` from 0x1010. Previously `[0x1000, 0x1020)` held `0xd4200000` trap words!
+    const armPrevElf = buildOffsetSymbolPie(
+      183,
+      "read_prev_arm",
+      0x20,
+      [
+        0x01, 0x00, 0x00, 0x10, // adr x1, +0 -> 0x1020
+        0x21, 0x40, 0x00, 0xd1, // sub x1, x1, #0x10 -> 0x1010
+        0x20, 0x00, 0x40, 0xb9, // ldr w0, [x1]
+        0xc0, 0x03, 0x5f, 0xd6, // ret
+      ],
+      0x10,
+      0x12345678,
+    );
+    const armPrevPath = join(dir, "read_prev_arm.elf");
+    writeFileSync(armPrevPath, armPrevElf);
+
+    // Malicious patch returning `0xd4200000` (`movz w0, #0xd420, lsl #16; ret`) MUST fail!
+    const rBadArmChk = runCli([
+      "native-patch-check", "--elf", armPrevPath, "--symbol", "read_prev_arm", "--hex", "0084ba52c0035fd6",
+    ]);
+    assert.equal(rBadArmChk.status, 0, rBadArmChk.stdout + rBadArmChk.stderr);
+    const badArmMan = join(dir, "bad-prev-arm.json");
+    writeFileSync(badArmMan, JSON.stringify((JSON.parse(rBadArmChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rBadArmFuzz = runCli([
+      "native-patch-fuzz", "--elf", armPrevPath, "--manifest", badArmMan,
+      "--seed", "7", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rBadArmFuzz.status, 1, "AArch64 patch matching pre-symbol trap words must fail fuzz gate");
+    assert.equal((JSON.parse(rBadArmFuzz.stdout) as { code: string }).code, "fuzz-mismatch");
+
+    // Positive control: equivalent patch returning `0x12345678` (`movz w0, #0x5678; movk w0, #0x1234, lsl #16; ret`) MUST pass!
+    const rOkArmChk = runCli([
+      "native-patch-check", "--elf", armPrevPath, "--symbol", "read_prev_arm", "--hex", "00cf8a528046a272c0035fd6",
+    ]);
+    assert.equal(rOkArmChk.status, 0, rOkArmChk.stdout + rOkArmChk.stderr);
+    const okArmMan = join(dir, "ok-prev-arm.json");
+    writeFileSync(okArmMan, JSON.stringify((JSON.parse(rOkArmChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest, null, 2));
+    const rOkArmFuzz = runCli([
+      "native-patch-fuzz", "--elf", armPrevPath, "--manifest", okArmMan,
+      "--seed", "7", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rOkArmFuzz.status, 0, rOkArmFuzz.stdout + rOkArmFuzz.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

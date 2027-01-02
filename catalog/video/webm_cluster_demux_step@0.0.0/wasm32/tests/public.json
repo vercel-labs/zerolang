@@ -1,0 +1,201 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "cluster_hdr_enter",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "1f43b67597e78203e8a38981002180aabbccddeea38681fff6001122"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:28",
+            "i32:0",
+            "i32:131072"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "75b6431f01000000000000000000000000000000050000001700000005000000"
+        }
+      ]
+    },
+    {
+      "name": "cluster_timestamp_1000ms",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "1f43b67597e78203e8a38981002180aabbccddeea38681fff6001122"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:28",
+            "i32:5",
+            "i32:131072"
+          ],
+          "expected": "i32:9"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "e700000002000000e80300000000000000000000070000000200000009000000"
+        }
+      ]
+    },
+    {
+      "name": "simpleblock_keyframe_tc33",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "1f43b67597e78203e8a38981002180aabbccddeea38681fff6001122"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:28",
+            "i32:9",
+            "i32:131072"
+          ],
+          "expected": "i32:20"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "a3000000030000000100000021000000800000000f0000000500000014000000"
+        }
+      ]
+    },
+    {
+      "name": "simpleblock_inter_neg_tc",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "1f43b67597e78203e8a38981002180aabbccddeea38681fff6001122"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:28",
+            "i32:20",
+            "i32:131072"
+          ],
+          "expected": "i32:28"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "a30000000300000001000000f6ffffff000000001a000000020000001c000000"
+        }
+      ]
+    },
+    {
+      "name": "err_unknown_leaf_size",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "a3ff81000080"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:6",
+            "i32:0",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_truncated_payload",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "1f43b67597e78203e8a38981002180aabbcc"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:18",
+            "i32:9",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_trunc_id_at_64k",
+      "mem_writes": [
+        {
+          "offset": 4096,
+          "hex": "80"
+        },
+        {
+          "offset": 69631,
+          "hex": "a0"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:4096",
+            "i32:65536",
+            "i32:65535",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_trunc_2b_id_at_64k",
+      "mem_writes": [
+        {
+          "offset": 4096,
+          "hex": "80"
+        },
+        {
+          "offset": 69630,
+          "hex": "4286"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:4096",
+            "i32:65536",
+            "i32:65534",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

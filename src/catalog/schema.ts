@@ -121,11 +121,21 @@ export const TERMINATION_KINDS: readonly TerminationKind[] = [
 
 export const MAX_RECURSION_DEPTH = 64;
 
+export type RecursionMeasureExpr = {
+  op: "sub";
+  hi_reg: string;
+  lo_reg: string;
+};
+
 export type RecursionSpec = {
-  /** Strictly decreasing non-negative integer parameter register (e.g. "rdi"). */
-  measure_reg: string;
+  /** Strictly decreasing non-negative integer parameter register (e.g. "rdi" or "x0"). Mutually exclusive with `measure_expr`. */
+  measure_reg?: string;
+  /** Strictly decreasing non-negative interval measure `hi_reg - lo_reg` (e.g. binary search / partition `[lo, hi)`). Mutually exclusive with `measure_reg`. */
+  measure_expr?: RecursionMeasureExpr;
   /** Static upper bound on recursion depth (nested calls), in [1, 64]. */
   max_depth: number;
+  /** Optional upper bound on this routine's single-activation stack frame bytes (enables tight asymmetric SCC stack budgeting). */
+  frame_bytes?: number;
 };
 
 export type SpanExpr =
@@ -1226,35 +1236,122 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       if (recObj === null) {
         errors.push({ path: "abi.recursion", message: "abi.recursion must be an object" });
       } else {
-        checkAllowedKeys(recObj, ["measure_reg", "max_depth"], "abi.recursion", errors);
-        const mReg = asString(objGet(recObj, "measure_reg"));
+        checkAllowedKeys(recObj, ["measure_reg", "measure_expr", "max_depth", "frame_bytes"], "abi.recursion", errors);
+        const rawMeasureReg = objGet(recObj, "measure_reg");
+        const rawMeasureExpr = objGet(recObj, "measure_expr");
+        const rawFrameBytes = objGet(recObj, "frame_bytes");
         const mDepth = asSafeInt(objGet(recObj, "max_depth"));
-        if (mReg === null || mReg.length === 0) {
-          errors.push({ path: "abi.recursion.measure_reg", message: "measure_reg must be a non-empty register name" });
-        } else {
-          let foundParam = false;
+
+        const hasNonNegIntParam = (regName: string): boolean => {
           for (let pi = 0; pi < params.length; pi++) {
             const p = params[pi]!;
-            if (p.reg === mReg && p.kind === "int" && p.min >= 0) {
-              foundParam = true;
-              break;
+            if (p.reg === regName && p.kind === "int" && p.min >= 0) {
+              return true;
             }
           }
-          if (!foundParam) {
+          return false;
+        };
+
+        let mReg: string | undefined = undefined;
+        let mExpr: RecursionMeasureExpr | undefined = undefined;
+        let frameBytes: number | undefined = undefined;
+
+        if (rawMeasureReg !== null && rawMeasureExpr !== null) {
+          errors.push({
+            path: "abi.recursion",
+            message: "abi.recursion must declare either measure_reg or measure_expr, not both",
+          });
+        } else if (rawMeasureReg === null && rawMeasureExpr === null) {
+          errors.push({
+            path: "abi.recursion",
+            message: "abi.recursion must declare either measure_reg or measure_expr",
+          });
+        } else if (rawMeasureReg !== null) {
+          const parsedReg = asString(rawMeasureReg);
+          if (parsedReg === null || parsedReg.length === 0) {
+            errors.push({ path: "abi.recursion.measure_reg", message: "measure_reg must be a non-empty register name" });
+          } else if (!hasNonNegIntParam(parsedReg)) {
             errors.push({
               path: "abi.recursion.measure_reg",
-              message: "measure_reg " + mReg + " must name a declared non-negative int parameter in abi.params",
+              message: "measure_reg " + parsedReg + " must name a declared non-negative int parameter in abi.params",
             });
+          } else {
+            mReg = parsedReg;
+          }
+        } else {
+          const exprObj = asObj(rawMeasureExpr);
+          if (exprObj === null) {
+            errors.push({ path: "abi.recursion.measure_expr", message: "measure_expr must be an object" });
+          } else {
+            checkAllowedKeys(exprObj, ["op", "hi_reg", "lo_reg"], "abi.recursion.measure_expr", errors);
+            const exprOp = asString(objGet(exprObj, "op"));
+            const hiReg = asString(objGet(exprObj, "hi_reg"));
+            const loReg = asString(objGet(exprObj, "lo_reg"));
+            if (exprOp !== "sub") {
+              errors.push({ path: "abi.recursion.measure_expr.op", message: 'measure_expr.op must be "sub"' });
+            }
+            if (hiReg === null || hiReg.length === 0) {
+              errors.push({ path: "abi.recursion.measure_expr.hi_reg", message: "hi_reg must be a non-empty register name" });
+            } else if (!hasNonNegIntParam(hiReg)) {
+              errors.push({
+                path: "abi.recursion.measure_expr.hi_reg",
+                message: "hi_reg " + hiReg + " must name a declared non-negative int parameter in abi.params",
+              });
+            }
+            if (loReg === null || loReg.length === 0) {
+              errors.push({ path: "abi.recursion.measure_expr.lo_reg", message: "lo_reg must be a non-empty register name" });
+            } else if (!hasNonNegIntParam(loReg)) {
+              errors.push({
+                path: "abi.recursion.measure_expr.lo_reg",
+                message: "lo_reg " + loReg + " must name a declared non-negative int parameter in abi.params",
+              });
+            }
+            if (hiReg !== null && loReg !== null && hiReg === loReg) {
+              errors.push({
+                path: "abi.recursion.measure_expr",
+                message: "measure_expr hi_reg and lo_reg must be distinct registers",
+              });
+            }
+            if (
+              exprOp === "sub" &&
+              hiReg !== null &&
+              loReg !== null &&
+              hiReg.length > 0 &&
+              loReg.length > 0 &&
+              hiReg !== loReg &&
+              hasNonNegIntParam(hiReg) &&
+              hasNonNegIntParam(loReg)
+            ) {
+              mExpr = { op: "sub", hi_reg: hiReg, lo_reg: loReg };
+            }
           }
         }
+
+        if (rawFrameBytes !== null) {
+          const parsedFrame = asSafeInt(rawFrameBytes);
+          if (parsedFrame === null || parsedFrame < 0 || parsedFrame > MAX_CONTRACT_STACK_BYTES) {
+            errors.push({
+              path: "abi.recursion.frame_bytes",
+              message: `frame_bytes must be an integer in [0, ${MAX_CONTRACT_STACK_BYTES}]`,
+            });
+          } else {
+            frameBytes = parsedFrame;
+          }
+        }
+
         if (mDepth === null || mDepth < 1 || mDepth > MAX_RECURSION_DEPTH) {
           errors.push({
             path: "abi.recursion.max_depth",
             message: `max_depth must be an integer in [1, ${MAX_RECURSION_DEPTH}]`,
           });
         }
-        if (mReg !== null && mDepth !== null && mDepth >= 1 && mDepth <= MAX_RECURSION_DEPTH) {
-          recursion = { measure_reg: mReg, max_depth: mDepth };
+        if ((mReg !== undefined || mExpr !== undefined) && mDepth !== null && mDepth >= 1 && mDepth <= MAX_RECURSION_DEPTH) {
+          recursion = {
+            ...(mReg !== undefined ? { measure_reg: mReg } : {}),
+            ...(mExpr !== undefined ? { measure_expr: mExpr } : {}),
+            max_depth: mDepth,
+            ...(frameBytes !== undefined ? { frame_bytes: frameBytes } : {}),
+          };
         }
       }
     }

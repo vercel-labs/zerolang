@@ -9,7 +9,6 @@ import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { archById, DEFAULT_ARCH, type ArchId } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
-import { decodeOneX64 } from "../verify/decode-x64.ts";
 import { readForeignElfFileBounded } from "./elf-symbols.ts";
 import { sha256BytesHex } from "./subject.ts";
 
@@ -1767,6 +1766,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   // Extract module initializer & terminator entry VAs (`S_MOD_INIT_FUNC_POINTERS`, `S_MOD_TERM_FUNC_POINTERS`,
   // `S_THREAD_LOCAL_INIT_FUNCTION_POINTERS`, `S_INIT_FUNC_OFFSETS`, and `LC_ROUTINES_64`) so whole-image
   // verification and patch isolation treat every dyld-invoked initializer/terminator target as an entry point.
+  // Resolve every initializer/terminator section strictly through the LC_SEGMENT_64 VM mapping dyld uses,
+  // and reject sections whose file offset disagrees with their segment mapping.
   const initTermSet = new Set<number>(routineInitAddrs);
   const MAX_INIT_TERM_ENTRIES = 65536;
   let initTermWork = 0;
@@ -1786,6 +1787,25 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       hasUnparseableInitTerm = true;
       continue;
     }
+    const mapped = resolveMachOVaRangeToFileOffset(segments, sec.addr, sec.size, bytes.length);
+    if (mapped.ok === false) {
+      return {
+        ok: false,
+        code:
+          mapped.code === "macho-ambiguous-segment-mapping"
+            ? mapped.code
+            : "macho-section-segment-mismatch",
+        message: `initializer/terminator section ${sec.segname},${sec.sectname} at VA 0x${sec.addr.toString(16)} cannot be resolved through LC_SEGMENT_64 mapping: ${mapped.message}`,
+      };
+    }
+    if (mapped.fileOffset !== sec.offset) {
+      return {
+        ok: false,
+        code: "macho-section-segment-mismatch",
+        message: `initializer/terminator section ${sec.segname},${sec.sectname} file offset 0x${sec.offset.toString(16)} disagrees with segment ${mapped.segment.segname} mapping 0x${mapped.fileOffset.toString(16)} for VA 0x${sec.addr.toString(16)}`,
+      };
+    }
+    const secMappedFileOff = mapped.fileOffset;
     if (secType === S_INIT_FUNC_OFFSETS) {
       if ((sec.size & 3) !== 0 || textSegmentVmaddr === null) {
         hasUnparseableInitTerm = true;
@@ -1798,7 +1818,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
           hasUnparseableInitTerm = true;
           break;
         }
-        const relOff = readU32LE(bytes, sec.offset + i * 4);
+        const relOff = readU32LE(bytes, secMappedFileOff + i * 4);
         initTermSet.add(textSegmentVmaddr + relOff);
       }
     } else {
@@ -1820,7 +1840,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
         } else if (verifiedDyldBindSlots.has(slotVa)) {
           hasUnparseableInitTerm = true;
         } else {
-          const ptrVa = readU64LESafe(bytes, sec.offset + i * 8);
+          const ptrVa = readU64LESafe(bytes, secMappedFileOff + i * 8);
           if (ptrVa === null || ptrVa === 0) {
             hasUnparseableInitTerm = true;
           } else {
@@ -2161,8 +2181,40 @@ function arm64MachOInteriorBranchTarget(
   return null;
 }
 
+function isX64PrefixByte(b: number): boolean {
+  return (
+    b === 0x66 ||
+    b === 0x67 ||
+    b === 0x26 ||
+    b === 0x2e ||
+    b === 0x36 ||
+    b === 0x3e ||
+    b === 0x64 ||
+    b === 0x65 ||
+    b === 0xf0 ||
+    b === 0xf2 ||
+    b === 0xf3 ||
+    (b >= 0x40 && b <= 0x4f)
+  );
+}
+
+function hasOperandSizePrefixBefore(
+  buf: Uint8Array | readonly number[],
+  minOff: number,
+  p: number,
+): boolean {
+  const stop = Math.max(minOff, p - 14);
+  for (let k = p - 1; k >= stop; k--) {
+    const b = buf[k]!;
+    if (b === 0x66) return true;
+    if (!isX64PrefixByte(b)) break;
+  }
+  return false;
+}
+
 function x64MachORawBranchInteriorTarget(
   buf: Uint8Array | readonly number[],
+  segFileStart: number,
   baseOff: number,
   bufEnd: number,
   relOff: number,
@@ -2186,7 +2238,7 @@ function x64MachORawBranchInteriorTarget(
       const dest = pcVa + 5 + rel32;
       if (dest > targetVa && dest < targetEnd) return dest;
     }
-    if (p > baseOff && buf[p - 1] === 0x66 && p + 3 <= bufEnd) {
+    if (p + 3 <= bufEnd && hasOperandSizePrefixBefore(buf, segFileStart, p)) {
       const raw16 = (buf[p + 1]! | (buf[p + 2]! << 8)) & 0xffff;
       const rel16 = raw16 >= 32768 ? raw16 - 65536 : raw16;
       const dest = pcVa + 3 + rel16;
@@ -2199,7 +2251,7 @@ function x64MachORawBranchInteriorTarget(
       const dest = pcVa + 6 + rel32;
       if (dest > targetVa && dest < targetEnd) return dest;
     }
-    if (p > baseOff && buf[p - 1] === 0x66 && p + 4 <= bufEnd) {
+    if (p + 4 <= bufEnd && hasOperandSizePrefixBefore(buf, segFileStart, p)) {
       const raw16 = (buf[p + 2]! | (buf[p + 3]! << 8)) & 0xffff;
       const rel16 = raw16 >= 32768 ? raw16 - 65536 : raw16;
       const dest = pcVa + 4 + rel16;
@@ -2215,10 +2267,10 @@ function scanMachOSiblingForInteriorBranch(
   fileOffset: number,
   baseVa: number,
   size: number,
+  segFileStart: number,
   segFileEnd: number,
   targetVa: number,
   targetEnd: number,
-  decodeStructured: boolean,
 ): number | null {
   if (size <= 0 || fileOffset < 0 || fileOffset + size > image.length) return null;
   const bufEnd = Math.min(image.length, Math.max(fileOffset + size, segFileEnd));
@@ -2232,39 +2284,22 @@ function scanMachOSiblingForInteriorBranch(
     }
     return null;
   }
-  if (!decodeStructured) {
-    for (let off = 0; off < size; off++) {
-      const hit = x64MachORawBranchInteriorTarget(image, fileOffset, bufEnd, off, baseVa, targetVa, targetEnd);
-      if (hit !== null) return hit;
-    }
-    return null;
-  }
-  const readLen = Math.min(bufEnd - fileOffset, size + 15);
-  const slice: number[] = [];
-  for (let k = 0; k < readLen; k++) slice.push(image[fileOffset + k]!);
-  let off = 0;
-  while (off < size) {
-    const dec = decodeOneX64(slice, off);
-    if (dec.ok === false || dec.insn.length <= 0 || off + dec.insn.length > slice.length) {
-      for (let k = off; k < size; k++) {
-        const hit = x64MachORawBranchInteriorTarget(slice, 0, slice.length, k, baseVa, targetVa, targetEnd);
-        if (hit !== null) return hit;
-      }
-      return null;
-    }
-    const insn = dec.insn;
-    if (insn.branchTarget !== null) {
-      const dest = baseVa + insn.branchTarget;
-      if (dest > targetVa && dest < targetEnd) return dest;
-    }
-    if (off + insn.length > size) {
-      for (let k = off; k < size; k++) {
-        const hit = x64MachORawBranchInteriorTarget(slice, 0, slice.length, k, baseVa, targetVa, targetEnd);
-        if (hit !== null) return hit;
-      }
-      return null;
-    }
-    off += insn.length;
+  // On variable-length x86-64, scan every byte offset unconditionally (never skip operand bytes
+  // of linearly decoded instructions) so a branch into `(targetVa, targetEnd)` hidden inside
+  // another instruction's immediate/displacement and reached via a mid-instruction jump cannot
+  // bypass isolation.
+  for (let off = 0; off < size; off++) {
+    const hit = x64MachORawBranchInteriorTarget(
+      image,
+      segFileStart,
+      fileOffset,
+      bufEnd,
+      off,
+      baseVa,
+      targetVa,
+      targetEnd,
+    );
+    if (hit !== null) return hit;
   }
   return null;
 }
@@ -2321,6 +2356,13 @@ function checkMachOPatchTargetIsolation(
       }
     }
   }
+  if (macho.has_unparseable_init_term) {
+    return {
+      ok: false,
+      code: "macho-patch-interior-target",
+      message: `Mach-O image contains unparseable module initializer/terminator metadata; cannot prove "${sym.name}" has no interior entry`,
+    };
+  }
   for (let i = 0; i < macho.init_term_entries.length; i++) {
     const itVa = macho.init_term_entries[i]!;
     if (itVa > targetVa && itVa < targetEnd) {
@@ -2339,16 +2381,19 @@ function checkMachOPatchTargetIsolation(
   ];
   let scannedBytes = 0;
 
-  const findExecSegFileEnd = (vaddr: number): number => {
+  const findExecSegFileBounds = (vaddr: number): { readonly start: number; readonly end: number } => {
     for (let i = 0; i < macho.segments.length; i++) {
       const seg = macho.segments[i]!;
       const segExec = (seg.initprot & VM_PROT_EXECUTE) !== 0 || (seg.maxprot & VM_PROT_EXECUTE) !== 0;
       if (!segExec || seg.filesize <= 0) continue;
       if (vaddr >= seg.vmaddr && vaddr < seg.vmaddr + seg.filesize) {
-        return Math.min(image.length, seg.fileoff + seg.filesize);
+        return {
+          start: seg.fileoff,
+          end: Math.min(image.length, seg.fileoff + seg.filesize),
+        };
       }
     }
-    return image.length;
+    return { start: 0, end: image.length };
   };
 
   for (let i = 0; i < macho.symbols.length; i++) {
@@ -2366,17 +2411,17 @@ function checkMachOPatchTargetIsolation(
         message: `retained executable code exceeds ${String(MAX_MACHO_PATCH_SCAN_BYTES)}-byte isolation scan cap`,
       };
     }
-    const segFileEnd = findExecSegFileEnd(other.vaddr);
+    const segBounds = findExecSegFileBounds(other.vaddr);
     const hit = scanMachOSiblingForInteriorBranch(
       macho.target,
       image,
       mapped.fileOffset,
       other.vaddr,
       other.size,
-      segFileEnd,
+      segBounds.start,
+      segBounds.end,
       targetVa,
       targetEnd,
-      true,
     );
     if (hit !== null) {
       return {
@@ -2435,10 +2480,10 @@ function checkMachOPatchTargetIsolation(
         gapOff,
         gapStart,
         gapSize,
+        seg.fileoff,
         segFileEnd,
         targetVa,
         targetEnd,
-        false,
       );
       if (hit !== null) {
         return {

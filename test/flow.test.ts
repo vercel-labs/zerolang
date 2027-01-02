@@ -9,10 +9,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { resolveForeignAbiContext } from "../src/foreign/abi.ts";
+import type { RoutineContract } from "../src/catalog/schema.ts";
 import { emptyFrame, noWritten, sintVal, topVal, type FlowState, type RegVal } from "../src/verify/domain.ts";
 import { leafFlow, flowLines, summarizeState } from "../src/verify/flow.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
-import { SIMD_PROFILE } from "../src/verify/isa-profile.ts";
+import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { FUNC_V2_PROFILE, SIMD_PROFILE } from "../src/verify/isa-profile.ts";
+import type { JumpTableContext } from "../src/verify/jump-tables.ts";
+import type { AllowedRangeSyscalls } from "../src/verify/syscalls.ts";
 
 /** A leaf that verifies: a countdown loop that counts newlines. */
 const COUNTED = [
@@ -246,4 +251,243 @@ test("negative sint(32) registers report zero-extended full-width values while s
   assert.ok(lines.includes("rax 4294967291..4294967295"));
   assert.ok(lines.includes("rcx 0..4294967295"));
   assert.ok(lines.includes("rdx -10..-2"));
+});
+
+test("leafFlow threads jumpTableCtx for x86-64 RIP-relative and AArch64 adr rodata and fails closed without it or on OOB/x18", () => {
+  // x86-64: `mov eax, dword ptr [rip + 0x100]; ret` (codeVa = 0x1000 -> reads [0x1106, 0x110a))
+  const x64RoBytes = bytesOf("8b 05 00 01 00 00 c3");
+  const x64JtOk: JumpTableContext = {
+    codeVa: 0x1000,
+    roRegions: [{ va: 0x1100, bytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }],
+    isPie: true,
+  };
+  const x64VerOk = verifyLeaf(x64RoBytes, FUNC_V2_PROFILE, null, null, null, "bytes", null, x64JtOk);
+  const x64FlowOk = leafFlow(x64RoBytes, FUNC_V2_PROFILE, null, null, x64JtOk);
+  assert.equal(x64VerOk.ok, true, x64VerOk.message);
+  assert.equal(x64FlowOk.ok, true);
+  if (x64FlowOk.ok) {
+    assert.equal(x64FlowOk.steps.length, 2);
+    assert.equal(x64FlowOk.steps[0]?.op, "mov");
+    assert.equal(x64FlowOk.steps[1]?.op, "ret");
+  }
+
+  // Negative: without jumpTableCtx, x86-64 RIP-relative load fails closed and agrees with verifyLeaf.
+  const x64VerNoJt = verifyLeaf(x64RoBytes, FUNC_V2_PROFILE);
+  const x64FlowNoJt = leafFlow(x64RoBytes, FUNC_V2_PROFILE);
+  assert.equal(x64VerNoJt.ok, false);
+  assert.equal(x64FlowNoJt.ok, false);
+  if (!x64FlowNoJt.ok) {
+    assert.equal(x64FlowNoJt.code, x64VerNoJt.code);
+  }
+
+  // Negative: shrunk RO region causes OOB load and fails closed.
+  const x64JtOob: JumpTableContext = {
+    codeVa: 0x1000,
+    roRegions: [{ va: 0x1100, bytes: [1, 2, 3, 4, 5, 6, 7, 8] }],
+    isPie: true,
+  };
+  const x64VerOob = verifyLeaf(x64RoBytes, FUNC_V2_PROFILE, null, null, null, "bytes", null, x64JtOob);
+  const x64FlowOob = leafFlow(x64RoBytes, FUNC_V2_PROFILE, null, null, x64JtOob);
+  assert.equal(x64VerOob.ok, false);
+  assert.equal(x64FlowOob.ok, false);
+  if (!x64FlowOob.ok) {
+    assert.equal(x64FlowOob.code, x64VerOob.code);
+  }
+
+  // AArch64: `adr x2, #0x100; ldr w0, [x2]; ret` (codeVa = 0x1000 -> x2 = 0x1100)
+  const arm64RoBytes = bytesOf("02 08 00 10 40 00 40 b9 c0 03 5f d6");
+  const arm64JtOk: JumpTableContext = {
+    codeVa: 0x1000,
+    roRegions: [{ va: 0x1100, bytes: [1, 2, 3, 4, 5, 6, 7, 8] }],
+    isPie: true,
+  };
+  const arm64VerOk = verifyLeaf(arm64RoBytes, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, arm64JtOk);
+  const arm64FlowOk = leafFlow(arm64RoBytes, LEAF_ARM64_PROFILE, null, null, arm64JtOk);
+  assert.equal(arm64VerOk.ok, true, arm64VerOk.message);
+  assert.equal(arm64FlowOk.ok, true);
+  if (arm64FlowOk.ok) {
+    assert.equal(arm64FlowOk.steps.length, 3);
+    const x2BeforeLoad = arm64FlowOk.steps[1]?.state.registers.find((r) => r.name === "x2");
+    assert.equal(x2BeforeLoad?.value.kind, "ptr");
+  }
+
+  // Negative: without jumpTableCtx, AArch64 `adr` fails closed.
+  const arm64VerNoJt = verifyLeaf(arm64RoBytes, LEAF_ARM64_PROFILE);
+  const arm64FlowNoJt = leafFlow(arm64RoBytes, LEAF_ARM64_PROFILE);
+  assert.equal(arm64VerNoJt.ok, false);
+  assert.equal(arm64FlowNoJt.ok, false);
+  if (!arm64FlowNoJt.ok) {
+    assert.equal(arm64FlowNoJt.code, arm64VerNoJt.code);
+  }
+
+  // Negative: AArch64 `adr x18, #0x100; ret` (platform-reserved x18) fails closed even WITH jumpTableCtx.
+  const arm64X18Bytes = bytesOf("12 08 00 10 c0 03 5f d6");
+  const arm64VerX18 = verifyLeaf(arm64X18Bytes, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, arm64JtOk);
+  const arm64FlowX18 = leafFlow(arm64X18Bytes, LEAF_ARM64_PROFILE, null, null, arm64JtOk);
+  assert.equal(arm64VerX18.ok, false);
+  assert.equal(arm64FlowX18.ok, false);
+  if (!arm64FlowX18.ok) {
+    assert.equal(arm64FlowX18.code, arm64VerX18.code);
+  }
+
+  // Positive + negative: AArch64 standalone `contract.rodata` deferral works in leafFlow too.
+  // `adr x2, #12; ldr w0, [x2]; ret` (12 bytes of code, rodata starts at offset 12 aligned to 4).
+  const arm64StandaloneRo = bytesOf("62 00 00 10 40 00 40 b9 c0 03 5f d6");
+  const arm64RoContract: RoutineContract = {
+    schema: "zerolang-contract-v1",
+    id: "test/arm64_ro",
+    version: "0.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: arm64StandaloneRo.length,
+    rodata: { sha256: "sha256:" + "1".repeat(64), bytes: 8, align: 4 },
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [{ reg: "x0", name: "res", kind: "int", width: 32, signed: false, min: 0, max: "profile.max_tracked" }],
+      clobbers: ["x0", "x2"],
+      preserves: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29"],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const arm64ContractVer = verifyLeaf(arm64StandaloneRo, LEAF_ARM64_PROFILE, null, arm64RoContract);
+  const arm64ContractFlow = leafFlow(arm64StandaloneRo, LEAF_ARM64_PROFILE, arm64RoContract);
+  assert.equal(arm64ContractVer.ok, true, arm64ContractVer.message);
+  assert.equal(arm64ContractFlow.ok, true);
+  // Negative: shrinking contract.rodata.bytes below load width fails closed in leafFlow.
+  const arm64ShrunkContract: RoutineContract = {
+    ...arm64RoContract,
+    rodata: { sha256: "sha256:" + "1".repeat(64), bytes: 2, align: 4 },
+  };
+  assert.equal(leafFlow(arm64StandaloneRo, LEAF_ARM64_PROFILE, arm64ShrunkContract).ok, false);
+});
+
+test("leafFlow threads allowedSyscalls on x86-64 and AArch64 and fails closed on unproved or unmodeled syscalls", () => {
+  // x86-64: `mov eax, 39; syscall; ret` (offset 5 = getpid)
+  const x64SysBytes = bytesOf("b8 27 00 00 00 0f 05 c3");
+  const x64AllowedOk: AllowedRangeSyscalls = {
+    offsets: new Set<number>([5]),
+    terminatingOffsets: new Set<number>(),
+    namesByOffset: new Map<number, string>([[5, "getpid"]]),
+  };
+  const x64VerOk = verifyLeaf(x64SysBytes, FUNC_V2_PROFILE, null, null, null, "bytes", null, null, null, x64AllowedOk);
+  const x64FlowOk = leafFlow(x64SysBytes, FUNC_V2_PROFILE, null, null, null, null, x64AllowedOk);
+  assert.equal(x64VerOk.ok, true, x64VerOk.message);
+  assert.equal(x64FlowOk.ok, true);
+  if (x64FlowOk.ok) {
+    assert.equal(x64FlowOk.steps.length, 3);
+    assert.equal(x64FlowOk.steps[1]?.op, "syscall");
+  }
+
+  // Negative (x86-64): omitted allowedSyscalls or unmodeled syscall ("execve") fails closed.
+  assert.equal(leafFlow(x64SysBytes, FUNC_V2_PROFILE).ok, false);
+  const x64Unmodeled: AllowedRangeSyscalls = {
+    offsets: new Set<number>([5]),
+    terminatingOffsets: new Set<number>(),
+    namesByOffset: new Map<number, string>([[5, "execve"]]),
+  };
+  const x64VerBad = verifyLeaf(x64SysBytes, FUNC_V2_PROFILE, null, null, null, "bytes", null, null, null, x64Unmodeled);
+  const x64FlowBad = leafFlow(x64SysBytes, FUNC_V2_PROFILE, null, null, null, null, x64Unmodeled);
+  assert.equal(x64VerBad.ok, false);
+  assert.equal(x64FlowBad.ok, false);
+  if (!x64FlowBad.ok) {
+    assert.equal(x64FlowBad.code, x64VerBad.code);
+  }
+
+  // AArch64: `movz x8, #172; svc #0; ret` (offset 4 = getpid)
+  const arm64SysBytes = bytesOf("88 15 80 d2 01 00 00 d4 c0 03 5f d6");
+  const arm64AllowedOk: AllowedRangeSyscalls = {
+    offsets: new Set<number>([4]),
+    terminatingOffsets: new Set<number>(),
+    namesByOffset: new Map<number, string>([[4, "getpid"]]),
+  };
+  const arm64VerOk = verifyLeaf(arm64SysBytes, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, null, null, arm64AllowedOk);
+  const arm64FlowOk = leafFlow(arm64SysBytes, LEAF_ARM64_PROFILE, null, null, null, null, arm64AllowedOk);
+  assert.equal(arm64VerOk.ok, true, arm64VerOk.message);
+  assert.equal(arm64FlowOk.ok, true);
+  if (arm64FlowOk.ok) {
+    assert.equal(arm64FlowOk.steps.length, 3);
+    assert.equal(arm64FlowOk.steps[1]?.op, "svc");
+  }
+
+  // Negative (AArch64): omitted allowedSyscalls, non-zero `svc #1`, or unmodeled syscall fails closed.
+  assert.equal(leafFlow(arm64SysBytes, LEAF_ARM64_PROFILE).ok, false);
+  const arm64Svc1Bytes = bytesOf("88 15 80 d2 21 00 00 d4 c0 03 5f d6");
+  assert.equal(leafFlow(arm64Svc1Bytes, LEAF_ARM64_PROFILE, null, null, null, null, arm64AllowedOk).ok, false);
+  const arm64Unmodeled: AllowedRangeSyscalls = {
+    offsets: new Set<number>([4]),
+    terminatingOffsets: new Set<number>(),
+    namesByOffset: new Map<number, string>([[4, "execve"]]),
+  };
+  assert.equal(leafFlow(arm64SysBytes, LEAF_ARM64_PROFILE, null, null, null, null, arm64Unmodeled).ok, false);
+});
+
+test("leafFlow threads abiCtx on x86-64 and AArch64 and enforces caller-stack and preserved-register safety", () => {
+  // x86-64 SysV with 16 bytes of caller stack: `mov rax, [rsp + 8]; ret`
+  const x64CallerLoad = bytesOf("48 8b 44 24 08 c3");
+  const sysvAbi = resolveForeignAbiContext({
+    abi: "sysv",
+    target: "linux-x86_64",
+    signature: null,
+    callerStackBytes: 16,
+    profile: SIMD_PROFILE,
+    hasExplicitContract: false,
+  });
+  assert.equal(sysvAbi.ok, true);
+  const x64VerOk = verifyLeaf(x64CallerLoad, SIMD_PROFILE, null, null, null, "bytes", null, null, sysvAbi.verifyCtx);
+  const x64FlowOk = leafFlow(x64CallerLoad, SIMD_PROFILE, null, null, null, sysvAbi.verifyCtx);
+  assert.equal(x64VerOk.ok, true, x64VerOk.message);
+  assert.equal(x64FlowOk.ok, true);
+
+  // Negative (x86-64): without abiCtx, caller stack load fails closed.
+  assert.equal(leafFlow(x64CallerLoad, SIMD_PROFILE).ok, false);
+  // Negative (x86-64): reading return-address slot `[rsp + 0]` fails closed even with abiCtx.
+  const x64RetAddrLoad = bytesOf("48 8b 04 24 c3");
+  const x64FlowRetAddr = leafFlow(x64RetAddrLoad, SIMD_PROFILE, null, null, null, sysvAbi.verifyCtx);
+  assert.equal(x64FlowRetAddr.ok, false);
+
+  // Negative (x86-64 Win64): clobbering callee-saved xmm6 (`xorps xmm6, xmm6; ret`) fails closed under win64 abiCtx.
+  const win64Abi = resolveForeignAbiContext({
+    abi: "win64",
+    target: "linux-x86_64",
+    signature: null,
+    callerStackBytes: 0,
+    profile: SIMD_PROFILE,
+    hasExplicitContract: false,
+  });
+  assert.equal(win64Abi.ok, true);
+  const clobberXmm6 = bytesOf("0f 57 f6 c3");
+  assert.equal(leafFlow(clobberXmm6, SIMD_PROFILE, null, null, null, sysvAbi.verifyCtx).ok, true);
+  const win64FlowBad = leafFlow(clobberXmm6, SIMD_PROFILE, null, null, null, win64Abi.verifyCtx);
+  const win64VerBad = verifyLeaf(clobberXmm6, SIMD_PROFILE, null, null, null, "bytes", null, null, win64Abi.verifyCtx);
+  assert.equal(win64VerBad.ok, false);
+  assert.equal(win64FlowBad.ok, false);
+  if (!win64FlowBad.ok) {
+    assert.equal(win64FlowBad.code, win64VerBad.code);
+  }
+
+  // AArch64 AAPCS64 with 16 bytes of caller stack: `ldr x0, [sp]; ret`
+  const arm64CallerLoad = bytesOf("e0 03 40 f9 c0 03 5f d6");
+  const aapcsAbi = resolveForeignAbiContext({
+    abi: "aapcs64",
+    target: "linux-aarch64",
+    signature: null,
+    callerStackBytes: 16,
+    profile: LEAF_ARM64_PROFILE,
+    hasExplicitContract: false,
+  });
+  assert.equal(aapcsAbi.ok, true);
+  const arm64VerOk = verifyLeaf(arm64CallerLoad, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, null, aapcsAbi.verifyCtx);
+  const arm64FlowOk = leafFlow(arm64CallerLoad, LEAF_ARM64_PROFILE, null, null, null, aapcsAbi.verifyCtx);
+  assert.equal(arm64VerOk.ok, true, arm64VerOk.message);
+  assert.equal(arm64FlowOk.ok, true);
+  // Negative (AArch64): without abiCtx or reading past callerStackBytes fails closed.
+  assert.equal(leafFlow(arm64CallerLoad, LEAF_ARM64_PROFILE).ok, false);
+  const arm64CallerOob = bytesOf("e0 0b 40 f9 c0 03 5f d6"); // ldr x0, [sp, #16]; ret
+  assert.equal(leafFlow(arm64CallerOob, LEAF_ARM64_PROFILE, null, null, null, aapcsAbi.verifyCtx).ok, false);
 });
