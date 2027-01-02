@@ -358,10 +358,13 @@
       "files": {
         "intent.md": "sha256:fbb5590fccb694896c79630371c9a89194a329bd244d47ae852cf0cc07ba810f",
         "wasm32/code.hex": "sha256:fa212888ddb6b1f28c9e0728a48c04784332ca6ca351c11b69a9d3184d68a6c5",
+        "wasm32/proof.json": "sha256:234f0894f5259317014d136aafc6b9825bd079a29d14f2b65ed4c6793eacbe3f",
+        "wasm32/spec.json": "sha256:f52eddd9527d35eda952fff52ddc81d6307a46eb993a886e89664e35f4eaee33",
         "wasm32/tests/public.json": "sha256:bad1d3f6794810bfeb960b4cb17c4feedad511ec4cb1c84c8a0dd5e2548bec59"
       },
-      "bundle_digest": "sha256:f6517212b4a5afb88d4583a78e6132bcd96a7cdc2b54de8560eec2a2b57e5bc5",
-      "tests_digest": "sha256:eed26abb0a53118ebe14438a9fae3b51c120f52231be0c0a010899a539dfade9"
+      "bundle_digest": "sha256:41cd382b84c40d12d2f3551200b23e8b4cd30e8b91c1dcb971cf36434037a608",
+      "tests_digest": "sha256:eed26abb0a53118ebe14438a9fae3b51c120f52231be0c0a010899a539dfade9",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): status in {-2, -1, 0..16}, universal bit-exact 1-component TrueType compound glyf witness over all 2^32 (glyph_id, signed dx, signed dy) with flags=0x0002 (identity 2x2 scale 0x4000 -> exact 16-byte record), and component loop termination."
     }
   }
 }
