@@ -53,7 +53,8 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "paddusb", "paddusw", "paddsb", "paddsw", "paddb", "paddw", "paddd", "paddq",
       "psubusb", "psubusw", "psubsb", "psubsw", "psubb", "psubw", "psubd", "psubq",
       "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
-      "phaddw", "phaddd", "pmaddubsw", "phsubw", "phsubd", "psignb", "psignw", "psignd",
+      "pavgb", "pavgw", "pmulhuw", "pmulhw", "pmaddwd",
+      "phaddw", "phaddd", "pmaddubsw", "pmulhrsw", "phsubw", "phsubd", "psignb", "psignw", "psignd",
       "pabsb", "pabsw", "pabsd",
       "pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld", "phminposuw",
     ],
@@ -72,7 +73,8 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "shufps", "unpcklps", "unpckhps",
       "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
       "pshufd", "pshuflw", "pshufhw", "pshufb",
-      "movddup", "movsldup", "movshdup", "palignr", "pblendw", "pinsrw",
+      "movddup", "movsldup", "movshdup", "palignr", "pblendw", "pblendvb",
+      "pextrb", "pextrw", "pextrd", "pextrq", "pinsrb", "pinsrw", "pinsrd", "pinsrq",
     ],
   },
   {
@@ -85,6 +87,8 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
     prefixes: [
       "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
       "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+      "cvtps2pd", "cvtdq2pd", "cvtpd2dq", "cvttpd2dq",
+      "roundps", "roundpd", "roundss", "roundsd",
       "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
       "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
     ],
@@ -124,7 +128,8 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "vpunpckldq", "vpunpckhdq", "vpunpcklqdq", "vpunpckhqdq",
       "vpacksswb", "vpackuswb", "vpackssdw", "vpackusdw",
       "vpinsrd", "vpinsrq",
-      "vperm2i128", "vpermq", "vpermd", "vinserti128",
+      "vpblendw", "vpblendvb",
+      "vperm2i128", "vpermq", "vpermd", "vpermps", "vinserti128",
     ],
   },
   {
@@ -134,7 +139,16 @@ const X64_OUTSIDE_GROUPS: readonly MnemonicGroup[] = [
       "vpsubb", "vpsubw", "vpsubd", "vpsubq", "vpsubusb", "vpsubusw", "vpsubsb", "vpsubsw",
       "vpminub", "vpmaxub", "vpminsw", "vpmaxsw", "vpminsb", "vpminsd", "vpminuw", "vpminud",
       "vpmaxsb", "vpmaxsd", "vpmaxuw", "vpmaxud", "vpmullw", "vpmulld", "vpmuludq", "vpmaddwd",
+      "vpmulhuw", "vpmulhw", "vpmulhrsw",
       "vpmaddubsw", "vpsadbw", "vpabsb", "vpabsw", "vpabsd", "vpavgb", "vpavgw", "vphminposuw",
+    ],
+  },
+  {
+    opClass: "avx_cvt",
+    prefixes: [
+      "vpmovsxbw", "vpmovsxbd", "vpmovsxbq", "vpmovsxwd", "vpmovsxwq", "vpmovsxdq",
+      "vpmovzxbw", "vpmovzxbd", "vpmovzxbq", "vpmovzxwd", "vpmovzxwq", "vpmovzxdq",
+      "vcvtph2ps", "vcvtps2ph",
     ],
   },
   {

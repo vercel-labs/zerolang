@@ -325,10 +325,12 @@
       "files": {
         "intent.md": "sha256:983175dc3d2628470b3de406d6135006ef8e101e675206d90d5ccecf367b1ede",
         "wasm32/code.hex": "sha256:97845e79826c6d7a30960e3a6113c2e61164ba4fda56629e9f06c4ea94a7975a",
+        "wasm32/spec.json": "sha256:9109d25661d835614497349222df5f9afb253d9aa171d0643a10f2756dd84495",
         "wasm32/tests/public.json": "sha256:e28e65d96f0b7b6a46bbc6e16f90600abe06564bc781454cb1f77a52374590ab"
       },
-      "bundle_digest": "sha256:32703f037e644a0f009e6b61212005ca7040aab7e8d19a27b072e31d8c653b9c",
-      "tests_digest": "sha256:832356f522731afdae0ff68377e0a5c499e7a8b3717132a7ff1d48e7f86134c3"
+      "bundle_digest": "sha256:8013365b7fe3a9625d7c8b07af8402bc6bc976480363bd4d0adf0951a53542e3",
+      "tests_digest": "sha256:832356f522731afdae0ff68377e0a5c499e7a8b3717132a7ff1d48e7f86134c3",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP RNE, wasm32): status==0 and bit-exact 128-bit IEEE-754 f32 wet-dielectric GGX clearcoat & RGB caustic floor witnesses via load_u64 (0 loops)."
     }
   }
 }

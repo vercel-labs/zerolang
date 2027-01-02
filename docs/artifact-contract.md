@@ -1686,16 +1686,24 @@ refused as `cov-empty-target`.
     `SIntVal` bounds such as `openat(AT_FDCWD = -100)` and `mmap(fd = -1)`). Pure v1 leaves
     (`zerolang-leaf-v1`, `zerolang-catalog-v1`, `zerolang-leaf-arm64-v1`) reject `+io`, `+mmap`,
     and `+threads` fail-closed, and raw `syscall`/`svc` instructions remain permanently refused.
-  - Opt-in `+atomic` admits bounded, naturally aligned atomic memory operations and spin hints
-    (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause` on x86-64 from
-    `zerolang-func-v2+atomic`; `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*` + `dmb`/`yield`
-    on AArch64 from `zerolang-func-arm64-v2+atomic`, plus ARMv8.1 LSE single-word atomics under
-    `+atomic+lse` gated on `hwcap_atomics`). Every atomic memory access requires static proof of
-    natural operand-width alignment (`unaligned-memory-access` otherwise), writable-region span
-    bounds, stack-spill invalidation on `write`/`readwrite` in both main and IR verifiers, and
-    concurrent-havoc register widening (`proveExact: false`, `ctEligible: false`). Unlocked
-    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dsb`/`isb`, and raw atomics/barriers
-    in single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
+  - Opt-in `+atomic` admits bounded, naturally aligned atomic memory operations, barriers, and spin
+    hints (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause` on x86-64 from
+    `zerolang-func-v2+atomic`; `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*`, 64-bit/128-bit
+    pair exclusives `ldxp`/`ldaxp`/`stxp`/`stlxp`, `clrex`, `dmb`/`dsb`/`isb`/`ssbb`/`pssbb`, and
+    `yield` on AArch64 from `zerolang-func-arm64-v2+atomic` and `zerolang-neon-arm64-v1+atomic`,
+    plus ARMv8.1 LSE single-word atomics `ldadd*`/`ldclr*`/`ldeor*`/`ldset*`/`ldsmax*`/`ldsmin*`/
+    `ldumax*`/`ldumin*`/`stadd*`/`stclr*`/`steor*`/`stset*`/`stsmax*`/`stsmin*`/`stumax*`/`stumin*`/
+    `swp*`/`cas*` and pair `casp*` under `+atomic+lse` gated on `hwcap_atomics`). Every atomic
+    memory access requires static proof of natural alignment — including full pair alignment (8 B
+    for 32-bit pairs and 16 B for 64-bit pairs on `casp*`/`ldxp`/`ldaxp`/`stxp`/`stlxp`;
+    `unaligned-memory-access` otherwise) — writable-region span bounds, stack-spill invalidation on
+    `write`/`readwrite` in both main and IR verifiers, and concurrent-havoc register widening
+    (`proveExact: false`, `ctEligible: false`). Non-temporal pair loads/stores (`ldnp`/`stnp`) and
+    no-fault cache prefetches (`prfm`/`prfum`) are admitted on non-leaf AArch64 profiles
+    (`zerolang-func-arm64-v2`, `zerolang-neon-arm64-v1`, and dominating profiles, with `ldnp`/`stnp`
+    excluded from `+atomic` ordering claims and all four excluded from constant-time). Unlocked
+    `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dfb`, and raw atomics/barriers in
+    single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
   - Opt-in x86-64 hardware crypto features (`+aes`, `+pclmul`, `+sha`):
     - Legacy SSE AES-NI (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`,
       `aeskeygenassist`), PCLMULQDQ (`pclmulqdq`), and SHA-NI (`sha1rnds4`, `sha1nexte`,

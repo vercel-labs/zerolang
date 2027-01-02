@@ -341,6 +341,10 @@ const KERNEL_AVX512_DENIED_FORMS: ReadonlySet<string> = new Set([
   "sse:cvtdq2ps:reg", "sse:cvtdq2ps:mem", "sse:cvtps2dq:reg", "sse:cvtps2dq:mem", "sse:cvttps2dq:reg", "sse:cvttps2dq:mem",
   "sse:cvtsi2sd:reg", "sse:cvtsi2sd:mem", "sse:cvttsd2si:reg", "sse:cvttsd2si:mem", "sse:cvtsd2si:reg", "sse:cvtsd2si:mem",
   "sse:cvtsd2ss:reg", "sse:cvtsd2ss:mem", "sse:cvtss2sd:reg", "sse:cvtss2sd:mem", "sse:cvtpd2ps:reg", "sse:cvtpd2ps:mem",
+  "sse:cvtps2pd:reg", "sse:cvtps2pd:mem", "sse:cvtdq2pd:reg", "sse:cvtdq2pd:mem",
+  "sse:cvtpd2dq:reg", "sse:cvtpd2dq:mem", "sse:cvttpd2dq:reg", "sse:cvttpd2dq:mem",
+  "sse:roundps:reg", "sse:roundps:mem", "sse:roundpd:reg", "sse:roundpd:mem",
+  "sse:roundss:reg", "sse:roundss:mem", "sse:roundsd:reg", "sse:roundsd:mem",
 ]);
 
 /**
@@ -599,6 +603,7 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "paddb", "paddw", "paddd", "paddq", "psubb", "psubw", "psubd", "psubq",
   "paddusb", "paddusw", "psubusb", "psubusw", "paddsb", "paddsw", "psubsb", "psubsw",
   "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+  "pavgb", "pavgw", "pmulhuw", "pmulhw", "pmaddwd",
   "andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd",
   "pand", "pandn", "por", "pxor",
   "comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd",
@@ -610,16 +615,20 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "pmovmskb",
   "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
   "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+  "cvtdq2pd", "cvtpd2dq", "cvttpd2dq",
   "packsswb", "packssdw", "packuswb",
   // SSE3 / SSSE3 / SSE4.1 / SSE4.2
   "lddqu", "movddup", "movsldup", "movshdup",
-  "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw",
+  "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw", "pmulhrsw",
   "psignb", "psignw", "psignd", "pabsb", "pabsw", "pabsd",
-  "palignr", "pblendw", "ptest",
+  "palignr", "pblendw", "pblendvb", "ptest",
   "pcmpeqq", "pcmpgtq", "packusdw",
   "pminsb", "pminsd", "pminuw", "pminud",
   "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud",
-  "pmulld", "phminposuw", "pinsrw",
+  "pmulld", "phminposuw",
+  "pextrb", "pextrw", "pextrd", "pextrq",
+  "pinsrb", "pinsrw", "pinsrd", "pinsrq",
+  "roundps", "roundpd", "roundss", "roundsd",
   "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
   "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
   // Legacy SSE hardware crypto (AES-NI, PCLMULQDQ, SHA-NI)
@@ -775,11 +784,12 @@ function hasArm64MemOperand(operands: string): boolean {
 function arm64ShapeFromDecoded(insn: PolicyInsnShape): string {
   const op = normalizeArm64MnemonicForKey(insn.opName);
   if (insn.opClass === "ldr_lit") return "lit";
+  if (insn.opClass === "prefetch") return insn.readsRegs.length > 0 ? "mem" : "lit";
   if (insn.opClass === "jmp" || insn.opClass === "call" || insn.opClass === "jcc") return "rel";
   if (op === "ret" || op === "retaa" || op === "retab" || op === "nop" || op === "yield" ||
       op === "bti" || op === "paciasp" || op === "autiasp" || op === "pacibsp" || op === "autibsp" ||
       op === "xpaclri" || op === "svc" || op === "dmb" || op === "dsb" || op === "isb" ||
-      op === "ssbb" || op === "pssbb" || op === "dfb") {
+      op === "ssbb" || op === "pssbb" || op === "dfb" || op === "clrex") {
     return "none";
   }
   const mems = insn.memAccess ?? [];
@@ -809,11 +819,12 @@ export function deriveArm64FormKeyFromOracle(oracle: OracleInsn, opClass: string
   const op = normalizeArm64MnemonicForKey(oracle.mnemonic);
   let shape = "reg";
   if (opClass === "ldr_lit") shape = "lit";
+  else if (opClass === "prefetch") shape = hasArm64MemOperand(oracle.operands) ? "mem" : "lit";
   else if (opClass === "jmp" || opClass === "call" || opClass === "jcc") shape = "rel";
   else if (op === "ret" || op === "retaa" || op === "retab" || op === "nop" || op === "yield" ||
            op === "bti" || op === "paciasp" || op === "autiasp" || op === "pacibsp" || op === "autibsp" ||
            op === "xpaclri" || op === "svc" || op === "dmb" || op === "dsb" || op === "isb" ||
-           op === "ssbb" || op === "pssbb" || op === "dfb") {
+           op === "ssbb" || op === "pssbb" || op === "dfb" || op === "clrex") {
     shape = "none";
   } else if (hasArm64MemOperand(oracle.operands)) {
     shape = "mem";
