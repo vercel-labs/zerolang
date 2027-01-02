@@ -310,6 +310,9 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "nop", hex: "90", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64).slice(0, 4) },
     { formId: "pause", hex: "f3 90", mode: "linear", requiredFeatures: LM_SSE2, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64).slice(0, 4) },
     { formId: "cet_endbr", hex: "f3 0f 1e fa", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64).slice(0, 4) },
+    { formId: "barrier/lfence", hex: "0f ae e8", mode: "linear", requiredFeatures: LM_SSE2, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64).slice(0, 4) },
+    { formId: "barrier/sfence", hex: "0f ae f8", mode: "linear", requiredFeatures: LM_SSE2, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64).slice(0, 4) },
+    { formId: "barrier/mfence", hex: "0f ae f0", mode: "linear", requiredFeatures: LM_SSE2, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64).slice(0, 4) },
 
     // Flag bit ops
     { formId: "flags/clc", hex: "f8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
@@ -683,6 +686,15 @@ function buildFormCatalog(): FormSpec[] {
           regs[gprIndex("rbx")] = v;
           return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
         }),
+    },
+    {
+      formId: "push/imm",
+      hex: "6a 80", // push -128 (sign-extended imm8 to 64 bits)
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "all",
+      width: 64,
+      buildCases: () => [{ regs: baseRegs(), flags: ZERO_FLAGS, mem: emptyMem() }],
     },
     {
       formId: "pop/r64",

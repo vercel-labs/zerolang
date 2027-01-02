@@ -527,13 +527,12 @@ export function commonProfileRefusal(insn: PolicyInsn, profileName: string): Pol
     };
   }
   if (insn.opClass === "push" || insn.opClass === "pop") {
-    const isImm = insn.immediate !== null && insn.immediate !== undefined;
     const isMem = insn.memAccess !== undefined && insn.memAccess.length > 1;
-    if (isImm || isMem) {
+    if (isMem) {
       return {
         ok: false,
         code: REFUSAL_CODE,
-        message: `${insn.opName} of ${isImm ? "an immediate" : "a memory operand"} is not allowed in ${profileName}`,
+        message: `${insn.opName} of a memory operand is not allowed in ${profileName}`,
       };
     }
   }
@@ -621,24 +620,27 @@ function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict
   }
   if (insn.opClass === "push" || insn.opClass === "pop") {
     const pushed = insn.opClass === "push";
-    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
-    if (isLeafV1) {
-      if (CALLEE_SAVED.indexOf(reg) < 0) {
+    const isImm = pushed && insn.immediate !== null && insn.immediate !== undefined;
+    if (!isImm) {
+      const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
+      if (isLeafV1) {
+        if (CALLEE_SAVED.indexOf(reg) < 0) {
+          return {
+            ok: false,
+            code: REFUSAL_CODE,
+            message:
+              `${insn.opName} ${reg}: only callee-saved registers may be ` +
+              `${pushed ? "pushed" : "popped"} in v1 leaves`,
+            requiredProfile: reg === "rsp" ? null : "zerolang-func-v2",
+          };
+        }
+      } else if (reg === "rsp") {
         return {
           ok: false,
           code: REFUSAL_CODE,
-          message:
-            `${insn.opName} ${reg}: only callee-saved registers may be ` +
-            `${pushed ? "pushed" : "popped"} in v1 leaves`,
-          requiredProfile: reg === "rsp" ? null : "zerolang-func-v2",
+          message: `${insn.opName} rsp is not allowed in ${profileId}`,
         };
       }
-    } else if (reg === "rsp") {
-      return {
-        ok: false,
-        code: REFUSAL_CODE,
-        message: `${insn.opName} rsp is not allowed in ${profileId}`,
-      };
     }
   }
   const allowlistLabel = isLeafV1 && parsed.features.length === 0 ? "v1 leaf" : profileId;

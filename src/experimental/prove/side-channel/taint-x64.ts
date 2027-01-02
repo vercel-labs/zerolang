@@ -1430,10 +1430,10 @@ function stepTaintInsn(
   // Stack push / pop using shared `frameAccessRange` depth mapping
   if (insn.opName === "push") {
     const reg = insn.readsRegs[0];
-    if (reg === undefined) {
+    if (reg === undefined && insn.immediate === null) {
       return fail("ct-unmodeled-insn", insn, "taint-transfer", "push", `push missing source register at 0x${insn.offset.toString(16)}`);
     }
-    const t = readAnyRegTaint(pre, reg);
+    const t = reg !== undefined ? readAnyRegTaint(pre, reg) : 0;
     const newRspOffset = flowState.frame.rspOffset + 8;
     const lo = Math.max(1, newRspOffset - 7);
     const hi = Math.min(maxStack, newRspOffset);

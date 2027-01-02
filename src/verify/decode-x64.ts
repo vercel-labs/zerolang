@@ -273,7 +273,7 @@ export function requiredAlignForX64Mem(opClass: string, opName: string, width: n
 function defaultFlagEffect(opName: string): FlagEffect {
   if (opName === "cmp") return "cmp";
   if (opName === "test") return "test";
-  if (opName === "add" || opName === "sub" || opName === "adc" || opName === "sbb") return "clobber";
+  if (opName === "add" || opName === "sub" || opName === "adc" || opName === "sbb" || opName === "adcx" || opName === "adox") return "clobber";
   if (opName === "and" || opName === "or" || opName === "xor") return "zero_only";
   if (opName === "inc" || opName === "dec") return "zero_only";
   if (opName === "bsf" || opName === "bsr") return "zero_only";
@@ -1244,6 +1244,8 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 2, opcode: 0xbf, pp: 1, w: 0, mnemonic: "vfnmsub231ss", opClass: "avx_fma", layout: "vec3_s4", encoding: "vex", ll: 128 },
   { map: 2, opcode: 0xbf, pp: 1, w: 1, mnemonic: "vfnmsub231sd", opClass: "avx_fma", layout: "vec3_s8", encoding: "vex", ll: 128 },
   // BMI2 additional x86-64-v3 integer forms.
+  { map: 2, opcode: 0xf5, pp: 2, w: -1, mnemonic: "pext", opClass: "bmi", layout: "bmi_andn", encoding: "vex", ll: 128 },
+  { map: 2, opcode: 0xf5, pp: 3, w: -1, mnemonic: "pdep", opClass: "bmi", layout: "bmi_andn", encoding: "vex", ll: 128 },
   { map: 2, opcode: 0xf7, pp: 2, w: -1, mnemonic: "sarx", opClass: "bmi", layout: "bmi", encoding: "vex", ll: 128 },
   { map: 2, opcode: 0xf7, pp: 3, w: -1, mnemonic: "shrx", opClass: "bmi", layout: "bmi", encoding: "vex", ll: 128 },
   { map: 2, opcode: 0xf6, pp: 3, w: -1, mnemonic: "mulx", opClass: "bmi", layout: "bmi_mulx", encoding: "vex", ll: 128 },
@@ -2735,7 +2737,7 @@ function decodeVectorLayout(
       srcWidth: gprWidth,
       readsRegs: reads,
       writesRegs: [normalizeReg(dst)],
-      flagEffect: "clobber",
+      flagEffect: name === "andn" ? "clobber" : "none",
       memAccess: op0.mem === null ? [] : [op0.mem],
     });
   }
@@ -3254,6 +3256,36 @@ function decodeThreeByteMap(
       flagEffect: "none",
     });
   }
+  // ADX `adcx` (`66 0F 38 F6 /r`) and `adox` (`F3 0F 38 F6 /r`), 32-bit or REX.W 64-bit
+  if (op3 === 0xf6 && !pfx.f2 && ((pfx.op16 && !pfx.f3) || (pfx.f3 && !pfx.op16))) {
+    const width: RegisterWidth = pfx.rexW ? 64 : 32;
+    const op0r = readModRM(cur, pfx, widthBytes(width), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dest = regName(op0.reg, width, pfx.rexPresent);
+    const src = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
+    const reads: string[] = [normalizeReg(dest)];
+    if (src !== null) {
+      const c = normalizeReg(src);
+      if (reads.indexOf(c) < 0) reads.push(c);
+    }
+    for (const r of memRegs(op0.mem)) {
+      const c = normalizeReg(r);
+      if (reads.indexOf(c) < 0) reads.push(c);
+    }
+    const name = pfx.op16 ? "adcx" : "adox";
+    return readableInsn(offset, cur, "adx", {
+      opName: name,
+      dstReg: dest,
+      srcReg: src,
+      opWidth: width,
+      srcWidth: width,
+      readsRegs: reads,
+      writesRegs: [normalizeReg(dest)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+      flagEffect: "clobber",
+    });
+  }
   if (pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
     if (op3 === 0x00) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufb", 16, false, true, true, false, "none");
     if (op3 === 0x01) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phaddw", 16, false, true, true, false, "none");
@@ -3393,6 +3425,10 @@ function decodeTwoByte(
     );
   }
 
+  if (op2 === 0x38) {
+    return decodeThreeByteMap(cur, offset, pfx);
+  }
+
   if (pfx.f3 && (op2 === 0xb8 || op2 === 0xbc || op2 === 0xbd)) {
     if (pfx.op16 && pfx.rexW) {
       return failure("opcode-not-allowed", offset, cur.bytes, "a 66 prefix combined with REX.W is redundant");
@@ -3467,11 +3503,33 @@ function decodeTwoByte(
     );
   }
 
-  if (op2 === 0x38) {
-    return decodeThreeByteMap(cur, offset, pfx);
-  }
   if (op2 === 0x3a) {
     return decodeThreeByte3A(cur, offset, pfx);
+  }
+
+  // Memory fences: canonical `0f ae e8` (lfence), `0f ae f0` (mfence), `0f ae f8` (sfence).
+  if (op2 === 0xae) {
+    if (pfx.op16 || pfx.f2 || pfx.f3 || pfx.rexPresent || pfx.lockPrefix) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "memory fence takes no prefix");
+    }
+    if (!need(cur, 1)) {
+      return failure("undecodable", offset, cur.bytes, "truncated fence encoding");
+    }
+    const modrm = cur.bytes[cur.pos] as number;
+    let fenceName = "";
+    if (modrm === 0xe8) fenceName = "lfence";
+    else if (modrm === 0xf0) fenceName = "mfence";
+    else if (modrm === 0xf8) fenceName = "sfence";
+    else {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        cur.bytes,
+        `two-byte opcode 0f ae ${modrm.toString(16)} is not a form this decoder knows`,
+      );
+    }
+    cur.pos += 1;
+    return readableInsn(offset, cur, "barrier", { opName: fenceName, flagEffect: "none" });
   }
 
   // cpuid reads eax and ecx and writes all four general registers, and xgetbv reads ecx
@@ -3672,13 +3730,13 @@ function decodeShift(cur: Cursor, offset: number, pfx: PrefixState, op: number):
     const op0 = op0r.op;
 
   const group = op0.reg & 7;
-  const isRotate = group === 0 || group === 1;
+  const isRotate = group === 0 || group === 1 || group === 2 || group === 3;
   if (group !== 4 && group !== 5 && group !== 7 && !isRotate) {
     return failure(
       "opcode-not-allowed",
       offset,
       cur.bytes,
-      `shift group /${group} is not part of the v1 leaf allowlist (only shl, shr, sar, rol, ror)`,
+      `shift group /${group} is not part of the v1 leaf allowlist (only shl, shr, sar, rol, ror, rcl, rcr)`,
     );
   }
 
@@ -3701,7 +3759,20 @@ function decodeShift(cur: Cursor, offset: number, pfx: PrefixState, op: number):
   }
   if (count === -1) reads.push("rcx");
 
-  const name = isRotate ? (group === 0 ? "rol" : "ror") : group === 4 ? "shl" : group === 5 ? "shr" : "sar";
+  const name =
+    group === 0
+      ? "rol"
+      : group === 1
+        ? "ror"
+        : group === 2
+          ? "rcl"
+          : group === 3
+            ? "rcr"
+            : group === 4
+              ? "shl"
+              : group === 5
+                ? "shr"
+                : "sar";
   return readableInsn(offset, cur, isRotate ? "rotate" : "shift", {
     opName: name,
     dstReg: dest,
@@ -4859,6 +4930,10 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
       return shape(true, true, false, false, false, false, false, false);
     }
     if (hasF3) {
+      if (op2 === 0x38) {
+        const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
+        if (op3 === 0xf6) return shape(true, true, false, true, false, false, false, false);
+      }
       if (op2 === 0x2a || op2 === 0x2c || op2 === 0x2d || op2 === 0xb8 || op2 === 0xbc || op2 === 0xbd) {
         return shape(true, true, false, true, false, false, false, false);
       }
@@ -4909,12 +4984,13 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
     if (op2 === 0xb0 || op2 === 0xb1) return shape(true, true, false, true, op2 === 0xb0, op2 === 0xb0, false);
     if (op2 === 0xc0 || op2 === 0xc1) return shape(true, true, false, true, op2 === 0xc0, op2 === 0xc0, false);
     if (op2 >= 0xc8 && op2 <= 0xcf) return shape(false, false, true, true, false, false, false);
-    if (op2 === 0xa2) return SHAPE_NONE;
+    if (op2 === 0xa2 || op2 === 0xae) return SHAPE_NONE;
     if (op2 === 0x01) return shape(true, false, false, false, false, false, false);
     if (op2 === 0x38) {
       const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
       if (op3 === 0xf0) return shape(true, true, false, true, false, true, false, false);
       if (op3 === 0xf1) return shape(true, true, false, true, false, false, false, false);
+      if (op3 === 0xf6) return shape(true, true, false, true, false, false, false, true);
       return shape(true, true, false, false, false, false, false, true);
     }
     if (op2 === 0x3a) return shape(true, true, false, false, false, false, false, true);
@@ -5212,6 +5288,8 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "alu", opName: "xor", countForm: "any" },
   { opClass: "adc", opName: "adc", countForm: "any" },
   { opClass: "sbb", opName: "sbb", countForm: "any" },
+  { opClass: "adx", opName: "adcx", countForm: "any" },
+  { opClass: "adx", opName: "adox", countForm: "any" },
   { opClass: "incdec", opName: "inc", countForm: "any" },
   { opClass: "incdec", opName: "dec", countForm: "any" },
   { opClass: "unary", opName: "neg", countForm: "any" },
@@ -5250,6 +5328,10 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "rotate", opName: "ror", countForm: "imm" },
   { opClass: "rotate", opName: "rol", countForm: "reg" },
   { opClass: "rotate", opName: "ror", countForm: "reg" },
+  { opClass: "rotate", opName: "rcl", countForm: "imm" },
+  { opClass: "rotate", opName: "rcr", countForm: "imm" },
+  { opClass: "rotate", opName: "rcl", countForm: "reg" },
+  { opClass: "rotate", opName: "rcr", countForm: "reg" },
 
   // Exchange, bitops, atomics, string, system
   { opClass: "xchg", opName: "xchg", countForm: "reg" },
@@ -5267,6 +5349,9 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "xadd", opName: "xadd", countForm: "any" },
   { opClass: "cmpxchg", opName: "cmpxchg", countForm: "any" },
   { opClass: "pause", opName: "pause", countForm: "any" },
+  { opClass: "barrier", opName: "lfence", countForm: "any" },
+  { opClass: "barrier", opName: "sfence", countForm: "any" },
+  { opClass: "barrier", opName: "mfence", countForm: "any" },
   { opClass: "cpuid", opName: "cpuid", countForm: "any" },
   { opClass: "xgetbv", opName: "xgetbv", countForm: "any" },
   { opClass: "syscall", opName: "syscall", countForm: "any" },
@@ -5376,19 +5461,6 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_arith", opName: "sqrtsd", countForm: "any" },
   { opClass: "sse_arith", opName: "minsd", countForm: "any" },
   { opClass: "sse_arith", opName: "maxsd", countForm: "any" },
-  { opClass: "sse_fp", opName: "unpcklpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "unpckhpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "movmskpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "sqrtpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "addpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "mulpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "cvtpd2ps", countForm: "any" },
-  { opClass: "sse_fp", opName: "subpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "minpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "divpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "maxpd", countForm: "any" },
-  { opClass: "sse_fp", opName: "cmppd", countForm: "any" },
-  { opClass: "sse_fp", opName: "shufpd", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtsi2ss", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvtss2si", countForm: "any" },
   { opClass: "sse_cvt", opName: "cvttss2si", countForm: "any" },
@@ -5454,7 +5526,6 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_shuffle", opName: "punpckhqdq", countForm: "any" },
   { opClass: "sse_shuffle", opName: "unpcklps", countForm: "any" },
   { opClass: "sse_shuffle", opName: "unpckhps", countForm: "any" },
-  { opClass: "sse_shuffle", opName: "pinsrw", countForm: "any" },
   { opClass: "sse_pack", opName: "packsswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packuswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packssdw", countForm: "any" },
@@ -5487,7 +5558,6 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_arith", opName: "pmaxuw", countForm: "any" },
   { opClass: "sse_arith", opName: "pmaxud", countForm: "any" },
   { opClass: "sse_arith", opName: "pmulld", countForm: "any" },
-  { opClass: "sse_arith", opName: "phminposuw", countForm: "any" },
   { opClass: "sse_cmp", opName: "ptest", countForm: "any" },
   { opClass: "sse_cmp", opName: "pcmpeqq", countForm: "any" },
   { opClass: "sse_cmp", opName: "pcmpgtq", countForm: "any" },

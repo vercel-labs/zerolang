@@ -73,7 +73,7 @@ differential harness and the profile does not accept:
 - `xchg`
 - `cdq`, `cqo`, and `cwd`
 - `push` and `pop` of any register outside `rbx`, `rbp`, and `r12` through `r15`
-- SSE2 scalar and packed double-precision forms (`F2 0F` `movsd`, `addsd`, `subsd`, `mulsd`, `divsd`, `sqrtsd`, `minsd`, `maxsd`, `cmpsd`, `cvtsi2sd`, `cvttsd2si`, `cvtsd2si`, `cvtsd2ss`, `F3 0F 5A` `cvtss2sd`, and `66 0F` `movapd`, `movupd`, `movlpd`, `movhpd`, `ucomisd`, `comisd`, `andpd`, `andnpd`, `orpd`, `xorpd`, `addpd`, `subpd`, `mulpd`, `divpd`, `sqrtpd`, `minpd`, `maxpd`, `cmppd`, `shufpd`, `unpcklpd`, `unpckhpd`, `movmskpd`, `cvtpd2ps`, plus `pinsrw`), which decode cleanly, are refused under `zerolang-leaf-v1` with `opcode-not-allowed` (`requiredProfile: "zerolang-simd-v1"`), and are admitted under `zerolang-simd-v1` in the `havoc` lifting tier (`proveExact: false`); SSE4.1 `phminposuw` (`66 0F 38 41`) is refused below `zerolang-sse4-v1` (`requiredProfile: "zerolang-sse4-v1"`) and admitted under `zerolang-sse4-v1` (`x86-64-v2`) in the `havoc` lifting tier
+- SSE2 scalar double-precision forms (`F2 0F` `movsd`, `addsd`, `subsd`, `mulsd`, `divsd`, `sqrtsd`, `minsd`, `maxsd`, `cmpsd`, `cvtsi2sd`, `cvttsd2si`, `cvtsd2si`, `cvtsd2ss`, `F3 0F 5A` `cvtss2sd`, and `66 0F` `movapd`, `movupd`, `movlpd`, `movhpd`, `ucomisd`, `comisd`, `andpd`, `andnpd`, `orpd`, `xorpd`), which decode cleanly, are refused under `zerolang-leaf-v1` with `opcode-not-allowed` (`requiredProfile: "zerolang-simd-v1"`), and are admitted under `zerolang-simd-v1` in the `havoc` lifting tier (`proveExact: false`)
 - `rol` and `ror`, `bsf` and `bsr`, `bt`, `bts`, `btr`, and `btc`, `bswap`, `clc`, `stc`, `cld`, `std`
 - the `rep`, `repe`, and `repne` string forms (`movs`, `stos`, `lods`, `scas`, `cmps`) and `pause`
 - `cpuid`, `xgetbv`, `xadd`, `cmpxchg`, and every instruction under a `lock` prefix
@@ -118,7 +118,10 @@ second decoder fails to decode bytes accepted by the primary decoder, verificati
 Beyond `zerolang-leaf-v1`, `src/verify/isa-profile.ts` defines extended x86-64 profiles that accept
 larger instruction sets and contract shapes while keeping the same fail-closed decoder cross-check:
 
-- `zerolang-func-v2`: adds explicit local stack frames and multi-region contracts.
+- `zerolang-func-v2`: adds explicit local stack frames, `push imm` (64-bit sign-extended `0x6a`/`0x68`),
+  and multi-region contracts; `zerolang-func-v2+atomic` adds bounded locked atomics, `pause`, `sfence`,
+  and `mfence` (`lfence` is admitted generally from `zerolang-leaf-v1`); `zerolang-func-v2+adx` adds
+  ADX `adcx`/`adox` gated on CPUID `adx`.
 - `zerolang-simd-v1`: adds SSE/SSE2 vector and scalar floating-point instructions, SSSE3 `pshufb`
   (tagged with required CPU level `x86-64-v2`), and 16/32/64-bit `bsf`/`bsr`. The two-tier IR lifts
   SSE2 integer vector forms and `bsf`/`bsr` exactly for functional proving, while floating-point
@@ -126,13 +129,13 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
   3,840-byte `leaf_main` slot.
 - `zerolang-module-v1`: verifies multi-routine modules with inter-range calls.
 - `zerolang-avx2-v1`: adds 256-bit VEX AVX2 instructions (`ymm0`–`ymm15`), BMI1 (`blsr`, `blsmsk`,
-  `blsi`, `andn`), BMI2 (`bzhi`), `popcnt`, and 16/32/64-bit `tzcnt`/`lzcnt`. The two-tier IR lifts
+  `blsi`, `andn`), BMI2 (`bzhi`, `shlx`, `pdep`, `pext`), `popcnt`, and 16/32/64-bit `tzcnt`/`lzcnt`. The two-tier IR lifts
   the AVX2 integer set (three-operand bitwise, compare, `vptest`, modular and saturating arithmetic,
   min/max, multiplies, in-lane shuffles/packs/unpacks, cross-lane permutes,
   `vinserti128`/`vextracti128`, immediate, register/memory-count, and variable per-lane shifts,
-  `vpmovmskb`, aligned and unaligned moves, broadcasts, and `vzeroupper`), BMI1, `bzhi`, `popcnt`,
+  `vpmovmskb`, aligned and unaligned moves, broadcasts, and `vzeroupper`), BMI1, `bzhi`, `shlx`, `popcnt`,
   and `tzcnt`/`lzcnt` exactly at 128 and 256 bits. Unmodeled VEX forms (`vpmaddubsw`, `bextr`,
-  `shlx`) stay `havoc` and are refused by the prover. Static PIE ELF64 templates `elf64-pie-avx2`
+  `pdep`, `pext`) stay `havoc` and are refused by the prover. Static PIE ELF64 templates `elf64-pie-avx2`
   and `elf64-pie-avx2-cet` carry the `x86-64-v3` `GNU_PROPERTY_X86_ISA_1_NEEDED` note and a pinned
   CPUID/OSXSAVE/XGETBV startup gate.
 - `zerolang-avx512-v1`: adds 512-bit EVEX AVX-512 integer instructions (`zmm0`–`zmm31`) and
@@ -144,7 +147,7 @@ larger instruction sets and contract shapes while keeping the same fail-closed d
 - `zerolang-simd-v2`, `zerolang-sse4-v2`, `zerolang-avx2-v2`, `zerolang-avx512-v2`, and
   `zerolang-kernel-avx512-v2`: opt-in large-code profiles (`maxLeafBytes: 65536`,
   `maxFrameBytes: 4096`, `maxStackBytes: 4096`) that dominate both `zerolang-func-v3` (`bswap`,
-  `adc`/`sbb`, register-only `bt*`) and their frozen v1 counterparts without changing v1 digests.
+  `adc`/`sbb`, `rcl`/`rcr`, register-only `bt*`) and their frozen v1 counterparts without changing v1 digests.
   Kernel profiles (`zerolang-kernel-avx512-v1`/`v2`) deny `div`/`idiv` and legacy SSE FP forms,
   and admit callees under their AVX-512 superset only when the callee and its transitive callees
   are independently verified free of denied forms. All profiles enforce cumulative call-chain stack

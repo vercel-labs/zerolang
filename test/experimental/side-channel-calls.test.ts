@@ -138,8 +138,17 @@ test("exhaustiveness: every admitted x86-64 form in x64DecodedForms() has latenc
     if (pol === null || pol.verifyProfileMin === null) continue;
 
     // Frozen v1 models must cover every form admitted by pre-extension profiles;
-    // post-freeze profiles (`zerolang-func-v3`, `zerolang-sse4-v1`) are covered by `x86_64-doitm-v2`.
-    if (pol.verifyProfileMin !== "zerolang-func-v3" && pol.verifyProfileMin !== "zerolang-sse4-v1") {
+    // post-freeze profiles (`zerolang-func-v3`, `zerolang-sse4-v1`), opt-in `+feature`
+    // extensions (`+adx`, `+atomic` fences), and post-freeze v2-only additions (`pdep`,
+    // `pext`, `lfence`) are covered by `x86_64-doitm-v2` without mutating frozen v1 digests.
+    const isPostFreezeV2Only =
+      pol.verifyProfileMin === "zerolang-func-v3" ||
+      pol.verifyProfileMin === "zerolang-sse4-v1" ||
+      (pol.requiredProfileFeatures !== undefined && pol.requiredProfileFeatures.length > 0 && f.opName !== "pause" && f.opName !== "vpdpbusd") ||
+      f.opName === "pdep" ||
+      f.opName === "pext" ||
+      f.opName === "lfence";
+    if (!isPostFreezeV2Only) {
       if (lookupX64Latency(sample, "x86_64-doitm-v1") === null) {
         missingLatency.push(`${f.opClass}:${f.opName}:${f.countForm}`);
       }

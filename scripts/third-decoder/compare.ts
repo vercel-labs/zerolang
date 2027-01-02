@@ -83,6 +83,7 @@ function memoryOperand(access: MemAccess): OurOperand {
 export function ourOperands(insn: DecodedInsn): OurOperand[] {
   if (
     insn.opClass === "nop" ||
+    insn.opClass === "barrier" ||
     insn.opClass === "ret" ||
     insn.opClass === "flags" ||
     insn.opClass === "string" ||

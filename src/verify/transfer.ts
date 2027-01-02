@@ -2278,7 +2278,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   }
   const op = insn.opName;
 
-  if (op === "pause") {
+  if (op === "pause" || op === "lfence" || op === "sfence" || op === "mfence") {
     return null;
   }
 
@@ -2632,8 +2632,20 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   }
 
   if (op === "push") {
-    const reg = insn.readsRegs.length > 0 ? (insn.readsRegs[0] as string) : "";
-    const value = getReg(state, reg);
+    let value: RegVal;
+    if (insn.readsRegs.length > 0) {
+      value = getReg(state, insn.readsRegs[0] as string);
+    } else if (insn.immediate !== null) {
+      if (insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+        value = intVal(insn.immediate, insn.immediate, null, null, pow2AlignOfConst(insn.immediate) ?? undefined);
+      } else if (insn.immediate < 0 && insn.immediate >= SINT64_MIN) {
+        value = sintVal(64, insn.immediate, insn.immediate);
+      } else {
+        value = topVal();
+      }
+    } else {
+      value = topVal();
+    }
     const nextOffset = state.frame.rspOffset + 8;
     if (nextOffset > profile.maxFrameBytes) {
       return "frame-overflow";
