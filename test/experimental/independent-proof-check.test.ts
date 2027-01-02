@@ -586,6 +586,15 @@ test("live cvc5 quantified Alethe proof generation, binding, model check, timeou
     const carInvalid = makeShim("carcara-invalid", 'echo "error: unsupported rule" >&2; echo invalid; exit 1');
     const carSlow = makeShim("carcara-slow", "sleep 5; echo valid");
     const cvcNoModel = makeShim("cvc5-nomodel", "echo sat");
+    const cvcSatNonZero = makeShim(
+      "cvc5-sat-nonzero",
+      'printf "sat\\n((define-fun x () (_ BitVec 8) #b00000100))\\n"; exit 1',
+    );
+    const cvcUnsatNonZero = makeShim(
+      "cvc5-unsat-nonzero",
+      'printf "unsat\\n(\\n(assume a0 false)\\n(step t0 (cl) :rule false)\\n)\\n"; exit 1',
+    );
+    const pathCarcara = makeShim("carcara", 'echo valid');
 
     // 1. Live cvc5 quantified non-FP UFBV VC produces a 0-hole, 0-trust Alethe proof bound to the exact original VC.
     const quantUfbv = [
@@ -681,12 +690,52 @@ test("live cvc5 quantified Alethe proof generation, binding, model check, timeou
     assert.equal(satMissingModel.ok, false);
     assert.equal(satMissingModel.modelVerified, false);
 
-    // 5. Digest mismatch on carcaraSha256 and missing pins under requireTrusted MUST fail closed.
+    // Non-zero exit after printing a model (`sat`) or proof (`unsat`) MUST fail closed.
+    const satNonZeroRes = runCvc5CarcaraCheck(satVc, {
+      expectedStatus: "sat",
+      timeoutMs: 10_000,
+      cvc5Path: cvcSatNonZero.path,
+    });
+    assert.equal(satNonZeroRes.ok, false);
+    assert.equal(satNonZeroRes.cvc5Status, "error");
+    assert.equal(satNonZeroRes.modelVerified, false);
+
+    const unsatNonZeroRes = runCvc5CarcaraCheck("(set-logic QF_BV)\n(assert false)\n(check-sat)\n", {
+      timeoutMs: 10_000,
+      cvc5Path: cvcUnsatNonZero.path,
+      carcaraPath: carValid.path,
+    });
+    assert.equal(unsatNonZeroRes.ok, false);
+    assert.equal(unsatNonZeroRes.cvc5Status, "error");
+    assert.equal(unsatNonZeroRes.bindingVerified, false);
+
+    // 5. Digest mismatch on carcaraSha256 (with OR without carcaraPath) and missing pins under requireTrusted MUST fail closed.
     const badPin = resolveCarcaraExecutable({
       carcaraPath: carValid.path,
       carcaraSha256: "sha256:" + "0".repeat(64),
     });
     assert.equal(badPin.ok, false);
+
+    const prevPath = process.env["PATH"];
+    process.env["PATH"] = `${shimDir}:${prevPath ?? ""}`;
+    try {
+      const badPathPin = resolveCarcaraExecutable({
+        carcaraSha256: "sha256:" + "0".repeat(64),
+      });
+      assert.equal(badPathPin.ok, false, "carcaraSha256 without carcaraPath must verify PATH binary digest");
+
+      const okPathPin = resolveCarcaraExecutable({
+        carcaraSha256: pathCarcara.sha256,
+      });
+      assert.equal(okPathPin.ok, true, okPathPin.ok ? "" : okPathPin.message);
+      if (okPathPin.ok) {
+        assert.equal(okPathPin.path, pathCarcara.path);
+        assert.equal(okPathPin.sha256, pathCarcara.sha256);
+      }
+    } finally {
+      if (prevPath === undefined) delete process.env["PATH"];
+      else process.env["PATH"] = prevPath;
+    }
 
     const noPinTrusted = resolveCarcaraExecutable({ requireTrusted: true });
     assert.equal(noPinTrusted.ok, false);

@@ -1446,13 +1446,24 @@ export function resolveCarcaraExecutable(options: {
       continue;
     }
     const candidate = join(dir, fileName);
+    let isFile = false;
     try {
-      if (statSync(candidate).isFile()) {
-        return { ok: true, path: candidate, sha256: null };
-      }
+      isFile = statSync(candidate).isFile();
     } catch {
       continue;
     }
+    if (!isFile) continue;
+    if (expectedDigest !== null) {
+      const hashed = hashBinaryFileSha256(candidate);
+      if (hashed.ok === false) {
+        return { ok: false, message: hashed.message };
+      }
+      if (hashed.sha256 !== expectedDigest) {
+        return { ok: false, message: "carcara binary SHA-256 mismatch against expected pin" };
+      }
+      return { ok: true, path: candidate, sha256: hashed.sha256 };
+    }
+    return { ok: true, path: candidate, sha256: null };
   }
   return { ok: false, message: "carcara is not installed on PATH" };
 }
@@ -1688,6 +1699,35 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
       const firstLine = (nl >= 0 ? out.slice(0, nl) : out).trim();
       const isTimeout =
         stderr.includes("timeout") || stderr.includes("interrupted") || stderr.includes("rlimit") || cvc.signal !== null;
+      if (cvc.signal !== null || cvc.status !== 0) {
+        const st: Cvc5CarcaraResult["cvc5Status"] = isTimeout ? "timeout" : "error";
+        const errFirst = stderr.trim().split(/\r?\n/)[0] ?? "";
+        const errDetail =
+          cvc.signal !== null
+            ? `cvc5 terminated by signal ${cvc.signal}`
+            : errFirst.length > 0
+              ? errFirst
+              : `cvc5 exited with status ${String(cvc.status)}`;
+        return {
+          ok: false,
+          holeFree: false,
+          cvc5Status: st,
+          carcaraVerdict: "not_run",
+          solveMs,
+          checkMs: 0,
+          proofBytes: 0,
+          audit: null,
+          detail: errDetail,
+          fragment: classified.fragment,
+          vcSha256: classified.vcSha256,
+          problemSha256: modelProblemSha,
+          proofSha256: null,
+          bindingVerified: false,
+          modelVerified: false,
+          modelSmt2: null,
+          cvc5BinaryPath: cvc5Bin,
+        };
+      }
       if (firstLine !== "sat") {
         const st: Cvc5CarcaraResult["cvc5Status"] =
           firstLine === "unsat"
@@ -1900,6 +1940,35 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
         bindingVerified: false,
         ...(modelVerified !== undefined ? { modelVerified } : {}),
         ...(modelSmt2 !== undefined ? { modelSmt2 } : {}),
+        cvc5BinaryPath: cvc5Bin,
+      };
+    }
+
+    if (cvc.signal !== null || cvc.status !== 0) {
+      const isTimeout =
+        stderr.includes("timeout") || stderr.includes("interrupted") || stderr.includes("rlimit") || cvc.signal !== null;
+      const errFirst = stderr.trim().split(/\r?\n/)[0] ?? "";
+      const errDetail =
+        cvc.signal !== null
+          ? `cvc5 terminated by signal ${cvc.signal}`
+          : errFirst.length > 0
+            ? errFirst
+            : `cvc5 exited with status ${String(cvc.status)}`;
+      return {
+        ok: false,
+        holeFree: false,
+        cvc5Status: isTimeout ? "timeout" : "error",
+        carcaraVerdict: "not_run",
+        solveMs,
+        checkMs: 0,
+        proofBytes: 0,
+        audit: null,
+        detail: errDetail,
+        fragment: classified.fragment,
+        vcSha256: classified.vcSha256,
+        problemSha256,
+        proofSha256: null,
+        bindingVerified: false,
         cvc5BinaryPath: cvc5Bin,
       };
     }
