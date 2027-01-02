@@ -479,7 +479,7 @@
       },
       "bundle_digest": "sha256:3ba87de26a17f16c2f71a745b7ec18b873bb28b488dfc7f88ca7b44e2ba1ed97",
       "tests_digest": "sha256:419563b7281c299c7e9f39af265713482776c6ab60e674f92a7a2bf09c20ba32",
-      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src/disp/params): rc in {-1, 0}, npixels>1024 -> -1 + mem_unchanged_all, npixels==0 -> 0 + mem_unchanged_all, universal 1x1 zero-scale RGB8 displacement witness (dst[0..2]==src[0..2] over all 2^24 RGB triples and all disp bytes), and loop termination."
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint dst/src/disp/params): rc in {-1, 0}, npixels>1024 -> -1 + mem_unchanged_all, npixels==0 -> 0 + mem_unchanged_all, universal 1x1 zero-scale RGB8 displacement witness (dst[0..2]==src[0..2] over all 2^24 RGB triples with disp[0..1]==0), and loop termination."
     }
   }
 }
