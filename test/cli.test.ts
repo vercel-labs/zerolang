@@ -67,8 +67,24 @@ test("--help lists the commands that exist", () => {
   assert.match(result.stdout, /zero new/);
   assert.match(result.stdout, /zero create/);
   assert.match(result.stdout, /zero write/);
+  assert.match(result.stdout, /^Catalog:\n/m);
+  assert.match(result.stdout, /zero catalog search/);
+  assert.match(result.stdout, /zero catalog show/);
+  assert.match(result.stdout, /zero catalog place/);
   assert.match(result.stdout, /zero catalog validate/);
+  assert.match(result.stdout, /zero catalog verify/);
+  assert.match(result.stdout, /zero infer-contract/);
+  assert.match(result.stdout, /zero mcp\s+serve 11 read-only tools/);
   assert.match(result.stdout, /zero skills/);
+
+  const catalogHeading = result.stdout.indexOf("\nCatalog:\n");
+  const commandsHeading = result.stdout.indexOf("\nCommands:\n");
+  assert.ok(catalogHeading > 0, "Catalog: heading must appear in --help");
+  assert.ok(commandsHeading > catalogHeading, "Catalog: heading must appear above Commands:");
+  const catalogBlock = result.stdout.slice(catalogHeading, commandsHeading);
+  for (const sub of ["search", "show", "place", "validate", "verify"]) {
+    assert.ok(catalogBlock.includes(`zero catalog ${sub}`), `Catalog: block must list zero catalog ${sub}`);
+  }
 });
 
 test("--help --json lists the commands as JSON", () => {
