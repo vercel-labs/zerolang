@@ -28,6 +28,7 @@ import {
   latencyTableSha256,
   latencyTableWasm32Sha256,
   parseAndValidateSpec,
+  parseProofHints,
   transferTablesArm64Sha256,
   transferTablesSha256,
   transferTablesWasm32Sha256,
@@ -1908,4 +1909,119 @@ test("security regression: Wasm direct-call and tail-call summaries prove callee
 
   const rTailDisj = verifySideChannelWasm32(mod, "tail_pair", pairDisjointSpec, null, "wasm32-ct-v1", tailFeatures, { calleeSummaries: [calleeSummary] });
   assert.equal(rTailDisj.ok, true, rTailDisj.ok ? "" : `${rTailDisj.code}: ${rTailDisj.message}`);
+});
+
+test("security regression: constant-address secret store to dynamic-span region taints target & aliasing fixed-span regions fail-closed", () => {
+  // Spec: `dyn_out` is a dynamic-span writable pointer bound to constant address `0x1000` via hints,
+  // `alias_buf` is a fixed-span 16B read-only pointer (NOT disjoint from `dyn_out`!),
+  // and `sec` is a secret value stored to `0x1000` (authorized by constant output `[0..4)` on `dyn_out`).
+  const specRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "dyn_out", kind: "ptr", elem: "u8", access: "readwrite", span_param: "len" },
+        { name: "len", kind: "int", sort: "u32" },
+        { name: "alias_buf", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+        { name: "sec", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      secrets: {
+        params: [{ name: "sec", scope: "value" }],
+        outputs: [{ ptr: "dyn_out", off_bytes: 0, len_bytes: 4, classification: "secret" }],
+        returns: [{ name: "r", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+  if (!specRes.ok) return;
+
+  const hintsRes = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "wasm32",
+      reg_bindings: {
+        dyn_out: "0x1000",
+        len: "local0",
+        alias_buf: "local1",
+        sec: "local2",
+      },
+      ret_bindings: { r: "ret0" },
+      invariants: [],
+    }),
+    specRes.spec,
+  );
+  assert.equal(hintsRes.ok, true, hintsRes.ok ? "" : hintsRes.message);
+  if (!hintsRes.ok) return;
+
+  // Negative 1: Store secret `local2` to `0x1000` (dyn_out), wipe `local2`, then read `alias_buf[0..4)`
+  // (in-span!) and return it on public `ret0` -> MUST fail closed with `ct-secret-return-leak`!
+  // `i32.const 0x1000` = `41 80 20` (SLEB128 for 4096 = 0x1000: 0x80, 0x20)
+  const leakViaAliasMod = buildMultiFuncWasm({
+    types: [{ params: [0x7f, 0x7f, 0x7f], results: [0x7f] }],
+    funcTypes: [0],
+    exports: [{ name: "f", funcIdx: 0 }],
+    bodies: [{
+      insns: [
+        0x41, 0x80, 0x20, 0x20, 0x02, 0x36, 0x02, 0x00, // i32.store(0x1000, sec)
+        0x41, 0x00, 0x21, 0x02,                         // local2 = 0 (erase sec)
+        0x20, 0x01, 0x28, 0x02, 0x00,                   // return i32.load(alias_buf + 0)
+      ],
+    }],
+  });
+  const rLeak = verifySideChannelWasm32(leakViaAliasMod, "f", specRes.spec, hintsRes.hints, "wasm32-ct-v1");
+  assert.equal(rLeak.ok, false, "in-span load through aliasing fixed-span param after const-addr store to dynamic-span region must fail closed");
+  if (!rLeak.ok) assert.equal(rLeak.code, "ct-secret-return-leak");
+
+  // Negative 2: Store secret `local2` to `0x1000` (dyn_out), wipe `local2`, return public `0`:
+  // `dyn_out` is dynamic-span with only `[0..4)` in `outputs` (not full `[0..len)`), so `dyn_out` MUST be tainted
+  // and fail closed at return-site erasure (`ct-secret-mem-not-erased`)!
+  const uncoveredDynMod = buildMultiFuncWasm({
+    types: [{ params: [0x7f, 0x7f, 0x7f], results: [0x7f] }],
+    funcTypes: [0],
+    exports: [{ name: "f", funcIdx: 0 }],
+    bodies: [{
+      insns: [
+        0x41, 0x80, 0x20, 0x20, 0x02, 0x36, 0x02, 0x00,
+        0x41, 0x00, 0x21, 0x02,
+        0x41, 0x00,
+      ],
+    }],
+  });
+  const rUncov = verifySideChannelWasm32(uncoveredDynMod, "f", specRes.spec, hintsRes.hints, "wasm32-ct-v1");
+  assert.equal(rUncov.ok, false, "const-addr secret store to dynamic-span region must taint dyn_out");
+  if (!rUncov.ok) assert.equal(rUncov.code, "ct-secret-mem-not-erased");
+
+  // Positive control: when `dyn_out` is declared disjoint from `alias_buf` AND `outputs` covers `[0..len)`,
+  // wait: constant `[0..4)` store with `fixed_span: 4` on `out` and disjoint `alias_buf` passes cleanly!
+  const disjointFixedSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "dyn_out", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 4 },
+        { name: "len", kind: "int", sort: "u32" },
+        { name: "alias_buf", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+        { name: "sec", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      secrets: {
+        params: [{ name: "sec", scope: "value" }],
+        outputs: [{ ptr: "dyn_out", off_bytes: 0, len_bytes: 4, classification: "secret" }],
+        returns: [{ name: "r", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    null,
+  );
+  assert.equal(disjointFixedSpec.ok, true);
+  if (disjointFixedSpec.ok) {
+    const cleanSpec = { ...disjointFixedSpec.spec, disjointPairs: [["dyn_out", "alias_buf"] as [string, string]] };
+    const rOk = verifySideChannelWasm32(leakViaAliasMod, "f", cleanSpec, hintsRes.hints, "wasm32-ct-v1");
+    assert.equal(rOk.ok, true, rOk.ok ? "" : `${rOk.code}: ${rOk.message}`);
+  }
 });

@@ -1189,6 +1189,10 @@ function writeWasmSecretRegionStore(
     )
   ) {
     st.unauthorizedSecretWrite = 1;
+    for (let j = 0; j < regionsMeta.length; j++) {
+      st.regions[j] = 1;
+      st.regionMaps[j] = UNIFORM_REGION_TAINT;
+    }
   } else {
     const resolved = resolveWasmAddrRegion(
       provKind,
@@ -1208,6 +1212,34 @@ function writeWasmSecretRegionStore(
           st.regions[j] = 1;
           st.regionMaps[j] = UNIFORM_REGION_TAINT;
         }
+      }
+    } else {
+      // Unresolved authorized store (e.g., constant-address write to a dynamic-span region or
+      // ambiguous fixed bases): fail closed by tainting every region so no in-span load through
+      // any parameter can observe stale Public state.
+      const eff = computeExactWasmEff(provOffLo, provOffHi, memOffsetLo, memOffsetHi, width, isMemory64);
+      let matchedAny = false;
+      if (eff !== null) {
+        for (let rIdx = 0; rIdx < regionsMeta.length; rIdx++) {
+          const rm = regionsMeta[rIdx] as WasmRegionMeta;
+          if (
+            (provKind === PROV_PARAM_PTR && rm.paramIdx === provParam) ||
+            (provKind === PROV_CONST_ADDR &&
+              rm.fixedBase >= 0 &&
+              eff >= rm.fixedBase &&
+              (rm.fixedSpan === null || eff - rm.fixedBase + width <= rm.fixedSpan))
+          ) {
+            matchedAny = true;
+            break;
+          }
+        }
+      }
+      for (let j = 0; j < regionsMeta.length; j++) {
+        st.regions[j] = 1;
+        st.regionMaps[j] = UNIFORM_REGION_TAINT;
+      }
+      if (!matchedAny) {
+        st.unauthorizedSecretWrite = 1;
       }
     }
   }
