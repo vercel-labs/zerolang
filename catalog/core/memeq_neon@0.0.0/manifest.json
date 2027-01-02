@@ -170,11 +170,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:ba063e0fba7b5c6f30199222f66e520ee2c1a166960a010ba2f827ad1ab039e6",
+        "arm64/proof.json": "sha256:e20ab409666a61690fc30deca90d8ab6e91468075085cf96a42799834d029eed",
+        "arm64/spec.json": "sha256:ba044453dac4da976d64fa30463ac18ac355fbcb7c451e8bb1086f606d8e9069",
         "intent.md": "sha256:a01b9a8d22eafc1f165dad1e0ead66ff42f666def6963b66d918432e47531486",
         "tests/public.json": "sha256:6cbdcdfddce830aec6ec4364db3e5f30f85527463e8c2ddfaf4b128b08f18103"
       },
-      "bundle_digest": "sha256:54895096ef06fbe4da21e2ad7b319342e2f3dfc8f0aad05e25cdb3b625ed2282",
-      "tests_digest": "sha256:175ffe59fa347cce6aa8b7bd60ba988f90f9fa5b582bf6b4ef39eacefe0cb4f7"
+      "bundle_digest": "sha256:55addce91c8e8dd06e1fa7456e261291f6b6f82319225a359cdebc389fc68c2c",
+      "tests_digest": "sha256:175ffe59fa347cce6aa8b7bd60ba988f90f9fa5b582bf6b4ef39eacefe0cb4f7",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, arm64 NEON): mem_unchanged_all, equal in {0, 1}, len==0 -> 1, bit-exact 16-byte NEON eor+umaxv equality & mismatch witnesses, universal 1-byte scalar equality & mismatch, and 2-loop termination."
     }
   }
 }

@@ -49,7 +49,7 @@
 #define ZL_MAX_SLOTS         51
 #define ZL_ALLOC_CAP         128
 #define ZL_ALLOC_BUDGET      (64ULL * 1024ULL * 1024ULL)
-#define ZL_IO_MAX_BYTES      (1024ULL * 1024ULL)
+#define ZL_IO_MAX_BYTES      (16ULL * 1024ULL * 1024ULL)
 #define ZL_HANDLE_CAP        64
 #define ZL_HANDLE_MAX_GEN    0xffU
 #define ZL_INPUT_CAP         256U

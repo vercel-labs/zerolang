@@ -17,9 +17,16 @@ the second returns. The second line starts at offset two because the first instr
 two bytes.
 
 ```text title="Return zero"
-0000: 31 c0 ; xor eax, eax
-0002: c3    ; ret
+; === return zero ===
+0000: 31 c0
+0002: c3
 ```
+
+## Comment style
+
+Write intent section headers (such as `; === ... ===`) that explain what a block does. Do not write
+per-instruction assembly comments on instruction lines. Run `zero disassemble --file <path> --raw`
+(or `zero slice --with-disasm`) to read decoded instructions directly from the bytes.
 
 ## Strict parse rule
 
@@ -70,10 +77,14 @@ data or headers.
 
 ### Read-only annotations
 
-Three comment forms have meaning to diagnostic lenses. They supply no byte and no instruction, and
-the write path never reads them. The verifier decodes a branch's own bytes and compares the target
-with the name the comment gives, so a jump or call that lands one byte short of its label is refused
-as `branch-target-mismatch`:
+Three comment forms have meaning to diagnostic lenses and the source-target check. They supply no
+byte and no instruction. The verifier decodes each branch or call's own bytes and compares the
+target with the name the comment gives, so a jump or call that lands one byte short of its label
+is refused as `branch-target-mismatch` by `zero verify-leaf`, `zero create`, `zero new`,
+`zero write`, and `zero test --project --source`. When a call or cross-range tail call names a hex
+offset inside a placed catalog range `[entry_va, entry_va + code_bytes)`, that offset is read
+strictly as a virtual address in the caller's address space and never as a leaf-relative offset, so
+it must equal `caller_va` plus the decoded target.
 
 | Annotation | Effect on `ByteSourceMap` |
 | --- | --- |

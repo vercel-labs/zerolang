@@ -39,8 +39,8 @@ const SELF_CHECKED_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<strin
       "code", "code-hex", "file", "elf", "symbol", "symbol-va", "abi", "signature",
       "caller-stack-bytes", "max-leaf-bytes", "u64-arg", "target", "profile", "stdin", "stdin-hex",
       "case", "cases", "source", "timeout-ms", "cpu-ms", "rss-bytes", "max-virtual-bytes",
-      "cgroup-root", "stdout-cap", "break-offset", "watch-addr", "unverified",
-      "allow-no-namespaces", "allow-advisory-rss", "timings", "compact", "no-compact",
+      "cgroup-root", "stdout-cap", "break-offset", "watch-addr", "peek", "stack-words", "stack-bytes",
+      "unverified", "allow-no-namespaces", "allow-advisory-rss", "timings", "compact", "no-compact",
     ],
   ],
   [
@@ -50,6 +50,7 @@ const SELF_CHECKED_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<strin
       "caller-stack-bytes", "max-leaf-bytes", "u64-arg", "target", "profile", "stdin", "stdin-hex",
       "source", "max-steps", "predict", "timeout-ms", "cpu-ms", "rss-bytes",
       "max-virtual-bytes", "cgroup-root", "stdout-cap", "break-offset", "watch-addr",
+      "peek", "stack-words", "stack-bytes",
       "unverified", "allow-no-namespaces", "allow-advisory-rss", "timings",
     ],
   ],

@@ -120,9 +120,11 @@
       "files": {
         "intent.md": "sha256:54371f14d78cba723c6692e4e805fa414d19dfa2ae5664b0575e2f771cf41ad3",
         "tests/public.json": "sha256:9aaf62d75d5f0b6800ca0ce5ef47b534bec026914e84cae264ebdb1e0e53bb75",
-        "x86_64/code.hex": "sha256:d8b475935845a56f0c9329b588a103910e7d32f35ff2c7a1f0fabc4d979097bb"
+        "x86_64/code.hex": "sha256:d8b475935845a56f0c9329b588a103910e7d32f35ff2c7a1f0fabc4d979097bb",
+        "x86_64/proof.json": "sha256:3c3539da9475484a24a05232e3ef85dcdf7c808ccbb6d605c1a6bb340a463ab2",
+        "x86_64/spec.json": "sha256:a6356381d24be79cb455bc6c202c1c90d29543b542e86a2d6699c608417d1635"
       },
-      "bundle_digest": "sha256:74de7a9e40f9f870bf9d2ec3069fb1f69cecd175c764d0dc4bba16d74373a2bb",
+      "bundle_digest": "sha256:5c2b1430a54bf0c35665c0d5b841c862ba8c51e71dfc610c81248a688feef179",
       "tests_digest": "sha256:f018240f0c03b8f94f15f9ee6649e8d342dc93278e30e4a4df0e4c269509c5b3"
     }
   }

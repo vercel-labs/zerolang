@@ -6,12 +6,12 @@
   "files": {
     "intent.md": "sha256:8b67982070dc3e3b29abe96a3d5c99bf01d6a721739b8ebf485cd1d8543280cb",
     "project.json": "sha256:2baa21c5df86b9ead3558fb9de1d27b0bd1083e1696f9bcf641661d00c701b5f",
-    "src/aarch64/fireworks.hex": "sha256:412f1b0962ff075a8538ffb3b29fa7c08243df657c721a0ac1641b36b31b92d6",
+    "src/aarch64/fireworks.hex": "sha256:504b7e5a52fef1a1d88561cbf8395cd9adddc118d831f92008590a2d8006a7c0",
     "src/wasm32/fireworks-threads.hex": "sha256:f15dbc2e49fd9a347c2aea647df471c32974619c54b7a208573b549dbed15da6",
     "src/wasm32/fireworks.hex": "sha256:5a7a3ae748d9de9eb5cb55bfca136407c09f94be0b3630b1499cbd8c5c0a02c4",
     "tests/fireworks.test.ts": "sha256:8a8e81f7440cf7af96698a61e68b2c965f3863d83ebfc1e1d0aad860ae167ad6",
     "tests/public.json": "sha256:be640f26884ad2467a22595388635ebd0f7e71b580e1a7808b1ea0efdfc7516f"
   },
-  "bundle_digest": "sha256:288b70fb79edc46bf47b7020b2ceadc863e9a241f2ce049fc97e0b37419b5868",
+  "bundle_digest": "sha256:775fd3949b97e0ed40f4f2aa0d3fe7472be9b4d5fd887de6cc0c3b74ec9ddb02",
   "tests_digest": "sha256:5be4c595953792fe6ee13017142d71cc9a70aeff34988818edd88dc452698d8a"
 }

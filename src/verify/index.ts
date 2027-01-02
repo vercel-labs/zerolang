@@ -43,7 +43,12 @@ import {
 import { profileScope, type ProfileScope } from "./isa-policy.ts";
 import type { HexLine, WordOrder } from "./parse-hex.ts";
 import { byteReversedWord, wordOrderMessage } from "./decode-arm64.ts";
-import { checkSourceTargets, readSourceTargets, type SourceTargets } from "./source-targets.ts";
+import {
+  checkSourceTargets,
+  readSourceTargets,
+  type SourceCallTargetRange,
+  type SourceTargets,
+} from "./source-targets.ts";
 import type { VerifyCacheCapability } from "./cache.ts";
 import {
   buildLeafCachePlan,
@@ -406,6 +411,7 @@ export function verifyLeafWithStates(
       callCtx === null ? null : callCtx.callerVa,
       arch,
       structure.tailCallOffsets ?? null,
+      sourceCallTargetRanges(callCtx),
     );
     if (claim !== null) {
       return {
@@ -440,6 +446,22 @@ export function verifyLeafWithStates(
     states: structure.states,
     tailCallOffsets: structure.tailCallOffsets,
   };
+}
+
+function sourceCallTargetRanges(callCtx: CallContext | null): SourceCallTargetRange[] | null {
+  if (callCtx === null || callCtx.targets.length === 0) {
+    return null;
+  }
+  const out: SourceCallTargetRange[] = [];
+  for (let i = 0; i < callCtx.targets.length; i++) {
+    const target = callCtx.targets[i]!;
+    out.push({
+      entryVa: target.entryVa,
+      codeBytes: target.contract.code_bytes,
+      allowedOffsets: target.allowedOffsets,
+    });
+  }
+  return out;
 }
 
 export function verifyLeaf(
@@ -574,6 +596,7 @@ export function verifyLeaf(
                 callCtx === null ? null : callCtx.callerVa,
                 arch,
                 tailSet,
+                sourceCallTargetRanges(callCtx),
               );
               if (claim !== null) {
                 return {
@@ -672,4 +695,4 @@ export {
   profileById,
 };
 export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
-export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceTargets };
+export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceCallTargetRange, SourceTargets };

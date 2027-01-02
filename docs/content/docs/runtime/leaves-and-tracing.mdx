@@ -97,6 +97,39 @@ A fifth slot, an offset outside the leaf's bytes, or a watch address a window wo
 refused with status `2` before any guest instruction runs, as `too-many-debug-slots`,
 `break-offset-outside-code`, or `watch-address-unaligned`.
 
+## Memory peeks and stack dumps
+
+`run-leaf` and `trace-leaf` accept the same read-only memory inspection and stack sizing flags as
+`trace-elf`:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--peek <addr:len>` | none | Read up to `len` bytes from virtual address `addr` (repeatable up to 16 specs, at most 256 bytes each) |
+| `--stack-words <n>` | <Num>0</Num> | Read up to `n` 64-bit words from `sp` (integer in `0..64`) |
+| `--stack-bytes <n>` | <Num>65536</Num> | Guest stack size in bytes (integer in `16384..67108864`, rounded up to a page boundary) |
+
+Peeks are read-only (`PTRACE_PEEKDATA` in `guest-exec`, `mem.peekByte` in the AArch64 emulator).
+They never modify guest memory and never trigger hardware watchpoints. Reading into an unmapped
+page or across a guard page stops at the last mapped byte and returns the bytes read so far (or an
+empty `bytesHex` string if `addr` is unmapped).
+
+- When a hardware breakpoint (`--break-offset`), watchpoint (`--watch-addr`), fault, trap, seccomp
+  stop, or step limit stops the leaf, `peeks` and `stackWords` capture live memory at that first
+  stop, reading `stackWords` upward from `sp`.
+- When the leaf returns cleanly without hitting a hardware slot, `peeks` reads the requested
+  addresses before teardown. If `sp` has returned to the top of the stack mapping, `stackWords`
+  reads the top `n` 64-bit words directly below `stackTop`.
+
+```json title="run-leaf report fields for one peek and two stack words"
+"peeks":[{"addr":"0x30010fe0","requested":8,"bytesHex":"8877665544332211"}],
+"stackWords":["0x1122334455667788","0x0"]
+```
+
+A `--peek` length past 256 bytes is refused with status `2` and error `peek-too-large`. More than
+16 `--peek` flags, a malformed spec, a `--stack-words` value outside `0..64`, a `--stack-bytes`
+value outside `16384..67108864`, or combining `--peek` or `--stack-words` with `--compact` or
+`--case`/`--cases` is refused with status `2` before any guest starts.
+
 ## Lab escape flags
 
 - `--unverified` runs bytes rejected by `verifyLeaf` for crash-triage or negative testing. The

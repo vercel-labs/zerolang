@@ -76,6 +76,16 @@ type RawClaim = {
   targetText: string;
 };
 
+/** One placed catalog or helper target range in the caller's address space. */
+export type SourceCallTargetRange = {
+  /** Start virtual address of the placed range. */
+  readonly entryVa: number;
+  /** Length in bytes of the placed range (`contract.code_bytes`). */
+  readonly codeBytes: number;
+  /** Allowed entry offsets from `entryVa`. */
+  readonly allowedOffsets: readonly number[];
+};
+
 /** The offset notation the byte ruler uses: at least four lowercase hex digits. */
 function at(offset: number): string {
   return offset < 0
@@ -83,20 +93,52 @@ function at(offset: number): string {
     : offset.toString(16).padStart(4, "0");
 }
 
+function offsetInCallTarget(
+  offset: number,
+  callTargets: readonly SourceCallTargetRange[] | null,
+): boolean {
+  if (callTargets === null) {
+    return false;
+  }
+  for (let i = 0; i < callTargets.length; i++) {
+    const target = callTargets[i]!;
+    if (offset >= target.entryVa && offset < target.entryVa + target.codeBytes) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The targets one decoded instruction can be said to reach: the offset it lands on inside
  * the leaf (or in the source's ruler coordinate frame for offset claims), and, for a call
  * or tail call checked against a call context, the address of that offset in the caller's
  * own space.
+ *
+ * When a call or tail call names a hex offset that lies inside a placed catalog range
+ * `[entryVa, entryVa + codeBytes)`, that hex offset is read strictly as a virtual address
+ * in the caller's address space and never as a leaf-relative offset, so an offset naming
+ * another placed range cannot match a coincidental displacement.
  */
 function reaches(
   insn: DecodedInsn,
   claim: SourceClaim,
   callerVa: number | null,
   tailCallOffsets: ReadonlySet<number> | null,
+  callTargets: readonly SourceCallTargetRange[] | null = null,
 ): boolean {
   if (insn.branchTarget === null) {
     return false;
+  }
+  const isTailCall = claim.kind === "jmp" && tailCallOffsets !== null && tailCallOffsets.has(insn.offset);
+  const isCrossRangeCall = claim.kind === "call" || isTailCall;
+  if (
+    isCrossRangeCall &&
+    claim.targetKind === "offset" &&
+    callerVa !== null &&
+    offsetInCallTarget(claim.targetOffset, callTargets)
+  ) {
+    return callerVa + insn.branchTarget === claim.targetOffset;
   }
   const rulerOrigin = claim.rulerOrigin ?? 0;
   if (claim.targetKind === "offset" && rulerOrigin !== 0) {
@@ -106,8 +148,7 @@ function reaches(
   } else if (insn.branchTarget === claim.targetOffset) {
     return true;
   }
-  const isTailCall = claim.kind === "jmp" && tailCallOffsets !== null && tailCallOffsets.has(insn.offset);
-  if ((claim.kind !== "call" && !isTailCall) || callerVa === null) {
+  if (!isCrossRangeCall || callerVa === null) {
     return false;
   }
   return callerVa + insn.branchTarget === claim.targetOffset;
@@ -409,6 +450,7 @@ export function checkSourceTargets(
   callerVa: number | null = null,
   arch: ArchDescriptor = DEFAULT_ARCH,
   tailCallOffsets: ReadonlySet<number> | null = null,
+  callTargets: readonly SourceCallTargetRange[] | null = null,
 ): SourceProblem | null {
   if (claims.length === 0) {
     return null;
@@ -460,7 +502,7 @@ export function checkSourceTargets(
       );
     }
 
-    if (reaches(insn, claim, callerVa, tailCallOffsets) === false) {
+    if (reaches(insn, claim, callerVa, tailCallOffsets, callTargets) === false) {
       const actual = insn.branchTarget;
       const isTailCall =
         claim.kind === "jmp" && tailCallOffsets !== null && tailCallOffsets.has(insn.offset);

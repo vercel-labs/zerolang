@@ -15,10 +15,11 @@ type ImgSpec = {
   expectedBytes: number;
   expectedStack: number;
   hasRodata: boolean;
+  hasSpec?: boolean;
 };
 
 const PR10_ROUTINES: readonly ImgSpec[] = [
-  { id: "img/tonemap_aces", dir: "catalog/img/tonemap_aces@0.0.0/x86_64", expectedBytes: 51, expectedStack: 0, hasRodata: true },
+  { id: "img/tonemap_aces", dir: "catalog/img/tonemap_aces@0.0.0/x86_64", expectedBytes: 51, expectedStack: 0, hasRodata: true , hasSpec: true },
   { id: "img/tonemap_agx", dir: "catalog/img/tonemap_agx@0.0.0/x86_64", expectedBytes: 468, expectedStack: 0, hasRodata: true },
   { id: "img/linear_to_srgb", dir: "catalog/img/linear_to_srgb@0.0.0/x86_64", expectedBytes: 261, expectedStack: 0, hasRodata: true },
   { id: "img/aa_resolve", dir: "catalog/img/aa_resolve@0.0.0/x86_64", expectedBytes: 203, expectedStack: 48, hasRodata: false },
@@ -33,7 +34,7 @@ test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", (
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, spec.hasRodata ? 4 : 3, spec.id);
+    assert.equal(vRep.checkedFiles, 3 + (spec.hasRodata ? 1 : 0) + (spec.hasSpec ? 1 : 0), spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);

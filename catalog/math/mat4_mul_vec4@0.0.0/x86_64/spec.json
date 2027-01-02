@@ -1,0 +1,616 @@
+{
+  "schema": "zerolang-spec-v1",
+  "fp_env": {
+    "register": "MXCSR",
+    "rounding_mode": "RNE",
+    "flush_to_zero": false,
+    "denormals_are_zero": false,
+    "exceptions_masked": true
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 0
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x000000003f800000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 8
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x0000000000000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 16
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x3f80000000000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 24
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x0000000000000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 32
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x0000000000000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 40
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x000000003f800000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 48
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x0000000000000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 56
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x3f80000000000000"
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "fp_eq",
+                    "a": {
+                      "op": "vec4f_lane",
+                      "x": {
+                        "op": "param",
+                        "name": "v"
+                      },
+                      "lane": 0
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "f32",
+                      "v": 1
+                    }
+                  },
+                  {
+                    "op": "fp_eq",
+                    "a": {
+                      "op": "vec4f_lane",
+                      "x": {
+                        "op": "param",
+                        "name": "v"
+                      },
+                      "lane": 1
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "f32",
+                      "v": 2
+                    }
+                  },
+                  {
+                    "op": "fp_eq",
+                    "a": {
+                      "op": "vec4f_lane",
+                      "x": {
+                        "op": "param",
+                        "name": "v"
+                      },
+                      "lane": 2
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "f32",
+                      "v": 3
+                    }
+                  },
+                  {
+                    "op": "fp_eq",
+                    "a": {
+                      "op": "vec4f_lane",
+                      "x": {
+                        "op": "param",
+                        "name": "v"
+                      },
+                      "lane": 3
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "f32",
+                      "v": 1
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "fp_eq",
+              "a": {
+                "op": "vec4f_lane",
+                "x": {
+                  "op": "result",
+                  "name": "out"
+                },
+                "lane": 0
+              },
+              "b": {
+                "op": "lit",
+                "sort": "f32",
+                "v": 1
+              }
+            },
+            {
+              "op": "fp_eq",
+              "a": {
+                "op": "vec4f_lane",
+                "x": {
+                  "op": "result",
+                  "name": "out"
+                },
+                "lane": 1
+              },
+              "b": {
+                "op": "lit",
+                "sort": "f32",
+                "v": 2
+              }
+            },
+            {
+              "op": "fp_eq",
+              "a": {
+                "op": "vec4f_lane",
+                "x": {
+                  "op": "result",
+                  "name": "out"
+                },
+                "lane": 2
+              },
+              "b": {
+                "op": "lit",
+                "sort": "f32",
+                "v": 3
+              }
+            },
+            {
+              "op": "fp_eq",
+              "a": {
+                "op": "vec4f_lane",
+                "x": {
+                  "op": "result",
+                  "name": "out"
+                },
+                "lane": 3
+              },
+              "b": {
+                "op": "lit",
+                "sort": "f32",
+                "v": 1
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "and",
+            "args": [
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 0
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x0000000040000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 8
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x0000000000000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 16
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x4040000000000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 24
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x0000000000000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 32
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x0000000000000000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 40
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x0000000040800000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 48
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x41a0000041200000"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "mat",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 56
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x3f80000041f00000"
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "fp_eq",
+                    "a": {
+                      "op": "vec4f_lane",
+                      "x": {
+                        "op": "param",
+                        "name": "v"
+                      },
+                      "lane": 0
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "f32",
+                      "v": 1
+                    }
+                  },
+                  {
+                    "op": "fp_eq",
+                    "a": {
+                      "op": "vec4f_lane",
+                      "x": {
+                        "op": "param",
+                        "name": "v"
+                      },
+                      "lane": 1
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "f32",
+                      "v": 2
+                    }
+                  },
+                  {
+                    "op": "fp_eq",
+                    "a": {
+                      "op": "vec4f_lane",
+                      "x": {
+                        "op": "param",
+                        "name": "v"
+                      },
+                      "lane": 2
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "f32",
+                      "v": 3
+                    }
+                  },
+                  {
+                    "op": "fp_eq",
+                    "a": {
+                      "op": "vec4f_lane",
+                      "x": {
+                        "op": "param",
+                        "name": "v"
+                      },
+                      "lane": 3
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "f32",
+                      "v": 1
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "fp_eq",
+              "a": {
+                "op": "vec4f_lane",
+                "x": {
+                  "op": "result",
+                  "name": "out"
+                },
+                "lane": 0
+              },
+              "b": {
+                "op": "lit",
+                "sort": "f32",
+                "v": 12
+              }
+            },
+            {
+              "op": "fp_eq",
+              "a": {
+                "op": "vec4f_lane",
+                "x": {
+                  "op": "result",
+                  "name": "out"
+                },
+                "lane": 1
+              },
+              "b": {
+                "op": "lit",
+                "sort": "f32",
+                "v": 26
+              }
+            },
+            {
+              "op": "fp_eq",
+              "a": {
+                "op": "vec4f_lane",
+                "x": {
+                  "op": "result",
+                  "name": "out"
+                },
+                "lane": 2
+              },
+              "b": {
+                "op": "lit",
+                "sort": "f32",
+                "v": 42
+              }
+            },
+            {
+              "op": "fp_eq",
+              "a": {
+                "op": "vec4f_lane",
+                "x": {
+                  "op": "result",
+                  "name": "out"
+                },
+                "lane": 3
+              },
+              "b": {
+                "op": "lit",
+                "sort": "f32",
+                "v": 1
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

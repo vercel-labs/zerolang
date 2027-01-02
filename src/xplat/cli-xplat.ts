@@ -3412,21 +3412,7 @@ export function runXplatAppRunCommand(args: readonly string[]): XplatCliOutcome 
     const ext = spec.os === "win32" ? ".exe" : "";
     const binPath = join(runDir, `app${ext}`);
     writeAtomicFile(binPath, launchImageBytes, true);
-    let executedImageSha256 = patched.imageSha256;
-    if (spec.os === "darwin") {
-      const sign = spawnSync("codesign", ["-s", "-", "--force", binPath], { encoding: "utf8", timeout: 10_000 });
-      if (sign.status !== 0) {
-        return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
-          ok: false,
-          target: spec.target,
-          mode: "native",
-          code: "codesign-failed",
-          message: `ad-hoc codesign failed for patched macOS app: ${(sign.stderr ?? "").trim()}`,
-        }));
-      }
-      // `codesign` mutates the Mach-O binary in-place; report the exact executed binary digest.
-      executedImageSha256 = sha256Prefixed(new Uint8Array(readFileSync(binPath)));
-    }
+    const executedImageSha256 = patched.imageSha256;
     const stdinLatin1 = Buffer.from(stdinRes.bytes).toString("latin1");
     const childEnv: Record<string, string> =
       spec.os === "win32"

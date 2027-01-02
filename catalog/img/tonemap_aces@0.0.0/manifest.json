@@ -111,10 +111,12 @@
         "intent.md": "sha256:10d2e1a80a98574adf6cd5cc1dd2c2825d5130f980f6b0cd5acfd89e5785f5e2",
         "tests/public.json": "sha256:c9113f919d662c433ec552135efc7e92c99ef253cc07a87ef6f740b88445a129",
         "x86_64/code.hex": "sha256:57cb8b20d1f04c0bd6ce4b703967187232d584d0826bc8f2035992072d3fa4d9",
-        "x86_64/rodata.hex": "sha256:c141fa1690f00c7bf35765fba553294301d5f79f4a73303ecebff79e50a1c162"
+        "x86_64/rodata.hex": "sha256:c141fa1690f00c7bf35765fba553294301d5f79f4a73303ecebff79e50a1c162",
+        "x86_64/spec.json": "sha256:d0921425ceaf704ea01fc94a69b8d324611d6039046641d27686f0451d0ed25d"
       },
-      "bundle_digest": "sha256:c62a06221e1f3a9dff18f0c35f11282cc219894e2d67d17f26c934241ede251f",
-      "tests_digest": "sha256:467f84ea35ba042634f8b6a859055e03108415e06d02ea70ebca6c1a0670c1b7"
+      "bundle_digest": "sha256:db79cbfce37c2cd2317a1e336674094a5ccb9e87df6914ffc4fa6c7687331bc1",
+      "tests_digest": "sha256:467f84ea35ba042634f8b6a859055e03108415e06d02ea70ebca6c1a0670c1b7",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP MXCSR RNE, x86_64): mem_unchanged_all and IEEE-754 f32 4-lane ACES filmic tonemap witnesses via vec4f_lane (mid_hdr nonzero & black; 0 loops)."
     },
     "arm64": {
       "id": "img-arm64/tonemap_aces",
@@ -246,11 +248,13 @@
       },
       "files": {
         "arm64/code.hex": "sha256:ef60167080b3114a8725371dc30b44e9081908f7400f97ab151cdcf20233b051",
+        "arm64/spec.json": "sha256:0414f24b24070a727f9ba96bb31eaa04ceaf4e8497ad629c5b055196a5dca6e9",
         "intent.md": "sha256:10d2e1a80a98574adf6cd5cc1dd2c2825d5130f980f6b0cd5acfd89e5785f5e2",
         "tests/public.json": "sha256:c9113f919d662c433ec552135efc7e92c99ef253cc07a87ef6f740b88445a129"
       },
-      "bundle_digest": "sha256:2ff8df55dfde1b5ff898003f0d1899af72b36c7b89f57b27fa1cfd9c4872c7d4",
-      "tests_digest": "sha256:467f84ea35ba042634f8b6a859055e03108415e06d02ea70ebca6c1a0670c1b7"
+      "bundle_digest": "sha256:26298542198fafcc5fdec0e43ffa13a596fdd0b89d263d5e00ac27e0d5955331",
+      "tests_digest": "sha256:467f84ea35ba042634f8b6a859055e03108415e06d02ea70ebca6c1a0670c1b7",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV+FP FPCR RNE, arm64): mem_unchanged_all and IEEE-754 f32 4-lane ACES filmic tonemap witnesses via vec4f_lane (mid_hdr nonzero & black; 0 loops)."
     },
     "wasm32": {
       "id": "img-wasm/tonemap_aces",
