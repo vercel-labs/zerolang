@@ -45,6 +45,7 @@ import {
   ptrOffAlign,
   ptrVal,
   regionLength,
+  regionLogicalId,
   regionWritable,
   regIndex,
   topVal,
@@ -1018,6 +1019,89 @@ function buildForeignAbiEntryState(
   };
 }
 
+/**
+ * Returns true ONLY when every non-stack write of `insn` is proven by `checkAccess` to target a
+ * declared, writable, non-null non-stack region strictly disjoint from the call stack (never
+ * `"stack"`, never nullable, never unknown, never out-of-bounds). Fails closed on any store that
+ * could possibly alias the stack frame.
+ */
+function isProvablyNonStackDisjointWrite(
+  insn: DecodedInsn,
+  state: FlowState,
+  profile: LeafProfile,
+  rodata: { base: number; end: number; bytes: number; align: number } | null,
+  arch: ArchDescriptor,
+  jumpTableCtx: JumpTableContext | null,
+  abiCtx: ForeignAbiVerifyContext | null,
+  contract: RoutineContract | null,
+): boolean {
+  let hasNonStackWrite = false;
+  for (let mi = 0; mi < insn.memAccess.length; mi++) {
+    const access = insn.memAccess[mi]!;
+    if (access.kind === "read") continue;
+    if (access.ripRelative || access.base === null) return false;
+    if (archNormalizeReg(arch, access.base) === arch.stackReg) continue;
+    hasNonStackWrite = true;
+
+    const rawBaseIdx = archGprIndex(arch, access.base);
+    let baseValue: RegVal = rawBaseIdx >= 0 ? (state.regs[rawBaseIdx] as RegVal) : topVal();
+    const indexIsWholeRegister =
+      access.index !== null && archNormalizeReg(arch, access.index) === access.index;
+    if (
+      !isPtr(baseValue) &&
+      access.scale === 1 &&
+      !access.indexSigned32 &&
+      access.index !== null &&
+      indexIsWholeRegister
+    ) {
+      const rawIdxIdx = archGprIndex(arch, access.index);
+      const rawIdxVal: RegVal = rawIdxIdx >= 0 ? (state.regs[rawIdxIdx] as RegVal) : topVal();
+      if (isPtr(rawIdxVal) && isInt(baseValue)) {
+        baseValue = rawIdxVal;
+      }
+    }
+    if (!isPtr(baseValue) || baseValue.nullable) {
+      return false;
+    }
+    const candidateBases = ptrBases(baseValue);
+    if (candidateBases.length === 0) return false;
+    for (let bi = 0; bi < candidateBases.length; bi++) {
+      const candidateBase = candidateBases[bi] as string;
+      const logicalBase = regionLogicalId(candidateBase);
+      if (
+        logicalBase !== "buf" &&
+        logicalBase !== "scratch" &&
+        logicalBase !== "arena" &&
+        logicalBase !== "framebuf"
+      ) {
+        return false;
+      }
+      if (!regionWritable(state, candidateBase)) {
+        return false;
+      }
+      // Also check contract parameter declarations: `contractEntryState` binds a multi-region
+      // parameter (such as `regions: ["scratch", "stack"]`) to its first writable region ID, so
+      // fail closed if any matching declared pointer parameter permits `"stack"`.
+      if (contract !== null) {
+        const hashIdx = candidateBase.indexOf("#");
+        const regSuffix = hashIdx >= 0 ? candidateBase.slice(hashIdx + 1) : null;
+        for (let pi = 0; pi < contract.abi.params.length; pi++) {
+          const p = contract.abi.params[pi]!;
+          if (p.kind !== "ptr" && p.kind !== "struct_ptr") continue;
+          if ((p.regions as readonly string[]).indexOf("stack") < 0) continue;
+          if (regSuffix !== null) {
+            if (p.reg === regSuffix) return false;
+          } else if ((p.regions as readonly string[]).indexOf(logicalBase) >= 0) {
+            return false;
+          }
+        }
+      }
+    }
+  }
+  if (!hasNonStackWrite) return false;
+  return checkAccess(insn, state, profile, rodata, arch, jumpTableCtx, abiCtx) === null;
+}
+
 export function structureStates(
   insns: readonly DecodedInsn[],
   byteLength: number,
@@ -1306,6 +1390,16 @@ export function structureStates(
     const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
     if (cycleIds.size > 0) {
       recursiveTargetIds = cycleIds;
+      const recRodata = jumpTableCtx !== null ? null : rodataSegment(contract, byteLength);
+      const provablyDisjointNonStackWrites = new Set<number>();
+      for (let i = 0; i < insns.length; i++) {
+        const insn = insns[i] as DecodedInsn;
+        if (insn.memAccess.length === 0 || insn.opName === "lea") continue;
+        const st = states[i] as FlowState;
+        if (isProvablyNonStackDisjointWrite(insn, st, profile, recRodata, arch, jumpTableCtx, abiCtx, contract)) {
+          provablyDisjointNonStackWrites.add(insn.offset);
+        }
+      }
       const recCheck = verifyBoundedRecursion(
         insns,
         cfg,
@@ -1317,6 +1411,9 @@ export function structureStates(
         profile,
         arch,
         callCtx.callerVa,
+        provablyDisjointNonStackWrites,
+        callCtx.callerRangeId,
+        callCtx.targets,
       );
       if (recCheck.ok === false) {
         return recCheck.violation;

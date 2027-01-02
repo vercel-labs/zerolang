@@ -40,3 +40,4 @@ zero infer-contract --elf path/to/binary --symbol <name> [--symbol-va <va>] [--p
 
 - `zero symbols` lists `STT_FUNC` and `STT_GNU_IFUNC` symbols in a `linux-x86_64` or `linux-aarch64` ELF64 binary and audits `PT_LOAD` / `PT_DYNAMIC`.
 - `--elf --symbol` extracts one relocation-free function symbol and attaches `elf_symbol` provenance (`verification_subject_digest`).
+- Bounded direct or mutual recursion on `linux-x86_64` and `linux-aarch64` is declared in `abi.recursion` with `{ measure_reg, max_depth }` or `{ measure_expr: { op: "sub", hi_reg, lo_reg }, max_depth }` (plus optional `frame_bytes` for asymmetric mutual recursion frames). Logarithmic halving (`shr`/`lsr` or binary-search midpoint) bounds nested calls logarithmically while counting the base activation in worst-case stack, and spilled measure slots survive stores proven by `bounds.ts` to target non-stack regions disjoint from the stack.
