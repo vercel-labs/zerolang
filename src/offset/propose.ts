@@ -24,6 +24,7 @@
  * and `previewLengthChanges` uses it alone, so a preview and a proposal for the same change
  * name the same fields and the same bytes.
  */
+import { archBranchCommentKind } from "../arch/branch-bytes.ts";
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import {
   crossCheckForArch,
@@ -35,8 +36,16 @@ import {
   type RelocFieldPlace,
 } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
+import { formatWordField } from "../fmt/format.ts";
 import { sliceHex, toHex } from "../verify/bytes.ts";
 import type { Disagreement } from "../verify/cross-check.ts";
+import { parseHexInput, splitComment } from "../verify/parse-hex.ts";
+import {
+  lineAtOffset,
+  wordOrderOfLine,
+  type ByteSourceMap,
+  type SourceLine,
+} from "../verify/source-map.ts";
 
 /** Rows of the hex diff. */
 const ROW_BYTES = 16;
@@ -572,4 +581,534 @@ function keptTarget(target: number | null, rule: ShiftRule): number | null {
   }
   const moved = targetShift(target, rule);
   return target + (moved === null ? 0 : moved);
+}
+
+/** Maximum comment alignment column for relocated source lines, matching `zero fmt`. */
+const MAX_SOURCE_COMMENT_COLUMN = 120;
+
+/** The ruler's notation: lowercase hex, at least four digits, growing as the offset does. */
+function formatRuler(offset: number): string {
+  return offset < 0
+    ? "-" + Math.abs(offset).toString(16).padStart(4, "0")
+    : offset.toString(16).padStart(4, "0");
+}
+
+/** The offset of the source's first byte, inferred from its first ruler (or 0 when none). */
+function rulerOrigin(map: ByteSourceMap): number {
+  for (let i = 0; i < map.lines.length; i++) {
+    const record = map.lines[i] as SourceLine;
+    if (record.rulerOffset !== null) {
+      return record.rulerOffset - record.startByte;
+    }
+  }
+  return 0;
+}
+
+function isLabelName(text: string): boolean {
+  return /^[A-Za-z_.$][A-Za-z0-9_.$]*$/.test(text);
+}
+
+function isX64BranchQualifier(token: string): boolean {
+  const lower = token.toLowerCase();
+  return lower === "short" || lower === "near" || lower === "far" || lower === "rel8" || lower === "rel32";
+}
+
+function isUpperHex(digits: string): boolean {
+  return /[A-F]/.test(digits) && !/[a-f]/.test(digits);
+}
+
+/** Parses a signed displacement token (`+5`, `-0x14`), or returns null. */
+function parseSignedDisp(token: string): number | null {
+  if (/^[+-]0[xX][0-9a-fA-F]+$/.test(token)) {
+    const digits = token.slice(3);
+    if (digits.length > 16) return null;
+    const value = parseInt(digits, 16);
+    if (!Number.isSafeInteger(value)) return null;
+    return token.charAt(0) === "-" ? -value : value;
+  }
+  if (/^[+-][0-9]+$/.test(token)) {
+    const value = parseInt(token.slice(1), 10);
+    if (!Number.isSafeInteger(value)) return null;
+    return token.charAt(0) === "-" ? -value : value;
+  }
+  return null;
+}
+
+/** Parses an unsigned hex offset token (`0x14`, `0018`, `100a`), or returns null. */
+function parseHexTarget(token: string): number | null {
+  let digits = "";
+  if (/^0[xX][0-9a-fA-F]+$/.test(token)) {
+    digits = token.slice(2);
+  } else if (/^[0-9][0-9a-fA-F]*$/.test(token)) {
+    digits = token;
+  } else {
+    return null;
+  }
+  if (digits.length === 0 || digits.length > 16) return null;
+  const value = parseInt(digits, 16);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/** Parses an unsigned magnitude token (`0x06`, `6`), or returns null. */
+function parseUnsignedMagnitude(token: string): number | null {
+  if (/^0[xX][0-9a-fA-F]+$/.test(token)) {
+    const digits = token.slice(2);
+    if (digits.length > 16) return null;
+    const value = parseInt(digits, 16);
+    return Number.isSafeInteger(value) ? value : null;
+  }
+  if (/^[0-9]+$/.test(token)) {
+    const value = parseInt(token, 10);
+    return Number.isSafeInteger(value) ? value : null;
+  }
+  return null;
+}
+
+/** Formats a non-negative integer in the same radix, prefix, width, and case as `template`. */
+function formatMagnitudeLike(value: number, template: string): string {
+  const abs = Math.abs(value);
+  if (template.startsWith("0x") || template.startsWith("0X")) {
+    const prefix = template.slice(0, 2);
+    const oldDigits = template.slice(2);
+    const raw = abs.toString(16);
+    const cased = isUpperHex(oldDigits) ? raw.toUpperCase() : raw;
+    return prefix + cased.padStart(oldDigits.length, "0");
+  }
+  return String(abs);
+}
+
+/** Formats a signed displacement in the same style as `template` (`+0x05`, `-20`, etc.). */
+function formatSignedDispLike(value: number, template: string): string {
+  const sign = value < 0 ? "-" : "+";
+  const body = template.startsWith("+") || template.startsWith("-") ? template.slice(1) : template;
+  return sign + formatMagnitudeLike(Math.abs(value), body);
+}
+
+/** Formats a hex target offset in the same style as `template` (`000a`, `0x14`, `1004`). */
+function formatHexTargetLike(value: number, template: string): string {
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (template.startsWith("0x") || template.startsWith("0X")) {
+    const prefix = template.slice(0, 2);
+    const oldDigits = template.slice(2);
+    const raw = abs.toString(16);
+    const cased = isUpperHex(oldDigits) ? raw.toUpperCase() : raw;
+    return sign + prefix + cased.padStart(oldDigits.length, "0");
+  }
+  const raw = abs.toString(16);
+  const cased = isUpperHex(template) ? raw.toUpperCase() : raw;
+  let padded = cased.padStart(template.length, "0");
+  // Unprefixed hex offsets in `lint-offsets` must begin with a decimal digit `0-9` so they
+  // cannot be read as labels.
+  if (sign === "" && /^[a-fA-F]/.test(padded)) {
+    padded = "0" + padded;
+  }
+  return sign + padded;
+}
+
+type TextEdit = { start: number; end: number; text: string };
+type TokenSpan = { start: number; end: number; text: string };
+
+function isSpace(ch: string): boolean {
+  return ch === " " || ch === "\t";
+}
+
+function isTokenStop(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "," || ch === "(" || ch === ")" || ch === ":" || ch === ";";
+}
+
+/** Reads the next token starting at or after `from`, stopping before delimiter punctuation. */
+function nextTokenSpan(text: string, from: number): TokenSpan | null {
+  let i = from;
+  while (i < text.length && isSpace(text.charAt(i))) {
+    i += 1;
+  }
+  if (i >= text.length) return null;
+  const start = i;
+  while (i < text.length && !isTokenStop(text.charAt(i))) {
+    i += 1;
+  }
+  if (i === start) return null;
+  return { start, end: i, text: text.slice(start, i) };
+}
+
+/** Finds the target operand token after `wantCommas` commas, or after `wantCommas` words as fallback. */
+function operandAfterCommas(text: string, from: number, wantCommas: number): TokenSpan | null {
+  let idx = from;
+  let commas = 0;
+  while (commas < wantCommas) {
+    const found = text.indexOf(",", idx);
+    if (found < 0) {
+      let cur = from;
+      for (let skip = 0; skip < wantCommas; skip++) {
+        const skipped = nextTokenSpan(text, cur);
+        if (skipped === null) return null;
+        cur = skipped.end;
+      }
+      return nextTokenSpan(text, cur);
+    }
+    idx = found + 1;
+    commas += 1;
+  }
+  return nextTokenSpan(text, idx);
+}
+
+/** Returns a replacement edit when `span.text` names `oldDisp` or `oldTarget`, else null. */
+function restateTargetToken(
+  span: TokenSpan,
+  oldDisp: number,
+  newDisp: number,
+  oldTarget: number,
+  newTarget: number,
+): TextEdit | null {
+  const disp = parseSignedDisp(span.text);
+  if (disp !== null) {
+    if (disp === oldDisp) {
+      return { start: span.start, end: span.end, text: formatSignedDispLike(newDisp, span.text) };
+    }
+    return null;
+  }
+  const target = parseHexTarget(span.text);
+  if (target !== null && target === oldTarget && newTarget !== oldTarget) {
+    return { start: span.start, end: span.end, text: formatHexTargetLike(newTarget, span.text) };
+  }
+  return null;
+}
+
+/** Finds an AT&T `%rip`-relative operand (`0x06(%rip)` or bare `(%rip)`) in linear time. */
+function findAttRipEdit(primary: string, oldDisp: number, newDisp: number): TextEdit | null {
+  const lower = primary.toLowerCase();
+  const pct = lower.indexOf("%rip");
+  if (pct < 0) return null;
+  let open = pct - 1;
+  while (open >= 0 && isSpace(primary.charAt(open))) open -= 1;
+  if (open < 0 || primary.charAt(open) !== "(") return null;
+  let close = pct + 4;
+  while (close < primary.length && isSpace(primary.charAt(close))) close += 1;
+  if (close >= primary.length || primary.charAt(close) !== ")") return null;
+  const suffix = primary.slice(open, close + 1);
+
+  let numEnd = open;
+  let numStart = numEnd;
+  while (numStart > 0 && /[0-9a-fA-FxX]/.test(primary.charAt(numStart - 1))) {
+    numStart -= 1;
+  }
+  if (numStart < numEnd) {
+    let signStart = numStart;
+    if (signStart > 0 && (primary.charAt(signStart - 1) === "+" || primary.charAt(signStart - 1) === "-")) {
+      signStart -= 1;
+    }
+    const sign = signStart < numStart ? primary.charAt(signStart) : "";
+    const numTok = primary.slice(numStart, numEnd);
+    const mag = parseUnsignedMagnitude(numTok);
+    if (mag !== null && (signStart === 0 || isTokenStop(primary.charAt(signStart - 1)))) {
+      const val = sign === "-" ? -mag : mag;
+      if (val === oldDisp) {
+        const newSign = newDisp < 0 ? "-" : (sign === "+" ? "+" : "");
+        const newNum = formatMagnitudeLike(Math.abs(newDisp), numTok);
+        return { start: signStart, end: close + 1, text: newSign + newNum + suffix };
+      }
+    }
+    return null;
+  }
+  if (oldDisp === 0 && newDisp !== 0 && (open === 0 || isTokenStop(primary.charAt(open - 1)))) {
+    const newDispText = (newDisp < 0 ? "-" : "") + "0x" + Math.abs(newDisp).toString(16).padStart(2, "0");
+    return { start: open, end: close + 1, text: newDispText + suffix };
+  }
+  return null;
+}
+
+/** Finds the target token inside an explicit `(-> <target>)` note in linear time. */
+function findArrowTargetSpan(primary: string): TokenSpan | null {
+  let searchFrom = 0;
+  while (searchFrom < primary.length) {
+    const arrowPos = primary.indexOf("->", searchFrom);
+    if (arrowPos < 0) return null;
+    let open = arrowPos - 1;
+    while (open >= 0 && isSpace(primary.charAt(open))) open -= 1;
+    if (open >= 0 && primary.charAt(open) === "(") {
+      let tokStart = arrowPos + 2;
+      while (tokStart < primary.length && isSpace(primary.charAt(tokStart))) tokStart += 1;
+      let tokEnd = tokStart;
+      while (tokEnd < primary.length && !isSpace(primary.charAt(tokEnd)) && primary.charAt(tokEnd) !== ")") {
+        tokEnd += 1;
+      }
+      if (tokEnd > tokStart) {
+        let close = tokEnd;
+        while (close < primary.length && isSpace(primary.charAt(close))) close += 1;
+        if (close < primary.length && primary.charAt(close) === ")") {
+          return { start: tokStart, end: tokEnd, text: primary.slice(tokStart, tokEnd) };
+        }
+      }
+    }
+    searchFrom = arrowPos + 2;
+  }
+  return null;
+}
+
+/**
+ * Restates the displacement or target offset in an author's comment for one relocated
+ * field, keeping the author's own label prefix, prose, sub-comment, spacing, and number
+ * notation intact. Comments that name a label or carry only prose stay unchanged.
+ */
+export function restateDisplacementComment(
+  rawAnnotation: string,
+  field: RelocatedField,
+  origin: number,
+  windowOffset: number,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): string {
+  if (rawAnnotation.length === 0) {
+    return rawAnnotation;
+  }
+
+  let prefix = "";
+  let body = rawAnnotation;
+  const colon = rawAnnotation.indexOf(":");
+  if (colon > 0) {
+    const head = rawAnnotation.slice(0, colon).trim();
+    if (head === "code" || head === "data" || isLabelName(head)) {
+      let bodyStart = colon + 1;
+      while (bodyStart < rawAnnotation.length && isSpace(rawAnnotation.charAt(bodyStart))) {
+        bodyStart += 1;
+      }
+      prefix = rawAnnotation.slice(0, bodyStart);
+      body = rawAnnotation.slice(bodyStart);
+    }
+  }
+  if (body.length === 0) {
+    return rawAnnotation;
+  }
+
+  const semi = body.indexOf(";");
+  const slash = body.indexOf("//");
+  let cut = body.length;
+  if (semi >= 0 && semi < cut) cut = semi;
+  if (slash >= 0 && slash < cut) cut = slash;
+  const primary = body.slice(0, cut);
+  const tail = body.slice(cut);
+
+  const oldDisp = field.old_disp;
+  const newDisp = field.new_disp;
+  const oldTarget = origin + windowOffset + field.target;
+  const newTarget = origin + windowOffset + field.target_after;
+  const edits: TextEdit[] = [];
+
+  if (field.kind === "rip-relative") {
+    const ripBracket = /(\[\s*rip)(\s*)([+-])(\s*)(0[xX][0-9a-fA-F]+|[0-9]+)(?=\s*\])/i.exec(primary);
+    if (ripBracket !== null) {
+      const sign = ripBracket[3] as string;
+      const numTok = ripBracket[5] as string;
+      const mag = parseUnsignedMagnitude(numTok);
+      if (mag !== null) {
+        const val = sign === "-" ? -mag : mag;
+        if (val === oldDisp) {
+          const newSign = newDisp < 0 ? "-" : "+";
+          const newNum = formatMagnitudeLike(Math.abs(newDisp), numTok);
+          const replaced = (ripBracket[1] as string) + (ripBracket[2] as string) + newSign + (ripBracket[4] as string) + newNum;
+          edits.push({ start: ripBracket.index, end: ripBracket.index + ripBracket[0].length, text: replaced });
+        }
+      }
+    } else {
+      const ripBare = /(\[\s*rip)(\s*\])/i.exec(primary);
+      if (ripBare !== null) {
+        if (oldDisp === 0 && newDisp !== 0) {
+          const signedHex = (newDisp < 0 ? "-" : "+") + "0x" + Math.abs(newDisp).toString(16).padStart(2, "0");
+          const replaced = (ripBare[1] as string) + signedHex + (ripBare[2] as string);
+          edits.push({ start: ripBare.index, end: ripBare.index + ripBare[0].length, text: replaced });
+        }
+      } else {
+        const attEdit = findAttRipEdit(primary, oldDisp, newDisp);
+        if (attEdit !== null) {
+          edits.push(attEdit);
+        }
+      }
+    }
+  } else if (field.kind === "pc-relative") {
+    const pcBracket = /(\[\s*pc\s*,\s*#?)([+-]?)(0[xX][0-9a-fA-F]+|[0-9]+)(?=\s*\])/i.exec(primary);
+    if (pcBracket !== null) {
+      const sign = pcBracket[2] as string;
+      const numTok = pcBracket[3] as string;
+      const mag = parseUnsignedMagnitude(numTok);
+      if (mag !== null) {
+        const val = sign === "-" ? -mag : mag;
+        if (val === oldDisp) {
+          const newSign = newDisp < 0 ? "-" : (sign === "+" ? "+" : "");
+          const newNum = formatMagnitudeLike(Math.abs(newDisp), numTok);
+          const replaced = (pcBracket[1] as string) + newSign + newNum;
+          edits.push({ start: pcBracket.index, end: pcBracket.index + pcBracket[0].length, text: replaced });
+        }
+      }
+    } else {
+      const pcBare = /(\[\s*pc)(\s*\])/i.exec(primary);
+      if (pcBare !== null) {
+        if (oldDisp === 0 && newDisp !== 0) {
+          const dispHex = (newDisp < 0 ? "-" : "") + "0x" + Math.abs(newDisp).toString(16).padStart(2, "0");
+          const replaced = (pcBare[1] as string) + ", #" + dispHex + (pcBare[2] as string);
+          edits.push({ start: pcBare.index, end: pcBare.index + pcBare[0].length, text: replaced });
+        }
+      } else {
+        const first = nextTokenSpan(primary, 0);
+        if (first !== null) {
+          const m = first.text.toLowerCase();
+          if (m === "adr" || m === "ldr" || m === "ldrsw" || m === "prfm") {
+            const op = operandAfterCommas(primary, first.end, 1);
+            if (op !== null) {
+              const rawOp = op.text.startsWith("#")
+                ? { start: op.start + 1, end: op.end, text: op.text.slice(1) }
+                : op;
+              const edit = restateTargetToken(rawOp, oldDisp, newDisp, oldTarget, newTarget);
+              if (edit !== null) {
+                edits.push(edit);
+              }
+            }
+          }
+        }
+      }
+    }
+  } else {
+    const first = nextTokenSpan(primary, 0);
+    if (first !== null && archBranchCommentKind(arch, first.text) !== "") {
+      const m = first.text.toLowerCase();
+      let targetSpan: TokenSpan | null = null;
+      if (arch.id === "linux-aarch64" && (m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz")) {
+        targetSpan = operandAfterCommas(primary, first.end, m === "tbz" || m === "tbnz" ? 2 : 1);
+      } else {
+        const second = nextTokenSpan(primary, first.end);
+        if (arch.id === "linux-x86_64" && second !== null && isX64BranchQualifier(second.text)) {
+          targetSpan = nextTokenSpan(primary, second.end);
+        } else {
+          targetSpan = second;
+        }
+      }
+      if (targetSpan !== null) {
+        const edit = restateTargetToken(targetSpan, oldDisp, newDisp, oldTarget, newTarget);
+        if (edit !== null) {
+          edits.push(edit);
+        }
+      }
+    }
+  }
+
+  const arrowSpan = findArrowTargetSpan(primary);
+  if (arrowSpan !== null) {
+    const edit = restateTargetToken(arrowSpan, oldDisp, newDisp, oldTarget, newTarget);
+    if (edit !== null) {
+      edits.push(edit);
+    }
+  }
+
+  if (edits.length === 0) {
+    return rawAnnotation;
+  }
+
+  edits.sort((a, b) => b.start - a.start);
+  let updated = primary;
+  let lastStart = primary.length + 1;
+  for (let i = 0; i < edits.length; i++) {
+    const edit = edits[i] as TextEdit;
+    if (edit.end <= lastStart) {
+      updated = updated.slice(0, edit.start) + edit.text + updated.slice(edit.end);
+      lastStart = edit.start;
+    }
+  }
+  return prefix + updated + tail;
+}
+
+/**
+ * Formats every relocated instruction of a `--file` proposal in canonical hex source-line
+ * form: updated ruler, full instruction bytes after relocation, and the author's own
+ * comment with the displacement or target offset restated.
+ */
+export function formatRelocatedSourceLines(
+  map: ByteSourceMap,
+  windowOffset: number,
+  proposal: OffsetProposal,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): string[] {
+  if (proposal.relocated.length === 0) {
+    return [];
+  }
+  const origin = rulerOrigin(map);
+  const byOffset = new Map<number, ProposedInstruction>();
+  for (let i = 0; i < proposal.instructions.length; i++) {
+    const insn = proposal.instructions[i] as ProposedInstruction;
+    byOffset.set(insn.offset, insn);
+  }
+
+  const grouped: { insnOffset: number; insnOffsetAfter: number; fields: RelocatedField[] }[] = [];
+  const groupIndex = new Map<number, number>();
+  for (let i = 0; i < proposal.relocated.length; i++) {
+    const field = proposal.relocated[i] as RelocatedField;
+    const existing = groupIndex.get(field.insn_offset);
+    if (existing !== undefined) {
+      (grouped[existing] as { fields: RelocatedField[] }).fields.push(field);
+    } else {
+      groupIndex.set(field.insn_offset, grouped.length);
+      grouped.push({
+        insnOffset: field.insn_offset,
+        insnOffsetAfter: field.insn_offset_after,
+        fields: [field],
+      });
+    }
+  }
+
+  const rows: { prefix: string; comment: string }[] = [];
+  let widest = 0;
+  for (let i = 0; i < grouped.length; i++) {
+    const entry = grouped[i] as { insnOffset: number; insnOffsetAfter: number; fields: RelocatedField[] };
+    const proposedInsn = byOffset.get(entry.insnOffsetAfter);
+    if (proposedInsn === undefined) {
+      continue;
+    }
+    const absBefore = windowOffset + entry.insnOffset;
+    const absAfter = windowOffset + entry.insnOffsetAfter;
+    const sourceLine = lineAtOffset(map, absBefore);
+    const wordOrder = sourceLine !== null ? wordOrderOfLine(map, sourceLine.line) : map.wordOrder;
+    let byteField = proposedInsn.bytes_hex;
+    if (wordOrder !== "bytes") {
+      const parsedBytes = parseHexInput(proposedInsn.bytes_hex);
+      if (parsedBytes.ok) {
+        byteField = formatWordField(parsedBytes.bytes, wordOrder);
+      }
+    }
+
+    let comment = "";
+    if (sourceLine !== null && sourceLine.startByte === absBefore) {
+      const rawAnn = splitComment(sourceLine.rawText).comment;
+      if (rawAnn.length > 0) {
+        let restated = rawAnn;
+        for (let f = 0; f < entry.fields.length; f++) {
+          restated = restateDisplacementComment(
+            restated,
+            entry.fields[f] as RelocatedField,
+            origin,
+            windowOffset,
+            arch,
+          );
+        }
+        comment = restated;
+      }
+    }
+
+    const prefix = formatRuler(origin + absAfter) + ": " + byteField;
+    if (comment.length > 0 && prefix.length <= MAX_SOURCE_COMMENT_COLUMN && prefix.length > widest) {
+      widest = prefix.length;
+    }
+    rows.push({ prefix, comment });
+  }
+
+  const rawColumn = widest + 1;
+  const column = rawColumn > MAX_SOURCE_COMMENT_COLUMN ? MAX_SOURCE_COMMENT_COLUMN : rawColumn;
+  const out: string[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] as { prefix: string; comment: string };
+    if (row.comment.length === 0) {
+      out.push(row.prefix);
+    } else {
+      const pad = column > row.prefix.length ? column - row.prefix.length : 1;
+      out.push(row.prefix + " ".repeat(pad) + "; " + row.comment);
+    }
+  }
+  return out;
 }
