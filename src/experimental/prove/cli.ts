@@ -125,7 +125,8 @@ import {
   type Wasm64CtModelId,
   type WasmThreadsCtModelId,
 } from "./side-channel/index.ts";
-import { emitArm64CalleeSummaryEntailmentVcs, emitArm64ProofVcs } from "./smt-arm64.ts";
+import { emitArm64CalleeSummaryEntailmentVcs, emitArm64ProofVcs, resolveArm64Bindings } from "./smt-arm64.ts";
+import { isArm64FpMnemonic, isX64FpMnemonic } from "./smt-fp-native.ts";
 import { parseWasmOwnershipJson, type WasmOwnershipSpec } from "../../wasm/ownership.ts";
 import {
   isConditionalConcurrencyModel,
@@ -154,7 +155,7 @@ import {
   type WasmSymType,
   type WasmThreadsConcurrencyModel,
 } from "./smt-wasm32.ts";
-import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type CalleeExpectedInputBinding, type ProveCallerStackWindow } from "./smt-x64.ts";
+import { collectCalleeClobberRegs, decodeReachableX64, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, resolveX64Bindings, type CalleeExpectedInputBinding, type ProveCallerStackWindow } from "./smt-x64.ts";
 import {
   clampSolverRlimit,
   clampSolverTimeout,
@@ -186,6 +187,7 @@ import {
   trySealProofReceipt,
   type ProofAssumptionEntry,
   type ProofPathCoverage,
+  type ProofResolvedBindings,
   type ProofSubject,
   type SolverProvenance,
 } from "./attestation.ts";
@@ -709,6 +711,25 @@ function nativeCalleeIsPositionDependent(bytes: readonly number[], arch: CalleeT
   return false;
 }
 
+/**
+ * Returns true if `bytes` contains any native floating-point instruction (or fails to decode cleanly),
+ * so callers cannot compose an integer-spec callee whose implementation relies on MXCSR/FPCR rounding
+ * under a mismatched caller FP environment.
+ */
+function nativeCalleeUsesFpInsns(bytes: readonly number[], arch: CalleeTargetArch): boolean {
+  const dec = arch === "linux-aarch64" ? decodeArm64Leaf(bytes) : decodeReachableX64(bytes);
+  if (!dec.ok) return true;
+  for (let i = 0; i < dec.insns.length; i++) {
+    const ins = dec.insns[i]!;
+    if (arch === "linux-aarch64") {
+      if (isArm64FpMnemonic(ins.opName)) return true;
+    } else {
+      if (isX64FpMnemonic(ins.opName)) return true;
+    }
+  }
+  return false;
+}
+
 function exprReferencesX64Sp(expr: SpecExpr): boolean {
   switch (expr.op) {
     case "reg":
@@ -908,6 +929,20 @@ function proveOrAssumeWasmCallee(
     return {
       ok: false,
       result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: bindRes.code, message: `wasm callee function ${String(resolved.funcIndex)}: ${bindRes.message}` })),
+    };
+  }
+  if (bindRes.retExprs.size > 0) {
+    return {
+      ok: false,
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unverified-callee",
+          message: `wasm callee function ${String(resolved.funcIndex)} cannot use ret_exprs bindings; callee results must bind directly to return slots (ret0..retN)`,
+        }),
+      ),
     };
   }
   // Finding 4: callee result bindings must refer strictly to return slots (`ret0`..`retN`),
@@ -1246,21 +1281,24 @@ function proveVerifiedCallee(
   const effectiveNativeFpModel: "refuse" | "ieee" =
     nativeFpModel === "ieee" || specUsesFp(callerSpec) ? "ieee" : "refuse";
   const calleeHasFpSpec = specUsesFp(cParsedSpec.spec);
-  if (effectiveNativeFpModel === "refuse" && calleeHasFpSpec) {
-    return {
-      ok: false,
-      result: jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
-          ok: false,
-          verdict: "ERROR",
-          code: "prove-fp-refused",
-          message: `callee at ${String(target)} uses floating-point semantics, which is refused under --fp-model refuse`,
-        }),
-      ),
-    };
-  }
-  if (calleeHasFpSpec) {
+  const checkCalleeFpCompatibility = (
+    usesFp: boolean,
+  ): { ok: false; result: ExperimentalResult } | null => {
+    if (!usesFp) return null;
+    if (effectiveNativeFpModel === "refuse") {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-fp-refused",
+            message: `callee at ${String(target)} uses floating-point semantics, which is refused under --fp-model refuse`,
+          }),
+        ),
+      };
+    }
     const callerFpEnv = callerSpec.fpEnv ?? defaultFpEnvForTarget(calleeTargetArch);
     const calleeFpEnv = cParsedSpec.spec.fpEnv ?? defaultFpEnvForTarget(calleeTargetArch);
     if (
@@ -1282,11 +1320,19 @@ function proveVerifiedCallee(
         ),
       };
     }
-  }
+    return null;
+  };
+  const earlyFpErr = checkCalleeFpCompatibility(calleeHasFpSpec);
+  if (earlyFpErr !== null) return earlyFpErr;
 
   let cBytes: readonly number[];
+  let receiptHasFpEnvLedger = false;
   const nestedCallees: CalleeSummaryHint[] = [];
   const abi = calleeAbiForTarget(calleeTargetArch);
+  const expectedCalleeBindings: ProofResolvedBindings | null =
+    calleeTargetArch === "linux-aarch64"
+      ? resolveArm64Bindings(cParsedSpec.spec, cHints)
+      : resolveX64Bindings(cParsedSpec.spec, cHints);
 
   if (receiptPath !== null) {
     const expectedLowering = calleeTargetArch === "linux-aarch64" ? "arm64-v1" : "x64-ir-v1";
@@ -1299,6 +1345,7 @@ function proveVerifiedCallee(
       expectedLowering: receiptPolicy !== null ? receiptPolicy.expectedLowering : expectedLowering,
       expectedIrSchema: receiptPolicy !== null ? receiptPolicy.expectedIrSchema : expectedIrSchema,
       expectedAbiId: receiptPolicy !== null ? receiptPolicy.expectedAbiId : null,
+      expectedResolvedBindings: expectedCalleeBindings,
       expectedSpecSha256: cSpecSha256,
       expectedHintsSha256: cHintsSha256,
       expectedContractSha256: cContractSha256,
@@ -1355,6 +1402,11 @@ function proveVerifiedCallee(
       };
     }
     cBytes = vRes.liveBytes;
+    receiptHasFpEnvLedger = vRes.assumptionLedger.some((e) => e.category === "fp_env");
+    const rcptFpErr = checkCalleeFpCompatibility(
+      calleeHasFpSpec || receiptHasFpEnvLedger || nativeCalleeUsesFpInsns(cBytes, calleeTargetArch),
+    );
+    if (rcptFpErr !== null) return rcptFpErr;
     // Position-dependent callees (PC-relative data/address refs, indirect jumps, or external calls/branches)
     // depend on their exact enclosing image and virtual address/offset, not just `code_sha256`.
     if (nativeCalleeIsPositionDependent(cBytes, calleeTargetArch)) {
@@ -1391,6 +1443,10 @@ function proveVerifiedCallee(
       return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "hex-invalid", message: cParsedHex.error })) };
     }
     cBytes = cParsedHex.map.bytes;
+    const liveFpErr = checkCalleeFpCompatibility(
+      calleeHasFpSpec || nativeCalleeUsesFpInsns(cBytes, calleeTargetArch),
+    );
+    if (liveFpErr !== null) return liveFpErr;
 
     if (elfCtx !== null) {
       // ELF call targets are virtual addresses: translate [calleeVa, calleeVa + len) through
@@ -2883,6 +2939,8 @@ type PreparedProve =
       hasSecrets: boolean;
       hasPendingTier2: boolean;
       profileId: string;
+      nativeAbiId: string | null;
+      resolvedBindings: ProofResolvedBindings | null;
       codeBytes: number;
       insnCount: number;
       codeSha256: string;
@@ -4735,6 +4793,13 @@ function prepareProve(
     }
     hints = baseHints;
   }
+  const nativeAbiId: string | null = !isWasmTarget ? effectiveAbiId : null;
+  const resolvedNativeBindings: ProofResolvedBindings | null =
+    target === "linux-aarch64"
+      ? resolveArm64Bindings(parsedSpec.spec, hints)
+      : target === "linux-x86_64"
+        ? resolveX64Bindings(parsedSpec.spec, hints)
+        : null;
 
   const emitted =
     target === "wasm64-threads"
@@ -4952,6 +5017,8 @@ function prepareProve(
           target,
           proof_mode: proofMode,
           profile: effectiveProfileId,
+          ...(nativeAbiId !== null ? { abi: nativeAbiId } : {}),
+          ...(resolvedNativeBindings !== null ? { resolved_bindings: resolvedNativeBindings } : {}),
           code_bytes: routineBytes.length,
           insn_count: emitted.insnCount,
           code_sha256: emitted.codeSha256,
@@ -5232,6 +5299,8 @@ function prepareProve(
             code: cached.code,
             proof_mode: cached.proof_mode,
             profile: cached.profile,
+            ...(nativeAbiId !== null ? { abi: nativeAbiId } : {}),
+            ...(resolvedNativeBindings !== null ? { resolved_bindings: resolvedNativeBindings } : {}),
             code_bytes: routineBytes.length,
             insn_count: emitted.insnCount,
             code_sha256: emitted.codeSha256,
@@ -5320,6 +5389,8 @@ function prepareProve(
     hasSecrets,
     hasPendingTier2,
     profileId: effectiveProfileId,
+    nativeAbiId,
+    resolvedBindings: resolvedNativeBindings,
     codeBytes: routineBytes.length,
     insnCount: emitted.insnCount,
     codeSha256: emitted.codeSha256,
@@ -5495,6 +5566,8 @@ function formatProveBatch(
         target: prep.target,
         proof_mode: prep.proofMode,
         profile: prep.profileId,
+        abi: prep.nativeAbiId,
+        resolved_bindings: prep.resolvedBindings,
         code_sha256: prep.codeSha256,
         rodata_sha256: prep.rodataSha256,
         contract_sha256: prep.contractSha256,
@@ -5534,6 +5607,8 @@ function formatProveBatch(
       ...(resultHint !== null ? { hint: resultHint } : {}),
       proof_mode: prep.proofMode,
       profile: prep.profileId,
+      ...(prep.nativeAbiId !== null ? { abi: prep.nativeAbiId } : {}),
+      ...(prep.resolvedBindings !== null ? { resolved_bindings: prep.resolvedBindings } : {}),
       code_bytes: prep.codeBytes,
       insn_count: prep.insnCount,
       code_sha256: prep.codeSha256,

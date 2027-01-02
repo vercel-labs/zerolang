@@ -4905,6 +4905,40 @@ function buildBindings(
   return { ok: true, paramBindings, retBindings, retExprs };
 }
 
+/**
+ * Resolves the exact parameter and return register/stack bindings that `emitArm64ProofVcs`
+ * uses for `(spec, hints)` so native receipts can seal and verify them against ABI mismatches.
+ */
+export function resolveArm64Bindings(
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+): {
+  reg_bindings: { param: string; reg: string; minus_reg?: string }[];
+  ret_bindings: { result: string; loc: string; minus_param?: string }[];
+} | null {
+  const b = buildBindings(spec, hints);
+  if (!b.ok) return null;
+  const regBindings: { param: string; reg: string; minus_reg?: string }[] = [];
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    const pb = b.paramBindings.get(p.name);
+    if (pb === undefined) continue;
+    regBindings.push(
+      pb.minusReg !== null ? { param: p.name, reg: pb.reg, minus_reg: pb.minusReg } : { param: p.name, reg: pb.reg },
+    );
+  }
+  const retBindings: { result: string; loc: string; minus_param?: string }[] = [];
+  for (let i = 0; i < spec.returns.length; i++) {
+    const r = spec.returns[i] as SpecResult;
+    const rb = b.retBindings.get(r.name);
+    if (rb === undefined) continue;
+    retBindings.push(
+      rb.minusParam !== null ? { result: r.name, loc: rb.loc, minus_param: rb.minusParam } : { result: r.name, loc: rb.loc },
+    );
+  }
+  return { reg_bindings: regBindings, ret_bindings: retBindings };
+}
+
 function arm64StaticSuccs(
   off: number,
   insnMap: Map<number, DecodedInsn>,

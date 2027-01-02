@@ -203,6 +203,51 @@ export type ProofCrosscheckSeal = {
   readonly ineligible: number;
 };
 
+export type ProofResolvedParamBinding = {
+  readonly param: string;
+  readonly reg: string;
+  readonly minus_reg?: string;
+};
+
+export type ProofResolvedRetBinding = {
+  readonly result: string;
+  readonly loc: string;
+  readonly minus_param?: string;
+};
+
+export type ProofResolvedBindings = {
+  readonly reg_bindings: readonly ProofResolvedParamBinding[];
+  readonly ret_bindings: readonly ProofResolvedRetBinding[];
+};
+
+export function canonicalizeResolvedBindingsJson(rb: ProofResolvedBindings): string {
+  const regParts: string[] = [];
+  for (let i = 0; i < rb.reg_bindings.length; i++) {
+    const b = rb.reg_bindings[i] as ProofResolvedParamBinding;
+    regParts.push(
+      '{"param":' +
+        JSON.stringify(b.param) +
+        ',"reg":' +
+        JSON.stringify(b.reg) +
+        (b.minus_reg !== undefined ? ',"minus_reg":' + JSON.stringify(b.minus_reg) : "") +
+        "}",
+    );
+  }
+  const retParts: string[] = [];
+  for (let i = 0; i < rb.ret_bindings.length; i++) {
+    const b = rb.ret_bindings[i] as ProofResolvedRetBinding;
+    retParts.push(
+      '{"result":' +
+        JSON.stringify(b.result) +
+        ',"loc":' +
+        JSON.stringify(b.loc) +
+        (b.minus_param !== undefined ? ',"minus_param":' + JSON.stringify(b.minus_param) : "") +
+        "}",
+    );
+  }
+  return '{"reg_bindings":[' + regParts.join(",") + '],"ret_bindings":[' + retParts.join(",") + "]}";
+}
+
 export type ProofSealPayload = {
   schema: string;
   lowering: string;
@@ -212,6 +257,8 @@ export type ProofSealPayload = {
   target: string;
   proof_mode: string;
   profile: string;
+  abi?: string | null;
+  resolved_bindings?: ProofResolvedBindings | null;
   code_sha256: string;
   rodata_sha256: string | null;
   contract_sha256: string | null;
@@ -932,6 +979,15 @@ function canonicalSealInput(p: ProofSealPayload): string {
           String(cc.ineligible) +
           "}")
     : "";
+  const abiId = p.abi ?? null;
+  const resBindings = p.resolved_bindings ?? null;
+  const abiPart =
+    abiId !== null || resBindings !== null
+      ? ',"abi":' +
+        qn(abiId) +
+        ',"resolved_bindings":' +
+        (resBindings === null ? "null" : canonicalizeResolvedBindingsJson(resBindings))
+      : "";
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -971,6 +1027,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
     ledgerPart +
     provPart +
     crosscheckPart +
+    abiPart +
     "}"
   );
 }

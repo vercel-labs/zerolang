@@ -531,6 +531,8 @@ test("prove never issues a proof-like receipt without a solver and verify-receip
         target: String(base["target"]),
         proof_mode: String(base["proof_mode"]),
         profile: String(base["profile"]),
+        abi: (base["abi"] as string | null | undefined) ?? null,
+        resolved_bindings: (base["resolved_bindings"] as ProofSealPayload["resolved_bindings"]) ?? null,
         code_sha256: String(base["code_sha256"]),
         rodata_sha256: (base["rodata_sha256"] as string | null) ?? null,
         contract_sha256: (base["contract_sha256"] as string | null) ?? null,

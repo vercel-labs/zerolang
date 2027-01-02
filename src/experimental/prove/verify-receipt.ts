@@ -26,9 +26,11 @@ import {
 } from "../../verify/assurance-policy.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import {
+  canonicalizeResolvedBindingsJson,
   verifyProofReceiptSeal,
   type ProofAssumedCalleeSeal,
   type ProofAssumptionEntry,
+  type ProofResolvedBindings,
   type ProofSealPayload,
 } from "./attestation.ts";
 import { profileById } from "../../verify/index.ts";
@@ -52,6 +54,7 @@ import {
   parseAssumptionLedgerFromReceipt,
   parseAssumedCalleesFromReceipt,
   parseCrosscheckFromReceipt,
+  parseNativeAbiAndBindingsFromReceipt,
   parseSideChannelFromReceipt,
   parseSolverProvenanceFromReceipt,
   parseThreadsSealFromReceipt,
@@ -648,6 +651,10 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   if (!parsedCc.ok) {
     return fail("verify-receipt-invalid-crosscheck", parsedCc.message);
   }
+  const parsedAbi = parseNativeAbiAndBindingsFromReceipt(root);
+  if (!parsedAbi.ok) {
+    return fail("verify-receipt-invalid-abi", parsedAbi.message);
+  }
 
   const sealPayload: ProofSealPayload = {
     schema,
@@ -658,6 +665,8 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     target,
     proof_mode: proofMode,
     profile,
+    abi: parsedAbi.abi,
+    resolved_bindings: parsedAbi.resolvedBindings,
     code_sha256: codeSha,
     rodata_sha256: asString(objGet(root, "rodata_sha256")),
     contract_sha256: contractSha,
@@ -1070,6 +1079,7 @@ export type CalleeReceiptCompositionOptions = {
   expectedLowering: string;
   expectedIrSchema: string | null;
   expectedAbiId: string | null;
+  expectedResolvedBindings?: ProofResolvedBindings | null;
   expectedSpecSha256: string;
   expectedHintsSha256: string | null;
   expectedContractSha256: string | null;
@@ -1106,11 +1116,11 @@ export type CalleeReceiptCompositionResult =
 function isCompatibleNativeAbi(receiptAbi: string, expectedAbi: string, target: string): boolean {
   if (receiptAbi === expectedAbi) return true;
   if (target === "linux-x86_64") {
-    const isSysvFamily = (a: string): boolean => a === "sysv" || a === "zerolang-leaf-v1";
+    const isSysvFamily = (a: string): boolean => a === "sysv" || profileById(a) !== null;
     return isSysvFamily(receiptAbi) && isSysvFamily(expectedAbi);
   }
   if (target === "linux-aarch64") {
-    const isAapcsFamily = (a: string): boolean => a === "aapcs64" || a === "zerolang-leaf-v1";
+    const isAapcsFamily = (a: string): boolean => a === "aapcs64" || arm64ProfileById(a) !== null;
     return isAapcsFamily(receiptAbi) && isAapcsFamily(expectedAbi);
   }
   return false;
@@ -1345,8 +1355,12 @@ export function verifyCalleeReceiptForComposition(
   if (!parsedCc.ok) {
     return { ok: false, code: "prove-callee-receipt-invalid", message: parsedCc.message };
   }
+  const parsedAbi = parseNativeAbiAndBindingsFromReceipt(root);
+  if (!parsedAbi.ok) {
+    return { ok: false, code: "prove-callee-receipt-invalid", message: parsedAbi.message };
+  }
 
-  // Verify HMAC-SHA256 evaluator seal BEFORE trusting any field (including crosscheck / secondary_solver).
+  // Verify HMAC-SHA256 evaluator seal BEFORE trusting any field (including crosscheck, abi, and resolved_bindings).
   let evaluatorKey: string | null = null;
   if (opts.keyPath !== null) {
     const kRead = readBoundedRegularFile(opts.keyPath, "callee receipt key", 4096);
@@ -1376,6 +1390,8 @@ export function verifyCalleeReceiptForComposition(
     target,
     proof_mode: proofMode,
     profile,
+    abi: parsedAbi.abi,
+    resolved_bindings: parsedAbi.resolvedBindings,
     code_sha256: codeSha,
     rodata_sha256: rodataSha,
     contract_sha256: contractSha,
@@ -1406,6 +1422,42 @@ export function verifyCalleeReceiptForComposition(
       code: "prove-callee-receipt-bad-seal",
       message: "callee receipt HMAC-SHA256 seal verification failed (tampered receipt or wrong evaluator key)",
     };
+  }
+
+  // Enforce sealed native ABI and resolved argument/return bindings strictly after HMAC verification.
+  if (opts.expectedTarget === "linux-x86_64" || opts.expectedTarget === "linux-aarch64") {
+    if (parsedAbi.abi === null) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: "native callee receipt must bind an explicit sealed 'abi' field",
+      };
+    }
+    if (opts.expectedAbiId !== null && !isCompatibleNativeAbi(parsedAbi.abi, opts.expectedAbiId, opts.expectedTarget)) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: `callee receipt sealed ABI '${parsedAbi.abi}' is incompatible with caller ABI '${opts.expectedAbiId}'`,
+      };
+    }
+    if (parsedAbi.resolvedBindings === null) {
+      return {
+        ok: false,
+        code: "prove-callee-receipt-mismatch",
+        message: "native callee receipt must bind explicit sealed 'resolved_bindings'",
+      };
+    }
+    if (opts.expectedResolvedBindings !== undefined && opts.expectedResolvedBindings !== null) {
+      const actualCanon = canonicalizeResolvedBindingsJson(parsedAbi.resolvedBindings);
+      const expectedCanon = canonicalizeResolvedBindingsJson(opts.expectedResolvedBindings);
+      if (actualCanon !== expectedCanon) {
+        return {
+          ok: false,
+          code: "prove-callee-receipt-mismatch",
+          message: `callee receipt sealed resolved_bindings (${actualCanon}) do not match caller-expected bindings (${expectedCanon})`,
+        };
+      }
+    }
   }
 
   // Enforce crosscheck policy strictly from seal-authenticated fields.

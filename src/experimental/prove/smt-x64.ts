@@ -5237,6 +5237,38 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
   return { ok: true, paramBindings, paramDelta: hintParamMinus, retBindings, retDelta: hintRetMinus, retExprs };
 }
 
+/**
+ * Resolves the exact parameter and return register/stack bindings that `emitX64ProofVcs`
+ * uses for `(spec, hints)` so native receipts can seal and verify them against ABI mismatches.
+ */
+export function resolveX64Bindings(
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+): {
+  reg_bindings: { param: string; reg: string; minus_reg?: string }[];
+  ret_bindings: { result: string; loc: string; minus_param?: string }[];
+} | null {
+  const b = buildBindings(spec, hints);
+  if (!b.ok) return null;
+  const regBindings: { param: string; reg: string; minus_reg?: string }[] = [];
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    const reg = b.paramBindings.get(p.name);
+    if (reg === undefined) continue;
+    const minus = b.paramDelta.get(p.name);
+    regBindings.push(minus !== undefined ? { param: p.name, reg, minus_reg: minus } : { param: p.name, reg });
+  }
+  const retBindings: { result: string; loc: string; minus_param?: string }[] = [];
+  for (let i = 0; i < spec.returns.length; i++) {
+    const r = spec.returns[i] as SpecResult;
+    const loc = b.retBindings.get(r.name);
+    if (loc === undefined) continue;
+    const minus = b.retDelta.get(r.name);
+    retBindings.push(minus !== undefined ? { result: r.name, loc, minus_param: minus } : { result: r.name, loc });
+  }
+  return { reg_bindings: regBindings, ret_bindings: retBindings };
+}
+
 function x64StaticSuccs(
   off: number,
   liftedMap: Map<number, LiftedInsn>,

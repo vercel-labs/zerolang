@@ -2162,6 +2162,11 @@ test("Review regressions: Wasm callee FP lets/requires NaN decls, native FP roun
         target: "linux-x86_64",
         proof_mode: "full",
         profile: "zerolang-func-v2",
+        abi: "zerolang-leaf-v1",
+        resolved_bindings: {
+          reg_bindings: [],
+          ret_bindings: [{ result: "r", loc: "eax" }],
+        },
         code_sha256: codeSha,
         rodata_sha256: null,
         contract_sha256: null,
@@ -2291,6 +2296,240 @@ test("Review regressions: Wasm callee FP lets/requires NaN decls, native FP roun
     ]);
     assert.equal(exactRes.status, 0, exactRes.stdout + exactRes.stderr);
     assert.equal((JSON.parse(exactRes.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security Review 5d03f54 finding 1: integer-only spec callee with FP instructions must enforce FP-environment matching", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-sec-fpinsn-"));
+  try {
+    // Callee (9 bytes): cvtsi2ss xmm0, edi; cvttss2si eax, xmm0; ret  (f3 0f 2a c7 f3 0f 2c c0 c3)
+    // Spec is PURELY INTEGER (no float params/returns, no fp_env!), yet cvtsi2ss depends on MXCSR rounding:
+    // for x = 16777217 (2^24 + 1), RNE rounds to 16777216 while RTP rounds to 16777218!
+    const calleeHex = join(dir, "round-int.hex");
+    writeFileSync(calleeHex, "f3 0f 2a c7 f3 0f 2c c0 c3\n", "utf8");
+    const callerHex = join(dir, "round-caller.hex");
+    // call +1 (target=6); ret; followed by callee bytes at offset 6
+    writeFileSync(callerHex, "e8 01 00 00 00 c3 f3 0f 2a c7 f3 0f 2c c0 c3\n", "utf8");
+
+    const intOnlyCalleeSpec = join(dir, "round-int.spec.json");
+    writeFileSync(
+      intOnlyCalleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 16777217 } }],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 16777216 } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const makeCallerSpec = (rm: "RNE" | "RTP") =>
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        fp_env: {
+          register: "MXCSR",
+          rounding_mode: rm,
+          flush_to_zero: false,
+          denormals_are_zero: false,
+          exceptions_masked: true,
+        },
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "r", sort: "u32" }],
+        requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 16777217 } }],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 16777216 } }],
+      });
+    const rtpCallerSpec = join(dir, "caller-rtp.spec.json");
+    const rneCallerSpec = join(dir, "caller-rne.spec.json");
+    writeFileSync(rtpCallerSpec, makeCallerSpec("RTP"), "utf8");
+    writeFileSync(rneCallerSpec, makeCallerSpec("RNE"), "utf8");
+
+    // 1. Live composition: RTP caller composing integer-spec FP-insn callee (proved under default RNE) -> MUST FAIL CLOSED!
+    const badLive = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", callerHex,
+      "--offset", "0",
+      "--length", "6",
+      "--spec", rtpCallerSpec,
+      "--callee", `6:${calleeHex}:${intOnlyCalleeSpec}`,
+      "--fp-model", "ieee",
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(badLive.status, 1, "RTP caller must refuse integer-spec callee executing FP instructions under default RNE");
+    assert.equal((JSON.parse(badLive.stdout) as { code: string }).code, "prove-fp-env-mismatch");
+
+    // 2. Positive control: matching RNE caller composing the same integer-spec FP-insn callee -> PROVED!
+    const okLive = runZeroProve([
+      "--target", "linux-x86_64",
+      "--hex", callerHex,
+      "--offset", "0",
+      "--length", "6",
+      "--spec", rneCallerSpec,
+      "--callee", `6:${calleeHex}:${intOnlyCalleeSpec}`,
+      "--fp-model", "ieee",
+      "--smt-only",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(okLive.status, 0, okLive.stdout + okLive.stderr);
+    assert.equal((JSON.parse(okLive.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security Review 5d03f54 finding 2: Win64 native receipt cannot be reused as SysV proof and binds abi + resolved_bindings in seal", (t) => {
+  if (!HAS_Z3 && !REQUIRE_Z3) {
+    t.skip("z3 not installed");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "zl-sec-abi-"));
+  const homeDir = join(dir, "home");
+  try {
+    // Win64 identity routine: mov rax, rcx; ret  (48 89 c8 c3) — returns Win64 arg0 (rcx), NOT SysV arg0 (rdi)!
+    const win64CalleeHex = join(dir, "win64-id.hex");
+    writeFileSync(win64CalleeHex, "48 89 c8 c3\n", "utf8");
+    // SysV caller (6 bytes): call +1 (target=6); ret; followed by win64-id bytes at offset 6
+    const sysvCallerHex = join(dir, "sysv-caller.hex");
+    writeFileSync(sysvCallerHex, "e8 01 00 00 00 c3 48 89 c8 c3\n", "utf8");
+
+    const idSpec = join(dir, "id.spec.json");
+    writeFileSync(
+      idSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } },
+        ],
+      }),
+      "utf8",
+    );
+    const callerSpec = join(dir, "caller.spec.json");
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+
+    const keyHex = "fedcba9876543210".repeat(4);
+    const keyPath = join(dir, "abi-eval.key");
+    writeFileSync(keyPath, keyHex + "\n", "utf8");
+    const envWithKey = { ...process.env, HOME: homeDir, ZEROLANG_KEY_FILE: keyPath };
+
+    // 1. Produce a genuinely sealed Win64 proof receipt with NO --hints file (hints_sha256: null, --abi win64 --signature u64_to_u64).
+    const win64Prove = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", win64CalleeHex,
+        "--spec", idSpec,
+        "--abi", "win64",
+        "--signature", "u64-to-u64",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(win64Prove.status, 0, win64Prove.stdout + win64Prove.stderr);
+    const win64Rcpt = JSON.parse(win64Prove.stdout) as Record<string, unknown>;
+    assert.equal(win64Rcpt["verdict"], "PROVED");
+    assert.equal(win64Rcpt["hints_sha256"], null);
+    assert.equal(win64Rcpt["abi"], "win64");
+    assert.deepEqual(win64Rcpt["resolved_bindings"], {
+      reg_bindings: [{ param: "x", reg: "rcx" }],
+      ret_bindings: [{ result: "r", loc: "rax" }],
+    });
+    assert.equal(typeof win64Rcpt["seal"], "string");
+    const win64RcptPath = join(dir, "win64.receipt.json");
+    writeFileSync(win64RcptPath, win64Prove.stdout, "utf8");
+
+    // 2. SysV caller trying to compose the sealed Win64 receipt (same spec, same hints_sha256=null) -> MUST FAIL CLOSED!
+    const crossAbi = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", sysvCallerHex,
+        "--offset", "0",
+        "--length", "6",
+        "--spec", callerSpec,
+        "--callee", `receipt:6:${win64RcptPath}:${idSpec}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(crossAbi.status, 1, "Win64 receipt must NOT be reusable under SysV caller ABI");
+    assert.equal((JSON.parse(crossAbi.stdout) as { code: string }).code, "prove-callee-receipt-mismatch");
+
+    // 3. Tampering with `abi` and `resolved_bindings` on the Win64 receipt to mimic SysV -> MUST break HMAC seal!
+    const tampered = {
+      ...win64Rcpt,
+      abi: "zerolang-leaf-v1",
+      resolved_bindings: {
+        reg_bindings: [{ param: "x", reg: "rdi" }],
+        ret_bindings: [{ result: "r", loc: "rax" }],
+      },
+    };
+    const tamperedPath = join(dir, "win64-tampered.receipt.json");
+    writeFileSync(tamperedPath, JSON.stringify(tampered), "utf8");
+    const tamperedComp = runZeroProve(
+      [
+        "--target", "linux-x86_64",
+        "--hex", sysvCallerHex,
+        "--offset", "0",
+        "--length", "6",
+        "--spec", callerSpec,
+        "--callee", `receipt:6:${tamperedPath}:${idSpec}`,
+        "--callee-key", keyPath,
+        "--smt-only",
+        "--solver", "z3",
+        "--no-cache",
+      ],
+      envWithKey,
+    );
+    assert.equal(tamperedComp.status, 1, "tampering with abi/resolved_bindings must break HMAC seal");
+    assert.equal((JSON.parse(tamperedComp.stdout) as { code: string }).code, "prove-callee-receipt-bad-seal");
+
+    const vrTampered = verifyProofReceiptFile({
+      receiptPath: tamperedPath,
+      hexPath: null,
+      wasmPath: null,
+      contractPath: null,
+      specPath: null,
+      hintsPath: null,
+      keyPath,
+      requireTrustedSolver: false,
+      disallowCacheHit: false,
+      hwAttestationPath: null,
+      policy: null,
+    });
+    assert.equal(vrTampered.ok, false);
+    if (!vrTampered.ok) {
+      assert.equal(vrTampered.code, "verify-receipt-bad-seal");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

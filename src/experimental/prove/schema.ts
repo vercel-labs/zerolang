@@ -2009,6 +2009,8 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "code",
   "proof_mode",
   "profile",
+  "abi",
+  "resolved_bindings",
   "code_bytes",
   "insn_count",
   "code_sha256",

@@ -82,17 +82,28 @@ test("forall unrolling: header accepts the stride forms and refuses out-of-range
   assert.equal(ok256.ok, true, ok256.ok ? "" : `${ok256.code}: ${ok256.message}`);
   assert.equal((ok256 as { ok: true; hints: { forallStride?: number } }).hints.forallStride, 256);
 
+  const withWasm = JSON.parse(JSON.stringify(base)) as Record<string, unknown>;
+  withWasm["target"] = "wasm32";
+  withWasm["reg_bindings"] = { p: "local0", len: "local1" };
+  withWasm["ret_bindings"] = { index: "ret0" };
+  withWasm["invariants"] = [];
+  withWasm["forall_stride"] = 16;
+  const okWasm = parseProofHints(JSON.stringify(withWasm), spec);
+  assert.equal(okWasm.ok, true, okWasm.ok ? "" : `${okWasm.code}: ${okWasm.message}`);
+  assert.equal((okWasm as { ok: true; hints: { forallStride?: number } }).hints.forallStride, 16);
+
   const cases: { name: string; mutate: (h: Record<string, unknown>) => void; code: string }[] = [
     { name: "stride 0", mutate: (h) => { h["forall_stride"] = 0; }, code: "hints-invalid" },
     { name: "stride 257", mutate: (h) => { h["forall_stride"] = 257; }, code: "hints-invalid" },
     { name: "stride fractional", mutate: (h) => { h["forall_stride"] = 1.5; }, code: "hints-invalid" },
     {
-      name: "stride on wasm32",
+      name: "stride 257 on wasm32",
       mutate: (h) => {
         h["target"] = "wasm32";
         h["reg_bindings"] = { p: "local0", len: "local1" };
         h["ret_bindings"] = { index: "ret0" };
-        h["forall_stride"] = 16;
+        h["invariants"] = [];
+        h["forall_stride"] = 257;
       },
       code: "hints-invalid",
     },

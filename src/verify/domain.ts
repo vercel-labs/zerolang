@@ -422,6 +422,12 @@ export type FlowState = {
   lenModMasks?: Map<number, number>;
   /** Exact two's-complement negative gap `reg = counter - L` (optional, single active tracker). */
   negLenGap?: NegLenGap;
+  /**
+   * True when the x86-64 Direction Flag (`DF`) is not proved 0 on all paths reaching this point
+   * (set after `std`/`popf`/`popfq`, cleared by `cld`, joined via logical OR). Absent means
+   * `DF = 0` per System V AMD64 / Microsoft x64 ABI entry invariant.
+   */
+  dfUnknown?: true;
 };
 
 /** The written set at entry: no register has been written yet. */
@@ -2359,6 +2365,7 @@ export function copyState(state: FlowState): FlowState {
   if (state.regSumLen !== undefined) out.regSumLen = copyRegSumLen(state.regSumLen);
   if (state.lenModMasks !== undefined) out.lenModMasks = copyLenModMasks(state.lenModMasks);
   if (state.negLenGap !== undefined) out.negLenGap = copyNegLenGap(state.negLenGap);
+  if (state.dfUnknown === true) out.dfUnknown = true;
   return out;
 }
 
@@ -2640,6 +2647,7 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
   if (jm !== undefined) joined.lenModMasks = jm;
   const jg = joinNegLenGap(a.negLenGap, b.negLenGap);
   if (jg !== undefined) joined.negLenGap = jg;
+  if (a.dfUnknown === true || b.dfUnknown === true) joined.dfUnknown = true;
   return normalizeState(joined);
 }
 
@@ -3143,6 +3151,7 @@ export function widenState(
   if (wm !== undefined) widenedOut.lenModMasks = wm;
   const wg = joinNegLenGap(oldState.negLenGap, incoming.negLenGap);
   if (wg !== undefined) widenedOut.negLenGap = wg;
+  if (oldState.dfUnknown === true || incoming.dfUnknown === true) widenedOut.dfUnknown = true;
   return normalizeState(widenedOut);
 }
 
@@ -3276,6 +3285,7 @@ export function stateLeq(a: FlowState, b: FlowState): boolean {
   // empty `b`), so the mask check runs the same direction: every mask of `b` must survive in `a`.
   if (!lenModMasksLeq(b.lenModMasks, a.lenModMasks)) return false;
   if (!negLenGapLeq(a.negLenGap, b.negLenGap)) return false;
+  if (a.dfUnknown === true && b.dfUnknown !== true) return false;
   return true;
 }
 
@@ -3283,6 +3293,7 @@ export function equalState(a: FlowState, b: FlowState): boolean {
   if (a.lenLo !== b.lenLo || a.lenHi !== b.lenHi) return false;
   if (a.lengthRegion !== b.lengthRegion || !equalRegions(a.regions, b.regions)) return false;
   if (!equalFlags(a.flags, b.flags) || !equalFrame(a.frame, b.frame)) return false;
+  if ((a.dfUnknown === true) !== (b.dfUnknown === true)) return false;
   if (a.regs.length !== b.regs.length) return false;
   if (a.written.length !== b.written.length) return false;
   for (let i = 0; i < a.written.length; i++) {

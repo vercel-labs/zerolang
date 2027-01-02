@@ -500,6 +500,40 @@
           "enum": ["full", "functional", "side-channel"]
         },
         "profile": { "type": "string", "minLength": 1 },
+        "abi": { "type": "string", "minLength": 1 },
+        "resolved_bindings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reg_bindings", "ret_bindings"],
+          "properties": {
+            "reg_bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["param", "reg"],
+                "properties": {
+                  "param": { "type": "string", "minLength": 1 },
+                  "reg": { "type": "string", "minLength": 1 },
+                  "minus_reg": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "ret_bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["result", "loc"],
+                "properties": {
+                  "result": { "type": "string", "minLength": 1 },
+                  "loc": { "type": "string", "minLength": 1 },
+                  "minus_param": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
         "code_bytes": { "type": "integer", "minimum": 1 },
         "insn_count": { "type": "integer", "minimum": 0 },
         "code_sha256": { "$ref": "#/$defs/sha256_digest" },

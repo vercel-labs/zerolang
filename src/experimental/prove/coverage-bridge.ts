@@ -57,6 +57,9 @@ import {
   type ProofCrosscheckSeal,
   type ProofPathArm,
   type ProofPathCoverage,
+  type ProofResolvedBindings,
+  type ProofResolvedParamBinding,
+  type ProofResolvedRetBinding,
   type ProofSealPayload,
   type ProofSubject,
   type ProofThreadsSealFields,
@@ -500,6 +503,82 @@ export function parseCrosscheckFromReceipt(
   return { ok: true, secondarySolver, secondarySolverVersion, crosscheck };
 }
 
+/**
+ * Extracts and validates optional `abi` and `resolved_bindings` fields from a receipt object
+ * so native ABI and argument/return register bindings are authenticated by the HMAC-SHA256 seal.
+ */
+export function parseNativeAbiAndBindingsFromReceipt(
+  root: JsonObject,
+):
+  | { ok: true; abi: string | null; resolvedBindings: ProofResolvedBindings | null }
+  | { ok: false; message: string } {
+  const rawAbi = objGet(root, "abi");
+  let abi: string | null = null;
+  if (rawAbi !== null && rawAbi.kind !== "null") {
+    const s = asString(rawAbi);
+    if (s === null || s.length === 0) {
+      return { ok: false, message: "receipt 'abi' must be a non-empty string when present" };
+    }
+    abi = s;
+  }
+
+  const rawRb = objGet(root, "resolved_bindings");
+  let resolvedBindings: ProofResolvedBindings | null = null;
+  if (rawRb !== null && rawRb.kind !== "null") {
+    const rbObj = asObj(rawRb);
+    if (rbObj === null) {
+      return { ok: false, message: "receipt 'resolved_bindings' must be an object when present" };
+    }
+    const rawRegs = asArr(objGet(rbObj, "reg_bindings"));
+    const rawRets = asArr(objGet(rbObj, "ret_bindings"));
+    if (rawRegs === null || rawRets === null) {
+      return { ok: false, message: "receipt 'resolved_bindings' must have reg_bindings and ret_bindings arrays" };
+    }
+    const regBindings: ProofResolvedParamBinding[] = [];
+    for (let i = 0; i < rawRegs.length; i++) {
+      const eo = asObj(rawRegs[i] ?? null);
+      if (eo === null) return { ok: false, message: "resolved_bindings.reg_bindings entry must be an object" };
+      const param = asString(objGet(eo, "param"));
+      const reg = asString(objGet(eo, "reg"));
+      if (param === null || param.length === 0 || reg === null || reg.length === 0) {
+        return { ok: false, message: "resolved_bindings.reg_bindings entry requires non-empty param and reg" };
+      }
+      const rawMinus = objGet(eo, "minus_reg");
+      if (rawMinus !== null && rawMinus.kind !== "null") {
+        const m = asString(rawMinus);
+        if (m === null || m.length === 0) {
+          return { ok: false, message: "resolved_bindings.reg_bindings.minus_reg must be a non-empty string" };
+        }
+        regBindings.push({ param, reg, minus_reg: m });
+      } else {
+        regBindings.push({ param, reg });
+      }
+    }
+    const retBindings: ProofResolvedRetBinding[] = [];
+    for (let i = 0; i < rawRets.length; i++) {
+      const eo = asObj(rawRets[i] ?? null);
+      if (eo === null) return { ok: false, message: "resolved_bindings.ret_bindings entry must be an object" };
+      const result = asString(objGet(eo, "result"));
+      const loc = asString(objGet(eo, "loc"));
+      if (result === null || result.length === 0 || loc === null || loc.length === 0) {
+        return { ok: false, message: "resolved_bindings.ret_bindings entry requires non-empty result and loc" };
+      }
+      const rawMinus = objGet(eo, "minus_param");
+      if (rawMinus !== null && rawMinus.kind !== "null") {
+        const m = asString(rawMinus);
+        if (m === null || m.length === 0) {
+          return { ok: false, message: "resolved_bindings.ret_bindings.minus_param must be a non-empty string" };
+        }
+        retBindings.push({ result, loc, minus_param: m });
+      } else {
+        retBindings.push({ result, loc });
+      }
+    }
+    resolvedBindings = { reg_bindings: regBindings, ret_bindings: retBindings };
+  }
+  return { ok: true, abi, resolvedBindings };
+}
+
 function readBoundedFileBytes(
   filePath: string,
 ): { ok: true; bytes: Uint8Array; text: string; sha256: string } | { ok: false; message: string } {
@@ -848,6 +927,12 @@ export function buildProofCoverageOverlay(
       audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
+    const parsedAbi = parseNativeAbiAndBindingsFromReceipt(root);
+    if (!parsedAbi.ok) {
+      overlay.claimed_only = true;
+      audits.push({ path: pPath, status: "claimed", reason: "unsealed-or-invalid-seal", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
     const threadsSeal = parseThreadsSealFromReceipt(root);
     const sealPayload: ProofSealPayload = {
       schema: asString(objGet(root, "schema")) ?? "",
@@ -858,6 +943,8 @@ export function buildProofCoverageOverlay(
       target: receiptTarget,
       proof_mode: asString(objGet(root, "proof_mode")) ?? "",
       profile,
+      abi: parsedAbi.abi,
+      resolved_bindings: parsedAbi.resolvedBindings,
       code_sha256: asString(objGet(root, "code_sha256")) ?? "",
       rodata_sha256: asString(objGet(root, "rodata_sha256")),
       contract_sha256: asString(objGet(root, "contract_sha256")),
