@@ -12,8 +12,10 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 import { parseJson } from "../src/catalog/json.ts";
-import { validateContract } from "../src/catalog/schema.ts";
+import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { verifyLeaf, FUNC_V2_PROFILE } from "../src/verify/index.ts";
+import { FUNC_ARM64_V2_PROFILE } from "../src/verify/isa-arm64.ts";
+import type { JumpTableContext } from "../src/verify/jump-tables.ts";
 import { runCli } from "./harness.ts";
 
 const scratchDirs: string[] = [];
@@ -409,7 +411,8 @@ test("linux-x86_64 standalone verify and test honor project.json allowed_syscall
   assert.equal(tNone.status, 1, tNone.stdout + tNone.stderr);
   assert.equal(parseJsonOut(tNone.stdout).code, "opcode-not-allowed");
 
-  // Negative 3: envelope layout still refuses raw syscalls in leaf_main even when allowed_syscalls is set.
+  // Positive 2 + Negative 3: envelope layout honors declared allowed_syscalls in both verify and test,
+  // and still fails closed when a syscall is omitted or allowed_syscalls is absent.
   const envDir = join(makeScratch("zerolang-env-x64-sys-"), "proj");
   const created = runCli(["new", envDir, "--template", "elf64-pie"]);
   assert.equal(created.status, 0, created.stdout + created.stderr);
@@ -430,16 +433,36 @@ test("linux-x86_64 standalone verify and test honor project.json allowed_syscall
   mkdirSync(join(envCopy, "tests"), { recursive: true });
   writeFileSync(join(envCopy, "app"), envApp);
   writeFileSync(join(envCopy, "project.json"), JSON.stringify(envProj, null, 2) + "\n", "utf8");
-  writeFileSync(join(envCopy, "intent.md"), "# Envelope syscall negative test\n", "utf8");
+  writeFileSync(join(envCopy, "intent.md"), "# Envelope syscall test\n", "utf8");
   writeFileSync(join(envCopy, "tests", "public.json"), JSON.stringify({ cases: [] }, null, 2) + "\n", "utf8");
 
-  const vEnv = runCli(["verify", "--project", envCopy, "--no-compact", "--json"]);
-  assert.equal(vEnv.status, 1, vEnv.stdout + vEnv.stderr);
-  assert.equal(parseJsonOut(vEnv.stdout).code, "opcode-not-allowed");
+  const vEnvOk = runCli(["verify", "--project", envCopy, "--no-compact", "--json"]);
+  assert.equal(vEnvOk.status, 0, vEnvOk.stdout + vEnvOk.stderr);
+  assert.equal(parseJsonOut(vEnvOk.stdout).ok, true);
 
-  const tEnv = runCli(["test", "--project", envCopy, "--no-compact", "--json"]);
-  assert.equal(tEnv.status, 1, tEnv.stdout + tEnv.stderr);
-  assert.equal(parseJsonOut(tEnv.stdout).code, "opcode-not-allowed");
+  const tEnvOk = runCli(["test", "--project", envCopy, "--no-compact", "--json"]);
+  assert.equal(tEnvOk.status, 0, tEnvOk.stdout + tEnvOk.stderr);
+  assert.equal(parseJsonOut(tEnvOk.stdout).ok, true);
+
+  // Envelope negative A: undeclared syscall (`write` omitted) fails closed.
+  envProj.allowed_syscalls = ["exit_group"];
+  writeFileSync(join(envCopy, "project.json"), JSON.stringify(envProj, null, 2) + "\n", "utf8");
+  const vEnvUndecl = runCli(["verify", "--project", envCopy, "--no-compact", "--json"]);
+  assert.equal(vEnvUndecl.status, 1, vEnvUndecl.stdout + vEnvUndecl.stderr);
+  assert.equal(parseJsonOut(vEnvUndecl.stdout).code, "elf-syscall");
+  const tEnvUndecl = runCli(["test", "--project", envCopy, "--no-compact", "--json"]);
+  assert.equal(tEnvUndecl.status, 1, tEnvUndecl.stdout + tEnvUndecl.stderr);
+  assert.equal(parseJsonOut(tEnvUndecl.stdout).code, "elf-syscall");
+
+  // Envelope negative B: omitting allowed_syscalls entirely fails closed.
+  delete envProj.allowed_syscalls;
+  writeFileSync(join(envCopy, "project.json"), JSON.stringify(envProj, null, 2) + "\n", "utf8");
+  const vEnvNone = runCli(["verify", "--project", envCopy, "--no-compact", "--json"]);
+  assert.equal(vEnvNone.status, 1, vEnvNone.stdout + vEnvNone.stderr);
+  assert.equal(parseJsonOut(vEnvNone.stdout).code, "elf-syscall");
+  const tEnvNone = runCli(["test", "--project", envCopy, "--no-compact", "--json"]);
+  assert.equal(tEnvNone.status, 1, tEnvNone.stdout + tEnvNone.stderr);
+  assert.equal(parseJsonOut(tEnvNone.stdout).code, "opcode-not-allowed");
 });
 
 test("linux-aarch64 read() into a pointer spill slot invalidates frame facts so reload + load/store fails closed", () => {
@@ -959,5 +982,626 @@ test("standalone verify refuses memory-touching syscalls whose buffer cannot be 
   const oobRead = verifyLeaf(readOobBytes, FUNC_V2_PROFILE, null, checkedC.value, null, undefined, null, null, null, allowedReadOob);
   assert.equal(oobRead.ok, false);
   assert.equal(oobRead.code, "illegal-memory-access");
+});
+
+function makeContract(
+  target: "linux-x86_64" | "linux-aarch64",
+  codeBytes: number,
+  params: readonly Record<string, unknown>[],
+): RoutineContract {
+  const isArm = target === "linux-aarch64";
+  const raw = {
+    schema: "zerolang-contract-v1",
+    id: `test/flat_sys_${isArm ? "arm64" : "x64"}`,
+    version: "0.0.0",
+    target,
+    isa_profile: isArm ? "zerolang-func-arm64-v2" : "zerolang-func-v2",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: codeBytes,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params,
+      returns: [
+        {
+          reg: isArm ? "x0" : "rax",
+          name: "rc",
+          kind: "int",
+          width: 64,
+          signed: false,
+          min: 0,
+          max: "profile.max_u64",
+        },
+      ],
+      clobbers: isArm
+        ? ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "flags"]
+        : ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+      preserves: isArm
+        ? ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp"]
+        : ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+      stack_bytes: 0,
+      stack_align: isArm ? 16 : 8,
+    },
+    memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const parsed = parseJson(JSON.stringify(raw));
+  if (!parsed.ok) throw new Error(parsed.message);
+  const checked = validateContract(parsed.value);
+  if (!checked.ok) throw new Error(JSON.stringify(checked.errors));
+  return checked.value;
+}
+
+function ptrParam(reg: string, name: string, access: "read" | "write", region: string, constBytes: number): Record<string, unknown> {
+  return {
+    reg,
+    name,
+    kind: "ptr",
+    access,
+    regions: [region],
+    span_bytes: { op: "const", value: constBytes },
+    align: 1,
+    nullable: false,
+  };
+}
+
+function intParam(reg: string, name: string, min: number, max: number): Record<string, unknown> {
+  return { reg, name, kind: "int", width: 64, signed: false, min, max };
+}
+
+function arm64WordsHex(words: readonly number[]): string {
+  let out = "";
+  for (const w of words) {
+    out += (w & 0xff).toString(16).padStart(2, "0");
+    out += ((w >>> 8) & 0xff).toString(16).padStart(2, "0");
+    out += ((w >>> 16) & 0xff).toString(16).padStart(2, "0");
+    out += ((w >>> 24) & 0xff).toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+test("synchronous flat-buffer syscall memory effects: positive and negative proofs on x86-64 and AArch64", () => {
+  const oneAllowed = (offset: number, name: string) => ({
+    offsets: new Set<number>([offset]),
+    terminatingOffsets: new Set<number>(),
+    namesByOffset: new Map<number, string>([[offset, name]]),
+  });
+
+  // --- 1. fstat: arch-aware fixed struct size (144 B on x86-64, 128 B on AArch64) ---
+  {
+    const x64Bytes = parseHexBytes("b8050000000f05c3"); // mov eax, 5; syscall (@5); ret
+    const okX64 = verifyLeaf(
+      x64Bytes,
+      FUNC_V2_PROFILE,
+      null,
+      makeContract("linux-x86_64", x64Bytes.length, [intParam("rdi", "fd", 0, 1024), ptrParam("rsi", "st", "write", "scratch", 144)]),
+      null, undefined, null, null, null,
+      oneAllowed(5, "fstat"),
+    );
+    assert.equal(okX64.ok, true, okX64.ok ? "" : okX64.message);
+
+    const shortX64 = verifyLeaf(
+      x64Bytes,
+      FUNC_V2_PROFILE,
+      null,
+      makeContract("linux-x86_64", x64Bytes.length, [intParam("rdi", "fd", 0, 1024), ptrParam("rsi", "st", "write", "scratch", 143)]),
+      null, undefined, null, null, null,
+      oneAllowed(5, "fstat"),
+    );
+    assert.equal(shortX64.ok, false);
+    assert.equal(shortX64.code, "illegal-memory-access");
+
+    const roX64 = verifyLeaf(
+      x64Bytes,
+      FUNC_V2_PROFILE,
+      null,
+      makeContract("linux-x86_64", x64Bytes.length, [intParam("rdi", "fd", 0, 1024), ptrParam("rsi", "st", "read", "buf", 144)]),
+      null, undefined, null, null, null,
+      oneAllowed(5, "fstat"),
+    );
+    assert.equal(roX64.ok, false);
+    assert.equal(roX64.code, "illegal-memory-access");
+
+    // AArch64: movz x8, #80 (0xd2800a08); svc #0 (0xd4000001 @4); ret (0xd65f03c0)
+    const armBytes = parseHexBytes(arm64WordsHex([0xd2800a08, 0xd4000001, 0xd65f03c0]));
+    const okArm = verifyLeaf(
+      armBytes,
+      FUNC_ARM64_V2_PROFILE,
+      null,
+      makeContract("linux-aarch64", armBytes.length, [intParam("x0", "fd", 0, 1024), ptrParam("x1", "st", "write", "scratch", 128)]),
+      null, undefined, null, null, null,
+      oneAllowed(4, "fstat"),
+    );
+    assert.equal(okArm.ok, true, okArm.ok ? "" : okArm.message);
+
+    const shortArm = verifyLeaf(
+      armBytes,
+      FUNC_ARM64_V2_PROFILE,
+      null,
+      makeContract("linux-aarch64", armBytes.length, [intParam("x0", "fd", 0, 1024), ptrParam("x1", "st", "write", "scratch", 127)]),
+      null, undefined, null, null, null,
+      oneAllowed(4, "fstat"),
+    );
+    assert.equal(shortArm.ok, false);
+    assert.equal(shortArm.code, "illegal-memory-access");
+  }
+
+  // --- 2. clock_gettime (16B), pipe2 (8B), uname (390B) ---
+  {
+    const cases: Array<{ name: string; hex: string; reg: string; okSize: number }> = [
+      { name: "clock_gettime", hex: "b8e40000000f05c3", reg: "rsi", okSize: 16 },
+      { name: "pipe2", hex: "b8250100000f05c3", reg: "rdi", okSize: 8 },
+      { name: "uname", hex: "b83f0000000f05c3", reg: "rdi", okSize: 390 },
+    ];
+    for (const c of cases) {
+      const b = parseHexBytes(c.hex);
+      const ok = verifyLeaf(
+        b, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", b.length, [ptrParam(c.reg, "out", "write", "scratch", c.okSize)]),
+        null, undefined, null, null, null, oneAllowed(5, c.name),
+      );
+      assert.equal(ok.ok, true, `${c.name} positive failed: ${ok.ok ? "" : ok.message}`);
+
+      const bad = verifyLeaf(
+        b, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", b.length, [ptrParam(c.reg, "out", "write", "scratch", c.okSize - 1)]),
+        null, undefined, null, null, null, oneAllowed(5, c.name),
+      );
+      assert.equal(bad.ok, false, `${c.name} short buffer must fail`);
+      assert.equal(bad.code, "illegal-memory-access");
+    }
+  }
+
+  // --- 3. nanosleep: read_fixed(0, 16) + nullable write_fixed(1, 16) on x86-64 and AArch64 ---
+  {
+    // x86-64 NULL rem: xor esi, esi; mov eax, 35; syscall (@7); ret
+    const nullRemX64 = parseHexBytes("31f6b8230000000f05c3");
+    assert.equal(
+      verifyLeaf(
+        nullRemX64, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", nullRemX64.length, [ptrParam("rdi", "req", "read", "buf", 16)]),
+        null, undefined, null, null, null, oneAllowed(7, "nanosleep"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        nullRemX64, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", nullRemX64.length, [ptrParam("rdi", "req", "read", "buf", 15)]),
+        null, undefined, null, null, null, oneAllowed(7, "nanosleep"),
+      ).code,
+      "illegal-memory-access",
+    );
+
+    // x86-64 non-NULL rem: mov eax, 35; syscall (@5); ret
+    const bothX64 = parseHexBytes("b8230000000f05c3");
+    assert.equal(
+      verifyLeaf(
+        bothX64, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", bothX64.length, [
+          ptrParam("rdi", "req", "read", "buf", 16),
+          ptrParam("rsi", "rem", "write", "scratch", 16),
+        ]),
+        null, undefined, null, null, null, oneAllowed(5, "nanosleep"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        bothX64, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", bothX64.length, [
+          ptrParam("rdi", "req", "read", "buf", 16),
+          ptrParam("rsi", "rem", "write", "scratch", 15),
+        ]),
+        null, undefined, null, null, null, oneAllowed(5, "nanosleep"),
+      ).code,
+      "illegal-memory-access",
+    );
+    assert.equal(
+      verifyLeaf(
+        bothX64, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", bothX64.length, [
+          ptrParam("rdi", "req", "read", "buf", 16),
+          ptrParam("rsi", "rem", "read", "buf", 16),
+        ]),
+        null, undefined, null, null, null, oneAllowed(5, "nanosleep"),
+      ).code,
+      "illegal-memory-access",
+    );
+
+    // AArch64 NULL rem: movz x1, #0 (0xd2800001); movz x8, #101 (0xd2800ca8); svc #0 (@8); ret
+    const armNano = parseHexBytes(arm64WordsHex([0xd2800001, 0xd2800ca8, 0xd4000001, 0xd65f03c0]));
+    assert.equal(
+      verifyLeaf(
+        armNano, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armNano.length, [ptrParam("x0", "req", "read", "buf", 16)]),
+        null, undefined, null, null, null, oneAllowed(8, "nanosleep"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        armNano, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armNano.length, [ptrParam("x0", "req", "read", "buf", 15)]),
+        null, undefined, null, null, null, oneAllowed(8, "nanosleep"),
+      ).code,
+      "illegal-memory-access",
+    );
+  }
+
+  // --- 4. openat & statx: read_cstr (NUL-terminated .rodata or >= 4096 B) + write_fixed(256) ---
+  {
+    const nulPath = Array.from(Buffer.from("/fixture/a.txt\0", "utf8"));
+    const nonNulPath = Array.from(Buffer.from("no_nul_anywhere", "utf8"));
+    const roOkCtx: JumpTableContext = { codeVa: 0x401000, roRegions: [{ va: 0x402000, bytes: nulPath }], isPie: false };
+    const roBadCtx: JumpTableContext = { codeVa: 0x401000, roRegions: [{ va: 0x402000, bytes: nonNulPath }], isPie: false };
+
+    // x86-64 openat with RIP-relative .rodata path:
+    //   lea rsi, [rip + 0xff9] -> 0x401000 + 7 + 0xff9 = 0x402000; mov eax, 257; syscall (@12); ret
+    const x64OpenRo = parseHexBytes("488d35f90f0000b8010100000f05c3");
+    assert.equal(
+      verifyLeaf(
+        x64OpenRo, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", x64OpenRo.length, [intParam("rdi", "dirfd", 0, 1024)]),
+        null, undefined, null, roOkCtx, null, oneAllowed(12, "openat"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        x64OpenRo, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", x64OpenRo.length, [intParam("rdi", "dirfd", 0, 1024)]),
+        null, undefined, null, roBadCtx, null, oneAllowed(12, "openat"),
+      ).code,
+      "illegal-memory-access",
+    );
+
+    // x86-64 openat with declared >= 4096 B readable buffer (positive) vs 4095 B (negative)
+    const x64OpenBuf = parseHexBytes("b8010100000f05c3");
+    assert.equal(
+      verifyLeaf(
+        x64OpenBuf, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", x64OpenBuf.length, [ptrParam("rsi", "path", "read", "buf", 4096)]),
+        null, undefined, null, null, null, oneAllowed(5, "openat"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        x64OpenBuf, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", x64OpenBuf.length, [ptrParam("rsi", "path", "read", "buf", 4095)]),
+        null, undefined, null, null, null, oneAllowed(5, "openat"),
+      ).code,
+      "illegal-memory-access",
+    );
+
+    // x86-64 statx: NUL .rodata path in rsi + 256 B writable buffer in r8
+    const x64Statx = parseHexBytes("488d35f90f0000b84c0100000f05c3");
+    assert.equal(
+      verifyLeaf(
+        x64Statx, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", x64Statx.length, [ptrParam("r8", "stx", "write", "scratch", 256)]),
+        null, undefined, null, roOkCtx, null, oneAllowed(12, "statx"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        x64Statx, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", x64Statx.length, [ptrParam("r8", "stx", "write", "scratch", 255)]),
+        null, undefined, null, roOkCtx, null, oneAllowed(12, "statx"),
+      ).code,
+      "illegal-memory-access",
+    );
+    assert.equal(
+      verifyLeaf(
+        x64Statx, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", x64Statx.length, [ptrParam("r8", "stx", "write", "scratch", 256)]),
+        null, undefined, null, roBadCtx, null, oneAllowed(12, "statx"),
+      ).code,
+      "illegal-memory-access",
+    );
+
+    // AArch64 openat & statx with `adr x1, +0x1000` (0x10008001) pointing into verified .rodata
+    const armOpen = parseHexBytes(arm64WordsHex([0x10008001, 0xd2800708, 0xd4000001, 0xd65f03c0]));
+    assert.equal(
+      verifyLeaf(
+        armOpen, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armOpen.length, [intParam("x0", "dirfd", 0, 1024)]),
+        null, undefined, null, roOkCtx, null, oneAllowed(8, "openat"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        armOpen, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armOpen.length, [intParam("x0", "dirfd", 0, 1024)]),
+        null, undefined, null, roBadCtx, null, oneAllowed(8, "openat"),
+      ).code,
+      "illegal-memory-access",
+    );
+
+    const armStatx = parseHexBytes(arm64WordsHex([0x10008001, 0xd2802468, 0xd4000001, 0xd65f03c0]));
+    assert.equal(
+      verifyLeaf(
+        armStatx, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armStatx.length, [ptrParam("x4", "stx", "write", "scratch", 256)]),
+        null, undefined, null, roOkCtx, null, oneAllowed(8, "statx"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        armStatx, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armStatx.length, [ptrParam("x4", "stx", "write", "scratch", 255)]),
+        null, undefined, null, roOkCtx, null, oneAllowed(8, "statx"),
+      ).code,
+      "illegal-memory-access",
+    );
+  }
+
+  // --- 5. sendto & recvfrom: flat buffer + optional sockaddr ---
+  {
+    // sendto with NULL dest_addr: xor r8d, r8d; xor r9d, r9d; mov eax, 44; syscall (@11); ret
+    const sendNull = parseHexBytes("4531c04531c9b82c0000000f05c3");
+    assert.equal(
+      verifyLeaf(
+        sendNull, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", sendNull.length, [
+          ptrParam("rsi", "buf", "read", "buf", 64),
+          intParam("rdx", "len", 0, 64),
+        ]),
+        null, undefined, null, null, null, oneAllowed(11, "sendto"),
+      ).ok,
+      true,
+    );
+
+    // sendto with non-NULL dest_addr (r8, r9): positive (16 <= 16) and negative (17 > 16)
+    const sendAddr = parseHexBytes("b82c0000000f05c3");
+    assert.equal(
+      verifyLeaf(
+        sendAddr, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", sendAddr.length, [
+          ptrParam("rsi", "buf", "read", "buf", 64),
+          intParam("rdx", "len", 0, 64),
+          ptrParam("r8", "addr", "read", "rodata", 16),
+          intParam("r9", "addrlen", 0, 16),
+        ]),
+        null, undefined, null, null, null, oneAllowed(5, "sendto"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        sendAddr, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", sendAddr.length, [
+          ptrParam("rsi", "buf", "read", "buf", 64),
+          intParam("rdx", "len", 0, 64),
+          ptrParam("r8", "addr", "read", "rodata", 16),
+          intParam("r9", "addrlen", 0, 17),
+        ]),
+        null, undefined, null, null, null, oneAllowed(5, "sendto"),
+      ).code,
+      "illegal-memory-access",
+    );
+
+    // recvfrom with NULL src_addr & addrlen: xor r8d, r8d; xor r9d, r9d; mov eax, 45; syscall (@11); ret
+    const recvNull = parseHexBytes("4531c04531c9b82d0000000f05c3");
+    assert.equal(
+      verifyLeaf(
+        recvNull, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", recvNull.length, [
+          ptrParam("rsi", "buf", "write", "scratch", 64),
+          intParam("rdx", "len", 0, 64),
+        ]),
+        null, undefined, null, null, null, oneAllowed(11, "recvfrom"),
+      ).ok,
+      true,
+    );
+
+    // recvfrom with mismatched NULL src_addr + non-NULL unproven addrlen MUST refuse
+    const recvMismatch = parseHexBytes("4531c0b82d0000000f05c3");
+    assert.equal(
+      verifyLeaf(
+        recvMismatch, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", recvMismatch.length, [
+          ptrParam("rsi", "buf", "write", "scratch", 64),
+          intParam("rdx", "len", 0, 64),
+          intParam("r9", "bad_addrlen", 1, 16),
+        ]),
+        null, undefined, null, null, null, oneAllowed(8, "recvfrom"),
+      ).code,
+      "illegal-memory-access",
+    );
+
+    // recvfrom with non-NULL src_addr (128B) + addrlen (4B): positive vs 127B src_addr vs 3B addrlen
+    const recvAddr = parseHexBytes("b82d0000000f05c3");
+    assert.equal(
+      verifyLeaf(
+        recvAddr, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", recvAddr.length, [
+          ptrParam("rsi", "buf", "write", "scratch", 64),
+          intParam("rdx", "len", 0, 64),
+          ptrParam("r8", "src", "write", "arena", 128),
+          ptrParam("r9", "srclen", "write", "stack", 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(5, "recvfrom"),
+      ).ok,
+      true,
+    );
+    assert.equal(
+      verifyLeaf(
+        recvAddr, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", recvAddr.length, [
+          ptrParam("rsi", "buf", "write", "scratch", 64),
+          intParam("rdx", "len", 0, 64),
+          ptrParam("r8", "src", "write", "arena", 127),
+          ptrParam("r9", "srclen", "write", "stack", 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(5, "recvfrom"),
+      ).code,
+      "illegal-memory-access",
+    );
+    assert.equal(
+      verifyLeaf(
+        recvAddr, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", recvAddr.length, [
+          ptrParam("rsi", "buf", "write", "scratch", 64),
+          intParam("rdx", "len", 0, 64),
+          ptrParam("r8", "src", "write", "arena", 128),
+          ptrParam("r9", "srclen", "write", "stack", 3),
+        ]),
+        null, undefined, null, null, null, oneAllowed(5, "recvfrom"),
+      ).code,
+      "illegal-memory-access",
+    );
+  }
+
+  // --- 6. setsockopt: pointer-free (level, optname) allowlist; refuse nested-pointer options & non-constants ---
+  {
+    const u32Hex = (v: number): string =>
+      (v & 0xff).toString(16).padStart(2, "0") +
+      ((v >>> 8) & 0xff).toString(16).padStart(2, "0") +
+      ((v >>> 16) & 0xff).toString(16).padStart(2, "0") +
+      ((v >>> 24) & 0xff).toString(16).padStart(2, "0");
+
+    // mov r10, rcx; mov esi, <level>; mov edx, <optname>; mov eax, 54; syscall (@18); ret
+    const x64Setsockopt = (level: number, optname: number): number[] =>
+      parseHexBytes("4989ca" + "be" + u32Hex(level) + "ba" + u32Hex(optname) + "b8360000000f05c3");
+
+    // Positive: SOL_SOCKET (1) + SO_REUSEADDR (2), IPPROTO_TCP (6) + TCP_NODELAY (1), IPPROTO_IPV6 (41) + IPV6_V6ONLY (26)
+    for (const [level, optname] of [[1, 2], [6, 1], [41, 26]] as const) {
+      const b = x64Setsockopt(level, optname);
+      const r = verifyLeaf(
+        b, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", b.length, [
+          intParam("rdi", "fd", 0, 1024),
+          ptrParam("rcx", "optval", "read", "buf", 16),
+          intParam("r8", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(18, "setsockopt"),
+      );
+      assert.equal(r.ok, true, `setsockopt(${level}, ${optname}) should pass: ${r.ok ? "" : r.message}`);
+    }
+
+    // Negative: SOL_SOCKET (1) + SO_ATTACH_FILTER (26) carries nested sock_filter* pointer -> MUST REFUSE!
+    // Also refuse SO_ATTACH_BPF (1, 50), SO_BINDTODEVICE (1, 25), and unknown options.
+    for (const [level, optname] of [[1, 26], [1, 50], [1, 51], [1, 25], [99, 1]] as const) {
+      const b = x64Setsockopt(level, optname);
+      const r = verifyLeaf(
+        b, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", b.length, [
+          intParam("rdi", "fd", 0, 1024),
+          ptrParam("rcx", "optval", "read", "buf", 16),
+          intParam("r8", "optlen", 16, 16),
+        ]),
+        null, undefined, null, null, null, oneAllowed(18, "setsockopt"),
+      );
+      assert.equal(r.ok, false, `setsockopt(${level}, ${optname}) must be refused`);
+      assert.equal(r.code, "illegal-memory-access");
+    }
+
+    // Negative: OOB optval/optlen even on allowlisted (SOL_SOCKET, SO_REUSEADDR) -> MUST REFUSE!
+    {
+      const b = x64Setsockopt(1, 2);
+      const r = verifyLeaf(
+        b, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", b.length, [
+          intParam("rdi", "fd", 0, 1024),
+          ptrParam("rcx", "optval", "read", "buf", 3),
+          intParam("r8", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(18, "setsockopt"),
+      );
+      assert.equal(r.ok, false);
+      assert.equal(r.code, "illegal-memory-access");
+    }
+
+    // Negative: non-constant optname or non-constant level -> MUST REFUSE fail-closed!
+    {
+      // mov r10, rcx; mov eax, 54; syscall (@8); ret
+      const dynBytes = parseHexBytes("4989cab8360000000f05c3");
+      const dynOpt = verifyLeaf(
+        dynBytes, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", dynBytes.length, [
+          intParam("rdi", "fd", 0, 1024),
+          intParam("rsi", "level", 1, 1),
+          intParam("rdx", "optname", 2, 26),
+          ptrParam("rcx", "optval", "read", "buf", 16),
+          intParam("r8", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(8, "setsockopt"),
+      );
+      assert.equal(dynOpt.ok, false, "non-constant optname must fail closed");
+      assert.equal(dynOpt.code, "illegal-memory-access");
+
+      const dynLevel = verifyLeaf(
+        dynBytes, FUNC_V2_PROFILE, null,
+        makeContract("linux-x86_64", dynBytes.length, [
+          intParam("rdi", "fd", 0, 1024),
+          intParam("rsi", "level", 1, 41),
+          intParam("rdx", "optname", 26, 26),
+          ptrParam("rcx", "optval", "read", "buf", 16),
+          intParam("r8", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(8, "setsockopt"),
+      );
+      assert.equal(dynLevel.ok, false, "non-constant level must fail closed");
+      assert.equal(dynLevel.code, "illegal-memory-access");
+    }
+
+    // AArch64: positive SOL_SOCKET/SO_REUSEADDR (1, 2) vs negative SOL_SOCKET/SO_ATTACH_FILTER (1, 26)
+    const armSetsockopt = (level: number, optname: number): number[] =>
+      parseHexBytes(arm64WordsHex([
+        (0xd2800001 | ((level & 0xffff) << 5)) >>> 0,
+        (0xd2800002 | ((optname & 0xffff) << 5)) >>> 0,
+        0xd2801a08, // movz x8, #208 (SYS_setsockopt)
+        0xd4000001, // svc #0 (@12)
+        0xd65f03c0, // ret
+      ]));
+    const armOk = armSetsockopt(1, 2);
+    assert.equal(
+      verifyLeaf(
+        armOk, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armOk.length, [
+          intParam("x0", "fd", 0, 1024),
+          ptrParam("x3", "optval", "read", "buf", 16),
+          intParam("x4", "optlen", 4, 4),
+        ]),
+        null, undefined, null, null, null, oneAllowed(12, "setsockopt"),
+      ).ok,
+      true,
+    );
+    const armAttachFilter = armSetsockopt(1, 26);
+    assert.equal(
+      verifyLeaf(
+        armAttachFilter, FUNC_ARM64_V2_PROFILE, null,
+        makeContract("linux-aarch64", armAttachFilter.length, [
+          intParam("x0", "fd", 0, 1024),
+          ptrParam("x3", "optval", "read", "buf", 16),
+          intParam("x4", "optlen", 16, 16),
+        ]),
+        null, undefined, null, null, null, oneAllowed(12, "setsockopt"),
+      ).code,
+      "illegal-memory-access",
+    );
+  }
+
+  // --- 7. Explicitly refused syscalls stay refused fail-closed ---
+  {
+    const stub = parseHexBytes("b8000000000f05c3");
+    const c = makeContract("linux-x86_64", stub.length, []);
+    for (const unproven of ["readv", "writev", "futex"]) {
+      const r = verifyLeaf(stub, FUNC_V2_PROFILE, null, c, null, undefined, null, null, null, oneAllowed(5, unproven));
+      assert.equal(r.ok, false, `${unproven} must stay refused`);
+      assert.equal(r.code, "illegal-memory-access", `${unproven} expected illegal-memory-access, got ${r.code}`);
+    }
+    for (const unknown of ["rt_sigreturn", "mremap", "set_tid_address", "set_robust_list", "rseq"]) {
+      const r = verifyLeaf(stub, FUNC_V2_PROFILE, null, c, null, undefined, null, null, null, oneAllowed(5, unknown));
+      assert.equal(r.ok, false, `${unknown} must stay refused`);
+      assert.equal(r.code, "opcode-not-allowed", `${unknown} expected opcode-not-allowed, got ${r.code}`);
+    }
+  }
 });
 

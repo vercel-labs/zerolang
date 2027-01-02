@@ -50,7 +50,7 @@ There is no parallel source tree, no per-module hex directory, and no build step
   every W^X, coverage, inline-data, trap-padding, and syscall-policy check still applies
   across all executable segments.
 - A native ELF project manifest (`project.json`) may declare an optional `allowed_syscalls`
-  array of unique canonical Linux syscall names for its target architecture (at most 128
+  array of unique canonical Linux syscall names for its target architecture (at most 256
   entries, refused as `project-invalid` on `wasm32-*` targets or on unknown or duplicate
   names). When omitted, authored ranges may not issue `syscall` or `svc #0`. When present,
   `verify-elf` still scans every executable byte literally for `0f 05`, `0f 34`, `svc`,
