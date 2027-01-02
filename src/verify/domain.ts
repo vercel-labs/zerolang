@@ -306,9 +306,14 @@ export type RegionState = {
   spanBias?: number;
 };
 
-export const MAX_REG_BOUNDS = 16;
-export const MAX_REG_DIFFS = 8;
-export const MAX_REG_SUM_LEN = 8;
+/**
+ * Precision-only caps on per-state relational facts (local engineering choice; dropping
+ * excess facts weakens precision without affecting soundness, while preserving a
+ * deterministic fixpoint state-size bound).
+ */
+export const MAX_REG_BOUNDS = 32;
+export const MAX_REG_DIFFS = 24;
+export const MAX_REG_SUM_LEN = 24;
 
 /** Exact unsigned integer inequality `v(lo) + offset <= v(hi)` with `offset >= 0` and `(v(hi) - v(lo)) % modDiff == 0`. */
 export type RegBound = { lo: number; hi: number; offset: number; modDiff?: number };
