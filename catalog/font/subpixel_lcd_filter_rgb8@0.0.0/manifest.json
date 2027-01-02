@@ -358,10 +358,13 @@
       "files": {
         "intent.md": "sha256:945b40a6878074254182ca756ae85584c00e981a7b084ab2283af04f15f3a319",
         "wasm32/code.hex": "sha256:7891906d5acbcacb71cb6f0409cb80cd82a4d0a1ecb45d541a4a289f4b7b5404",
+        "wasm32/proof.json": "sha256:0ece5293280f056eb590c07a14a0bb7d2e4e2a39bf1012bb4e06716ad61ad5a9",
+        "wasm32/spec.json": "sha256:eaab27cf15072148dcf9c92f0b14eef6cc684a3d90c7cf37f25b6b6fdd07911a",
         "wasm32/tests/public.json": "sha256:0a320ba8fd826968cffe8a4138d95057098344f66718450b9d1136e9091bcbf2"
       },
-      "bundle_digest": "sha256:905dd6ef8b52b67f91ecde16e92bb79ca8fa752092881201d12f353feaec150f",
-      "tests_digest": "sha256:fc39d119642c8e2cec2ece8257a95cd92e9c7f6e0e24ac5d12e010ac820d9fae"
+      "bundle_digest": "sha256:cd4f6a1133dde9217a6904224918c1cd1cf99afa7289392613e6675896662bba",
+      "tests_digest": "sha256:fc39d119642c8e2cec2ece8257a95cd92e9c7f6e0e24ac5d12e010ac820d9fae",
+      "proof_notes": "Proved live in Z3 5.4.1 (QF_AUFBV, wasm32): status in {-1, 0..1024}, universal bit-exact 1-pixel FreeType FIR5 [8,77,86,77,8]/256 filter witness over all 2^24 RGB triples (len=3 -> width=1, exact out[0..2]), and loop termination."
     }
   }
 }
