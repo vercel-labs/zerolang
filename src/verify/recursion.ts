@@ -435,16 +435,16 @@ function stepDelta(
 
   // x86-64 stack push: record pushed register's delta at signed offset `-(rspDepth + 8)`.
   if (op === "push") {
+    const slotOff = -(rspDepth + 8);
+    invalidateOverlappingSlots(next.slots, slotOff, 8);
     const pushedReg =
       insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : firstNonStackGpr(arch, insn.readsRegs);
     if (pushedReg !== null) {
       const sIdx = archGprIndex(arch, pushedReg);
-      const slotOff = -(rspDepth + 8);
-      invalidateOverlappingSlots(next.slots, slotOff, 8);
       const d = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
       if (d !== null) next.slots.set(slotOff, { value: copyRegDelta(d), width: 8 });
-      return next;
     }
+    return next;
   }
 
   // x86-64 stack pop: restore popped register's delta from `-rspDepth` and invalidate the popped slot.
@@ -1101,16 +1101,16 @@ function stepIntervalState(
 
   // x86-64 push
   if (op === "push") {
+    const slotOff = -(rspDepth + 8);
+    invalidateOverlappingSlots(next.slots, slotOff, 8);
     const pushedReg =
       insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : firstNonStackGpr(arch, insn.readsRegs);
     if (pushedReg !== null) {
       const sIdx = archGprIndex(arch, pushedReg);
-      const slotOff = -(rspDepth + 8);
-      invalidateOverlappingSlots(next.slots, slotOff, 8);
       const sym = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
       if (sym !== null) next.slots.set(slotOff, { sym: copyIntervalSym(sym), width: 8 });
-      return next;
     }
+    return next;
   }
 
   // x86-64 pop

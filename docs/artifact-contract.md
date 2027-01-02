@@ -1710,8 +1710,9 @@ refused as `cov-empty-target`.
     (`zerolang-leaf-v1`, `zerolang-catalog-v1`, `zerolang-leaf-arm64-v1`) reject `+io`, `+mmap`,
     and `+threads` fail-closed, and raw `syscall`/`svc` instructions remain permanently refused.
   - Opt-in `+atomic` admits bounded, naturally aligned atomic memory operations, barriers, and spin
-    hints (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause` on x86-64 from
-    `zerolang-func-v2+atomic`; `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*`, 64-bit/128-bit
+    hints (`lock add/sub/and/or/xor/inc/dec/not/neg/xadd/cmpxchg` + `pause`, `sfence`, `mfence` on
+    x86-64 from `zerolang-func-v2+atomic`; `lfence` is admitted generally from `zerolang-leaf-v1`;
+    `ldar*`/`stlr*`/`ldxr*`/`ldaxr*`/`stxr*`/`stlxr*`, 64-bit/128-bit
     pair exclusives `ldxp`/`ldaxp`/`stxp`/`stlxp`, `clrex`, `dmb`/`dsb`/`isb`/`ssbb`/`pssbb`, and
     `yield` on AArch64 from `zerolang-func-arm64-v2+atomic` and `zerolang-neon-arm64-v1+atomic`,
     plus ARMv8.1 LSE single-word atomics `ldadd*`/`ldclr*`/`ldeor*`/`ldset*`/`ldsmax*`/`ldsmin*`/
@@ -1728,6 +1729,13 @@ refused as `cov-empty-target`.
     `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, and AArch64 `dfb` stay fail-closed
     (`core-atomic-forbidden` in `xplat`); portable `xplat` cores admit baseline sequential atomics
     subject to proved spatial bounds and natural alignment (`core-unaligned-atomic`).
+  - Opt-in `+adx` admits x86-64 ADX dual-carry-chain arithmetic (`adcx`, `adox` on 32/64-bit
+    register or memory sources) from `zerolang-func-v2+adx`, gated on the hardware CPUID `adx`
+    feature bit (`requiredCpuFeatures: ["adx"]`, `X64_FEAT_ADX` in ELF startup gates). On x86-64,
+    `push imm` (`0x6a`/`0x68`, 64-bit sign-extended) is admitted from `zerolang-func-v2` (while
+    16-bit `push`, `push rsp`, and memory-source `push`/`pop` remain refused), `rcl`/`rcr` are
+    admitted from `zerolang-func-v3`, and BMI2 `pdep`/`pext` are admitted from `zerolang-avx2-v1`
+    (`x86-64-v3`).
   - Opt-in x86-64 hardware crypto features (`+aes`, `+pclmul`, `+sha`):
     - Legacy SSE AES-NI (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`,
       `aeskeygenassist`), PCLMULQDQ (`pclmulqdq`), and SHA-NI (`sha1rnds4`, `sha1nexte`,
