@@ -10,6 +10,7 @@ import {
 } from "@/lib/catalog-types";
 import s from "../home.module.css";
 import c from "./catalog.module.css";
+import { CatalogSampleSkeleton } from "./skeletons";
 
 export function TargetPicker({
   routine,
@@ -42,13 +43,18 @@ export function Bytes({ build, count }: { build: BuildDetail; count: number }) {
         <span>code.hex</span>
         <span>{count} bytes</span>
       </div>
-      {build.preview.map(([offset, hex, comment]) => (
-        <div key={offset} className={c.instruction}>
-          <span>{offset}</span>
-          <span>{hex}</span>
-          <span title={comment}>{comment}</span>
-        </div>
-      ))}
+      {build.preview.map((entry, idx) =>
+        entry.length === 1 ? (
+          <div key={`h-${idx}`} className={c.sectionHeader}>
+            {entry[0]}
+          </div>
+        ) : (
+          <div key={`${entry[0]}-${idx}`} className={c.instruction}>
+            <span>{entry[0]}</span>
+            <span>{entry[1]}</span>
+          </div>
+        ),
+      )}
     </div>
   );
 }
@@ -65,7 +71,7 @@ export function CatalogSample({
   const [index, setIndex] = useState(0);
   const routine = routines[index];
   const [target, setTarget] = useState(routine?.arches[0]?.arch);
-  if (!routine) return null;
+  if (!routine) return <CatalogSampleSkeleton />;
   const contract =
     routine.arches.find((a) => a.arch === target) ?? routine.arches[0];
   return (

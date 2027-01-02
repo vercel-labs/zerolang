@@ -64,8 +64,12 @@ export interface CatalogStats {
   featured: RoutineDetail[];
 }
 
+export type BuildPreviewLine =
+  | [offset: string, hex: string]
+  | [section: string];
+
 export interface BuildDetail {
-  preview: [offset: string, hex: string, comment: string][];
+  preview: BuildPreviewLine[];
   digest: string;
 }
 
