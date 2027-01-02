@@ -313,6 +313,27 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
 const CLASS_OF_ORACLE_MEMO: Map<string, string> = new Map();
 const MAX_MNEMONIC_MEMO_ENTRIES = 4096;
 
+function hexStartsWithEvex(bytesHex: string): boolean {
+  const parts = bytesHex.trim().toLowerCase().split(" ");
+  for (let i = 0; i < parts.length; i++) {
+    const tok = parts[i] as string;
+    if (
+      tok.length === 0 ||
+      tok === "64" ||
+      tok === "65" ||
+      tok === "67" ||
+      tok === "26" ||
+      tok === "2e" ||
+      tok === "36" ||
+      tok === "3e"
+    ) {
+      continue;
+    }
+    return tok === "62";
+  }
+  return false;
+}
+
 /**
  * Classifies an x86-64 oracle instruction purely from the oracle's own output
  * `(mnemonic, operands, bytesHex)` without conditioning on our primary decoder's `opClass`.
@@ -329,7 +350,7 @@ export function classifyOracleX64Mnemonic(
   }
   const opsLower = operands.toLowerCase();
   const isEvex =
-    bytesHex.trim().toLowerCase().startsWith("62") ||
+    hexStartsWithEvex(bytesHex) ||
     opsLower.includes("zmm") ||
     opsLower.includes("{k") ||
     opsLower.includes("{z}");

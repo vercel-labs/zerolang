@@ -12,7 +12,7 @@ import test from "node:test";
 
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
-import { ourOperands } from "../scripts/third-decoder/compare.ts";
+import { compareAgainstOutside, ourOperands } from "../scripts/third-decoder/compare.ts";
 import { classifyZydisMnemonic } from "../scripts/third-decoder/mnemonic-map.ts";
 import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
@@ -550,4 +550,31 @@ test("third-decoder mnemonic map, operand projection, and broadcast disagreement
   assert.equal(diffs[0]!.field, "operands");
   assert.equal(diffs[0]!.ours, "{1toN}");
   assert.equal(diffs[0]!.oracle, "unbroadcast");
+
+  // Segment-prefixed EVEX (e.g. `gs:` 0x65 before 0x62) must classify as EVEX in both crossCheck and third-decoder compare
+  for (const hex of [
+    "65 62 f2 fd 0a 29 89 00 00 00 80", // masked vpcmpeqq k1{k2}, xmm0, gs:[rcx-0x80000000]
+    "65 62 f2 fd 08 29 89 00 00 00 80", // unmasked vpcmpeqq k1, xmm0, gs:[rcx-0x80000000]
+  ]) {
+    const segBytes = parseHex(hex);
+    const segDec = decodeLeaf(segBytes);
+    assert.equal(segDec.ok, true);
+    if (!segDec.ok) continue;
+    assert.equal(crossCheck(segBytes, segDec.insns).ok, true);
+    const maskReg = hex.includes("0a") ? "k2" : "k0";
+    const outsideDis = compareAgainstOutside(segBytes, segDec.insns, [
+      {
+        offset: 0,
+        length: segBytes.length,
+        mnemonic: "vpcmpeqq",
+        operands: [
+          { kind: "register", name: "k1", bits: 64, highByte: false },
+          { kind: "register", name: maskReg, bits: 64, highByte: false },
+          { kind: "register", name: "xmm0", bits: 128, highByte: false },
+          { kind: "memory", base: "rcx", index: null, scale: 1, disp: -2147483648, bits: 128 },
+        ],
+      },
+    ]);
+    assert.deepEqual(outsideDis, [], `segment-prefixed EVEX ${hex} must have 0 third-decoder disagreements`);
+  }
 });
