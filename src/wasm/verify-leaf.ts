@@ -124,6 +124,7 @@ import {
   isDivS32NonTrapping,
   isDivS64NonTrapping,
   isDivU32NonTrapping,
+  isEntryLenParamForBuf,
   isDivU64NonTrapping,
   isSumFactFresh,
   joinAbs,
@@ -2865,7 +2866,7 @@ function guardCertifiesLocal(
       const bid = effBoundLenBufIds[bi] as number;
       const ll = lenLocalByBuf !== null ? (lenLocalByBuf[bid] ?? -1) : (bid === 0 ? lenLocalIdx : -1);
       const lv = entryLocals !== null && ll >= 0 ? entryLocals[ll] : undefined;
-      if (lv !== undefined && lv.kind === "len" && lv.lo > bestLo) bestLo = lv.lo;
+      if (isEntryLenParamForBuf(lv, ll, bid) && lv!.lo > bestLo) bestLo = lv!.lo;
     }
     boundMinKnown = bestLo + boundOffset;
   }
@@ -5145,7 +5146,7 @@ function verifyFunctionBody(
       const out: number[] = [];
       for (let bi = 0; bi < lenLocalByBuf.length; bi++) {
         const ll = lenLocalByBuf[bi] as number;
-        if (!lenMutatedSet.has(ll) && ll >= 0 && locals[ll] !== undefined && locals[ll]!.kind === "len") {
+        if (!lenMutatedSet.has(ll) && isEntryLenParamForBuf(locals[ll], ll, bi)) {
           out.push(locals[ll]!.lo);
         } else {
           out.push(0);
@@ -6075,9 +6076,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
                       (ref.maxMinusLen === null ||
                         (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
                         (cur.hi === 0 &&
-                          pLenLocal >= 0 &&
-                          locals[pLenLocal] !== undefined &&
-                          locals[pLenLocal]!.kind === "len" &&
+                          !lenMutatedSet.has(pLenLocal) &&
+                          isEntryLenParamForBuf(locals[pLenLocal], pLenLocal, pBuf) &&
                           locals[pLenLocal]!.lo >= -ref.maxMinusLen));
                     if (entryFitsPtr) {
                       const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
@@ -6106,7 +6106,10 @@ const MAX_LOOP_BACK_EDGES = 1024;
                         const ll = lenLocalByBuf[bid] ?? -1;
                         const fitsThis =
                           (curRel !== null && curRel <= rVal) ||
-                          (cur.hi === 0 && ll >= 0 && locals[ll] !== undefined && locals[ll]!.kind === "len" && locals[ll]!.lo >= -rVal);
+                          (cur.hi === 0 &&
+                            !lenMutatedSet.has(ll) &&
+                            isEntryLenParamForBuf(locals[ll], ll, bid) &&
+                            locals[ll]!.lo >= -rVal);
                         if (fitsThis) {
                           kept.push(rVal);
                           anyKept = true;
@@ -6122,8 +6125,8 @@ const MAX_LOOP_BACK_EDGES = 1024;
                         ref.maxMinusLen === null ||
                         (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
                         (cur.hi === 0 &&
-                          lenLocalIdx >= 0 &&
-                          locals[lenLocalIdx]!.kind === "len" &&
+                          !lenMutatedSet.has(lenLocalIdx) &&
+                          isEntryLenParamForBuf(locals[lenLocalIdx], lenLocalIdx, 0) &&
                           locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
                     }
                     if (entryFitsHi && entryFitsLo && entryFitsRel) {
@@ -7533,6 +7536,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
             stored.localIdx = idx;
             stored.localVersion = ver;
             stored.localOffset = 0;
+            delete stored.entryLenParam;
             stored.subDiffMeta = null;
             stored.subFromMeta = null;
             stored.andSrcMeta = null;
@@ -7673,7 +7677,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         }
         if (failure !== null) break;
         const curLenLo =
-          memIdx === 0 && !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+          memIdx === 0 && !lenMutatedAnywhere && isEntryLenParamForBuf(locals[lenLocalIdx], lenLocalIdx, 0)
             ? locals[lenLocalIdx]!.lo
             : 0;
         const curLenLoMap = currentLenLoByBuf(memIdx);
@@ -8685,7 +8689,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
           }
           if (failure !== null) break;
           const curLenLo =
-            memIdx === 0 && !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+            memIdx === 0 && !lenMutatedAnywhere && isEntryLenParamForBuf(locals[lenLocalIdx], lenLocalIdx, 0)
               ? locals[lenLocalIdx]!.lo
               : 0;
           const curLenLoMap = currentLenLoByBuf(memIdx);
@@ -8836,7 +8840,7 @@ const MAX_LOOP_BACK_EDGES = 1024;
         const thisMemIs64 = mem.isMemory64 ?? isMemory64;
         const thisMemAddrType = thisMemIs64 ? VAL_I64 : VAL_I32;
         const curLenLo =
-          memIdx === 0 && !lenMutatedAnywhere && lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+          memIdx === 0 && !lenMutatedAnywhere && isEntryLenParamForBuf(locals[lenLocalIdx], lenLocalIdx, 0)
             ? locals[lenLocalIdx]!.lo
             : 0;
         const curLenLoMap = currentLenLoByBuf(memIdx);

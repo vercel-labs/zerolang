@@ -1574,3 +1574,120 @@ test("loop entry filtering never restores rejected multi-buffer relative bounds 
   });
   assert.equal(guarded.ok, true, guarded.message);
 });
+
+/**
+ * Hand-authored wasm32 module: saves `l0` into local 5, constrains `l1 <= 16`, overwrites parameter
+ * `l0` (local 1) with `l1`, then compares `idx <u saved_l0` and attempts `i32.load8_u(65520 + idx)`.
+ * Sound only if `idx <= 15`, which is FALSE because `saved_l0` is `L0 <= 4096` (not `L1 <= 16`).
+ */
+const WASM32_LEN_PARAM_OVERWRITE_SAVED_L0: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type: (i32, i32, i32, i32, i32) -> i32
+  0x01, 0x0a, 0x01, 0x60, 0x05, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
+  // Function: 1 func of type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Memory: 1 page min/max (65536 bytes)
+  0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+  // Export: "f" -> func 0
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  // Code: 1 body, 41 bytes (0x29)
+  0x0a, 0x2b, 0x01, 0x29,
+  0x01, 0x01, 0x7f, // local 5 = saved_l0 (i32)
+  0x20, 0x01, 0x21, 0x05, // saved_l0 = l0
+  0x20, 0x03, 0x41, 0x10, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (l1 >u 16) return 0
+  0x20, 0x03, 0x21, 0x01, // l0 = l1 (reassign param 1 to l1!)
+  0x20, 0x04, 0x20, 0x05, 0x49, 0x04, 0x40, // if (idx <u saved_l0)
+  0x20, 0x04, 0x2d, 0x00, 0xf0, 0xff, 0x03, 0x0f, // return i32.load8_u offset=65520 (idx)
+  0x0b,
+  0x41, 0x00,
+  0x0b,
+];
+
+/**
+ * Hand-authored wasm32 module: saves `l0`, proves `l1 != 0`, overwrites param `l0` with `l1`,
+ * then enters a bottom-tested loop indexing buffer 0 up to `saved_l0` without proving `L0 >= 1`.
+ */
+const WASM32_LEN_PARAM_OVERWRITE_LOOP_LO: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type: (i32, i32, i32, i32) -> i32
+  0x01, 0x09, 0x01, 0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
+  // Function: 1 func of type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Memory: 1 page min/max
+  0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+  // Export: "f" -> func 0
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  // Code: 1 body, 47 bytes (0x2f)
+  0x0a, 0x31, 0x01, 0x2f,
+  0x01, 0x02, 0x7f, // local 4 = saved_l0, local 5 = i
+  0x20, 0x01, 0x21, 0x04, // saved_l0 = l0
+  0x20, 0x03, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (l1 == 0) return 0
+  0x20, 0x03, 0x21, 0x01, // l0 = l1 (reassign param 1!)
+  0x03, 0x40, // loop $L
+  0x20, 0x00, 0x20, 0x05, 0x6a, 0x2d, 0x00, 0x00, 0x1a, // drop(load8(p0 + i))
+  0x20, 0x05, 0x41, 0x01, 0x6a, 0x22, 0x05, 0x20, 0x04, 0x49, 0x0d, 0x00, // br_if $L ((i += 1) <u saved_l0)
+  0x0b,
+  0x20, 0x05,
+  0x0b,
+];
+
+/**
+ * Hand-authored wasm32 module: positive control where `l0` itself is NOT reassigned and `l0 <= 16`
+ * is proven before comparing `idx <u saved_l0`, so `i32.load8_u offset=65520 (idx)` is provably in bounds.
+ */
+const WASM32_SAVED_L0_UNMUTATED_GUARDED: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type: (i32, i32, i32, i32, i32) -> i32
+  0x01, 0x0a, 0x01, 0x60, 0x05, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
+  // Function: 1 func of type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Memory: 1 page min/max (65536 bytes)
+  0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+  // Export: "f" -> func 0
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  // Code: 1 body, 37 bytes (0x25)
+  0x0a, 0x27, 0x01, 0x25,
+  0x01, 0x01, 0x7f, // local 5 = saved_l0
+  0x20, 0x01, 0x21, 0x05, // saved_l0 = l0
+  0x20, 0x01, 0x41, 0x10, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (l0 >u 16) return 0
+  0x20, 0x04, 0x20, 0x05, 0x49, 0x04, 0x40, // if (idx <u saved_l0)
+  0x20, 0x04, 0x2d, 0x00, 0xf0, 0xff, 0x03, 0x0f, // return i32.load8_u offset=65520 (idx)
+  0x0b,
+  0x41, 0x00,
+  0x0b,
+];
+
+test("reassigned length parameters drop entry identity and cannot forge bounds for saved length copies", () => {
+  const precond = {
+    kind: "multi_ptr_len" as const,
+    buffers: [
+      { ptrParam: 0, lenParam: 1, maxLen: 4096, ptrAlign: 1 as const },
+      { ptrParam: 2, lenParam: 3, maxLen: 4096, ptrAlign: 1 as const },
+    ],
+  };
+
+  // Negative 1: saving L0, bounding L1 <= 16, overwriting param L0 with L1, and comparing against saved_l0
+  // must NOT read L1's upper bound as L0's upper bound -> fails closed on offset=65520 load.
+  const badUpper = verifyWasmModuleLeaf(WASM32_LEN_PARAM_OVERWRITE_SAVED_L0, {
+    profile: WASM32_BROWSER_PROFILE,
+    entryAbiPrecondition: precond,
+  });
+  assert.equal(badUpper.ok, false);
+  assert.equal(badUpper.code, "memory-out-of-bounds");
+
+  // Negative 2: bounding L1 >= 1 and overwriting param L0 with L1 must NOT satisfy first-entry `L0 >= 1`
+  // on a bottom-tested loop over buffer 0 -> fails closed.
+  const badLower = verifyWasmModuleLeaf(WASM32_LEN_PARAM_OVERWRITE_LOOP_LO, {
+    profile: WASM32_BROWSER_PROFILE,
+    entryAbiPrecondition: precond,
+  });
+  assert.equal(badLower.ok, false);
+  assert.equal(badLower.code, "memory-out-of-bounds");
+
+  // Positive control: when L0 is NOT reassigned and `l0 <= 16` is checked directly, saved_l0 still bounds idx <= 15.
+  const okControl = verifyWasmModuleLeaf(WASM32_SAVED_L0_UNMUTATED_GUARDED, {
+    profile: WASM32_BROWSER_PROFILE,
+    entryAbiPrecondition: precond,
+  });
+  assert.equal(okControl.ok, true, okControl.message);
+});

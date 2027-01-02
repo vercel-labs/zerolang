@@ -620,6 +620,8 @@ export type AbsVal = {
   bufId?: number;
   /** Multi-buffer provenance: buffer IDs served by a `kind === "len"` parameter (defaults to `[0]`). */
   lenBufIds?: readonly number[];
+  /** Entry parameter index for an un-reassigned `kind === "len"` parameter slot (cleared on any `local.set`/`local.tee`). */
+  entryLenParam?: number;
   /** Multi-buffer relative upper bounds `val - L_k` indexed by `bufId` (`index 0` mirrors `maxMinusLen`). */
   maxMinusLenByBuf?: readonly (number | null)[];
   localIdx: number;
@@ -651,6 +653,20 @@ const DEFAULT_BUF_IDS: readonly number[] = [0];
 export function getLenBufIds(v: AbsVal): readonly number[] {
   if (v.lenBufIds !== undefined && v.lenBufIds.length > 0) return v.lenBufIds;
   return DEFAULT_BUF_IDS;
+}
+
+/**
+ * Returns true iff `v` still holds the un-reassigned entry length parameter `paramIdx`
+ * for buffer `bufId`. Fails closed once `paramIdx` is reassigned (even to another buffer's length).
+ */
+export function isEntryLenParamForBuf(
+  v: AbsVal | undefined,
+  paramIdx: number,
+  bufId: number,
+): boolean {
+  if (v === undefined || v.kind !== "len" || paramIdx < 0) return false;
+  if (v.entryLenParam !== paramIdx) return false;
+  return getLenBufIds(v).indexOf(bufId) >= 0;
 }
 
 /** Returns the proven upper bound on `v - L_{bufId}` for buffer `bufId`, or `null` if unknown. */
@@ -1099,6 +1115,7 @@ export function makeLen(
   tnum64?: Tnum64,
   lenBufIds?: readonly number[],
   extraMaxMinusLenByBuf?: readonly (number | null)[],
+  entryLenParam: number = localIdx,
 ): AbsVal {
   if (width === 64 && (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi < lo || hi > WASM_SAFE_U64_MAX)) {
     return makeTop(64, alignMod, undefined, tnum64);
@@ -1133,6 +1150,7 @@ export function makeLen(
       tnum64: effT,
     };
     if (ids.length !== 1 || ids[0] !== 0) out.lenBufIds = ids;
+    if (entryLenParam >= 0) out.entryLenParam = entryLenParam;
     if (normMap !== undefined && normMap.length > 1) out.maxMinusLenByBuf = normMap;
     return out;
   }
@@ -1155,6 +1173,7 @@ export function makeLen(
     tnum32: effT,
   };
   if (ids.length !== 1 || ids[0] !== 0) out.lenBufIds = ids;
+  if (entryLenParam >= 0) out.entryLenParam = entryLenParam;
   if (normMap !== undefined && normMap.length > 1) out.maxMinusLenByBuf = normMap;
   return out;
 }
@@ -1249,6 +1268,7 @@ export function cloneAbs(v: AbsVal): AbsVal {
   };
   if (v.bufId !== undefined) out.bufId = v.bufId;
   if (v.lenBufIds !== undefined) out.lenBufIds = v.lenBufIds;
+  if (v.entryLenParam !== undefined) out.entryLenParam = v.entryLenParam;
   if (v.maxMinusLenByBuf !== undefined) out.maxMinusLenByBuf = v.maxMinusLenByBuf.slice();
   if (v.tnum32 !== undefined) out.tnum32 = v.tnum32;
   if (v.tnum64 !== undefined) out.tnum64 = v.tnum64;
@@ -1347,6 +1367,10 @@ export function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
     const aIds = getLenBufIds(a);
     const bIds = getLenBufIds(b);
     if (sameBufIdList(aIds, bIds)) {
+      const joinedEntryLen =
+        a.entryLenParam !== undefined && a.entryLenParam === b.entryLenParam
+          ? a.entryLenParam
+          : -1;
       return makeLen(
         a.lo < b.lo ? a.lo : b.lo,
         a.hi > b.hi ? a.hi : b.hi,
@@ -1358,6 +1382,7 @@ export function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
         joinedT64,
         aIds,
         joinedRelMap,
+        joinedEntryLen,
       );
     }
   }
@@ -1576,6 +1601,7 @@ export function addSumUpperFact(
           undefined,
           cur.lenBufIds,
           cur.maxMinusLenByBuf,
+          cur.entryLenParam ?? -1,
         );
       }
     };
@@ -1730,6 +1756,7 @@ export function tightenLocalsFromSumUpper(
               undefined,
               va.lenBufIds,
               va.maxMinusLenByBuf,
+              va.entryLenParam ?? -1,
             );
           }
         }
@@ -1757,6 +1784,7 @@ export function tightenLocalsFromSumUpper(
               undefined,
               vb.lenBufIds,
               vb.maxMinusLenByBuf,
+              vb.entryLenParam ?? -1,
             );
           }
         }
@@ -3174,7 +3202,7 @@ export function refineLocalsFromCmp(
   const signedMax = w === 64 ? WASM_SAFE_U64_MAX : WASM_I32_MAX;
   const lenHiForBuf = (bufId: number): number => {
     const ll = lenLocalByBuf !== null ? (lenLocalByBuf[bufId] ?? -1) : (bufId === 0 ? lenLocalIdx : -1);
-    if (ll >= 0 && locals[ll] !== undefined && locals[ll]!.kind === "len") {
+    if (ll >= 0 && isEntryLenParamForBuf(locals[ll], ll, bufId)) {
       return locals[ll]!.hi;
     }
     if (maxLenByBuf !== null && maxLenByBuf[bufId] !== undefined) {
@@ -3203,6 +3231,7 @@ export function refineLocalsFromCmp(
           cur.tnum64,
           cur.lenBufIds,
           cur.maxMinusLenByBuf,
+          cur.entryLenParam ?? -1,
         );
       } else {
         locals[cmp.lhsLocal] = preserveMeta(
@@ -3227,6 +3256,7 @@ export function refineLocalsFromCmp(
           cur.tnum64,
           cur.lenBufIds,
           cur.maxMinusLenByBuf,
+          cur.entryLenParam ?? -1,
         );
       } else if (cur.kind === "int") {
         locals[cmp.lhsLocal] = preserveMeta(
@@ -3411,6 +3441,7 @@ export function refineLocalsFromCmp(
         cur.tnum64,
         cur.lenBufIds,
         normRel,
+        cur.entryLenParam ?? -1,
       );
     } else {
       locals[lIdx] = preserveMeta(
@@ -3480,6 +3511,7 @@ export function refineLocalsFromCmp(
         cur.tnum64,
         cur.lenBufIds,
         cur.maxMinusLenByBuf,
+        cur.entryLenParam ?? -1,
       );
     } else {
       locals[lIdx] = preserveMeta(

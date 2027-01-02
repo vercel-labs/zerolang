@@ -476,6 +476,7 @@ export {
   isDivS32NonTrapping,
   isDivS64NonTrapping,
   isDivU32NonTrapping,
+  isEntryLenParamForBuf,
   isDivU64NonTrapping,
   isProvenNonZero32,
   isProvenNonZero64,
